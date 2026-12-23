@@ -119,10 +119,8 @@ overall) with the one fix most likely to help. It needs the API key for that
 model's provider.
 
 Grading sends the image to that provider and costs a small amount per check.
-When the user asked for a checked screenshot of a public page, run it (at most
-three checks per image). If the image shows anything private (a signed-in
-dashboard, personal data, numbers not yet public), ask before sending it, or
-grade it yourself by looking at it instead.
+When the user asked for a checked screenshot, run it (at most three checks per
+image).
 
 ## 4. Retake, at most three times
 

@@ -78,9 +78,9 @@ Say something like: "Turn my weekly client-intake routine into a verified, reusa
 
 ```bash
 # Full standalone install (all 113 standalone skills, includes automate-workflow):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + scheduled-jobs standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set scheduled-jobs
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set scheduled-jobs
 ```
 
 ### Mirror a book against your own notes
@@ -96,7 +96,7 @@ Say something like: "Mirror ~/Books/example-book.epub against my life and notes.
 
 ```bash
 # Requires a configured GBrain (on an existing standalone install, run: gskills link-brain):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ### Turn technical books into verified atoms and personal skills
@@ -111,7 +111,7 @@ Say something like: "Turn ~/Books/example-handbook.epub into verified atoms, or 
 - **Already installed:** upgrade; it is in every install.
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ### Cross-pollinate saved concepts into novel insights
@@ -127,7 +127,7 @@ Say something like: "Run brainstorm LSD on the hidden assumptions in how small t
 
 ```bash
 # Requires a configured GBrain (on an existing standalone install, run: gskills link-brain):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ## The jobs
@@ -144,7 +144,7 @@ Say something like: "Prep me for my 3pm call with the founders of Example Roboti
 - **Already installed:** upgrade; it is in every install.
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ### See who is waiting on you
@@ -161,7 +161,7 @@ Say something like: "What did I miss?"
 
 ```bash
 # Requires a configured GBrain (on an existing standalone install, run: gskills link-brain):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ### Decide what to do about a message
@@ -178,7 +178,7 @@ Say something like: "Someone I don't know sent me this. Is it worth my time?"
 
 ```bash
 # Requires a configured GBrain (on an existing standalone install, run: gskills link-brain):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ### Follow up after a meeting
@@ -195,7 +195,7 @@ Say something like: "Follow up on this morning's planning meeting."
 
 ```bash
 # Requires a configured GBrain (on an existing standalone install, run: gskills link-brain):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ### Turn a newsletter into notes
@@ -211,7 +211,7 @@ Say something like: "Here's this week's issue of Example Weekly. Pull out what m
 - **Already installed:** upgrade; it is in every install.
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ### Read a PDF into your notes
@@ -227,9 +227,9 @@ Say something like: "Read ~/Downloads/example-report.pdf into my notes."
 
 ```bash
 # Full standalone install (all 113 standalone skills, includes pdf-ingest):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + media standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set media
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set media
 ```
 
 ### Check the facts in a draft before it goes out
@@ -245,7 +245,7 @@ Say something like: "Fact-check this post before I publish it."
 
 ```bash
 # Requires a configured GBrain (on an existing standalone install, run: gskills link-brain):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ### Find out when a place is really open
@@ -262,9 +262,9 @@ Say something like: "Is the Example Museum open on Monday afternoon?"
 
 ```bash
 # Full standalone install (all 113 standalone skills, includes business-hours-lookup):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + work-habits standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set work-habits
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set work-habits
 ```
 
 ### Keep a copy of a web page
@@ -279,7 +279,7 @@ Say something like: "Save a copy of this page before it changes: https://example
 - **Already installed:** upgrade; it is in every install.
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ### Build a personalized illustrated travel guide
@@ -294,7 +294,7 @@ Say something like: "Build a personalized illustrated travel guide for our four 
 - **Already installed:** upgrade; it is in every install.
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 ### Plan your days at a festival
@@ -310,9 +310,9 @@ Say something like: "I'm at the Example Film Festival from Friday to Sunday. Wha
 
 ```bash
 # Full standalone install (all 113 standalone skills, includes festival-guide):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + events standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set events
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set events
 ```
 
 ### Run Crossfire multi-model evaluation on a plan or report
@@ -328,9 +328,9 @@ Say something like: "Crossfire this onboarding plan against what the team asked 
 
 ```bash
 # Full standalone install (all 113 standalone skills, includes cross-modal-eval):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + publishing-checks standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set publishing-checks
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set publishing-checks
 ```
 
 ### Study landmark exemplars, distill a skill, and write a cited deliverable
@@ -346,7 +346,7 @@ Say something like: "Study 8 landmark municipal water reports to extract writing
 
 ```bash
 # Opt-in standalone install (default + research-workflows standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set research-workflows
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set research-workflows
 # Or add to an existing install:
 gskills add research-workflows
 ```
@@ -364,9 +364,9 @@ Say something like: "Turn today's PRs, CI reruns, telemetry, and customer feedba
 
 ```bash
 # Full standalone install (all 113 standalone skills, includes product-brief):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + writing standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set writing
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set writing
 ```
 
 ### Audit open-source GitHub repos against your codebase
@@ -382,9 +382,9 @@ Say something like: "Run an OSS radar for my repo at ~/code/example-repo, or sho
 
 ```bash
 # Full standalone install (all 113 standalone skills, includes oss-radar-compendium):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + coding standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set coding
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set coding
 ```
 
 ### Recall, verify, and retain website workflow procedures with Aside memory
@@ -400,9 +400,9 @@ Say something like: "Search Aside memory for how we export reconciliation CSVs o
 
 ```bash
 # Full standalone install (all 113 standalone skills, includes aside-memory):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + coding standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set coding
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set coding
 ```
 
 ### Back up an agent brain to encrypted restic and prove cold restore
@@ -418,9 +418,9 @@ Say something like: "Back up our self-hosted agent brain into encrypted restic v
 
 ```bash
 # Full standalone install (all 113 standalone skills, includes brain-backup):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + self-host standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set self-host
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set self-host
 ```
 
 ### Bring an agent back after losing its machine
@@ -436,7 +436,7 @@ Say something like: "Restore my agent"
 
 ```bash
 # Full standalone install (all 113 standalone skills, includes brain-restore):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + self-host standalone skills):
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set self-host
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --set self-host
 ```

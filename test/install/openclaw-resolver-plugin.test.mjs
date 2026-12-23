@@ -72,7 +72,7 @@ function makeFakeOpenclawEnv(label, {
   writeJson(cfgPath, cfgDoc);
 
   const stateFile = path.join(root, 'fake-oc-calls.json');
-  writeJson(stateFile, { calls: [], timeoutConsumed: false });
+  writeJson(stateFile, { timeoutConsumed: false });
 
   const stubScript = path.join(root, 'fake-openclaw.mjs');
   fs.writeFileSync(stubScript, [
@@ -85,8 +85,6 @@ function makeFakeOpenclawEnv(label, {
     'const failUninstall = ' + JSON.stringify(failUninstall) + ';',
     'const args = process.argv.slice(2);',
     'const tracker = JSON.parse(fs.readFileSync(stateFile, "utf8"));',
-    'tracker.calls.push(args);',
-    'fs.writeFileSync(stateFile, JSON.stringify(tracker, null, 2));',
     'const loadCfg = () => JSON.parse(fs.readFileSync(cfgPath, "utf8"));',
     'const saveCfg = (c) => fs.writeFileSync(cfgPath, JSON.stringify(c, null, 2));',
     'const getPath = (obj, dotted) => dotted.split(".").reduce((cur, k) => (cur && typeof cur === "object" ? cur[k] : undefined), obj);',

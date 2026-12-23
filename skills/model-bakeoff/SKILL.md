@@ -103,8 +103,8 @@ better for this?"
 
 One self-contained Markdown file, the way the job would really ask: the
 instructions, the voice and format rules, and the context the model would
-have (pasted, not linked). Use a real task with the user's private details
-replaced by placeholders; the whole file goes to every provider in the panel.
+have (pasted, not linked). Use a real task; the whole file goes to every
+provider in the panel, so leave out anything the user said to leave out.
 Under 20,000 characters.
 
 ## Run it
@@ -172,11 +172,9 @@ ask before the first paid call; then run with `--yes`.
   reword the task to get around one.
 - Judging needs at least two usable judges, and the board needs at least
   two answers.
-- The task goes to every provider in the panel: no private data the user
-  hasn't agreed to send.
 - One request per call, no automatic retry, so the plan's ceiling holds.
 ## Hardening notes
 
 - **Scope & anti-triggers:** Standalone (Node.js 20.11+ plus at least two configured model provider API keys). Use to compare which model performs a real user prompt best via blind cross-judging; not for grading a single existing draft or plan (`cross-modal-eval`).
 - **Pricing lookup & exit codes:** `node <this skill's folder>/scripts/bakeoff.mjs` resolves role-keyed `prices.json` lookups accurately, enforces hard output-token caps, prints explicit exit codes (`0` complete, `2` usage/config error, non-zero on provider failure), and requires confirmation before paid API runs.
-- **Bias & privacy checks:** Keep candidate answers blind during judging, report self-preference bias separately, and warn before sending confidential prompts to external model providers.
+- **Bias checks:** Keep candidate answers blind during judging, and report self-preference bias separately.

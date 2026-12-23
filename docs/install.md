@@ -11,9 +11,12 @@
 ## Install
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills
+git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/'
 ~/gskills/install.mjs --yes
 ```
+
+The second line leaves out the published benchmark results, about 660 MB that no install uses. To get them, run `git -C ~/gskills sparse-checkout disable`. To take them out of a copy you already have, run the second line there; later pulls keep skipping them.
 
 On a fresh install, the installer uses every auto-detected harness it finds on PATH (`claude`, `codex`, `hermes`, `grok`, initialized `muse`, and `gemini`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,hermes,grok,muse,gemini,pi` to pick specific harnesses (`pi` requires explicit `--harness pi`). Use `--resolver-only` / `--no-resolver-only` (or comma-scoped `--resolver-only=<ids>` / `--no-resolver-only=<ids>`) to control resolver-only mode per harness. For Hermes profile targeting, low-idle `--resolver-only` / `--no-resolver-only`, `--no-hooks`, `--config-plan`, and GBrain split coexistence, see [Hermes Agent](hermes.md). For OpenClaw see [OpenClaw](#openclaw) below; for [QM](#qm) Skill Pack import or [any other Agent Skills-compatible harness](#any-other-agent) (including [`@gskills/core`](../packages/core/README.md)), see the sections below. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 113 default standalone-eligible skills (93 with no GBrain dependency and 19 brain-optional; 138 standalone-eligible across all sets, including 25 opt-in-only). To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal 56-skill default set. `--yes` keeps your edits when upgrading; it does not install a database.
 
@@ -178,7 +181,7 @@ A release is a git tag plus its [manifest](release-manifest.md). Before anything
 
 If any check fails, it stops and changes nothing.
 
-To be sure you get the release you mean, give the commit and the manifest digest from the release notes as well. The install then stops unless both match, so a tag that was moved or a manifest that was swapped is caught:
+To be sure you get the release you mean, give the commit and the manifest digest from the release notes as well. The install then stops unless both match, so a tag that was moved or a manifest that was swapped is caught. Either one also pins the install to that release, so automatic updates [are paused](sync.md#when-updates-are-paused) until you end it:
 
 ```bash
 ~/gskills/install.mjs --release v1.0.0 --expect-commit <commit> --expect-manifest <sha256> --yes
@@ -202,7 +205,7 @@ When the user that installs can't fetch from the repository, for example because
 
 ```bash
 git clone --mirror <repository-url> /srv/gskills.git    # as a user that can fetch it
-GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit> --origin /srv/gskills.git
+GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --origin /srv/gskills.git
 ```
 
 A mirror carries every tag, the `manifest/<tag>` tags included, so the release is checked as it would be from GitHub. Before each upgrade, bring it up to date with `git -C /srv/gskills.git fetch --prune` as the same user that made it.
@@ -221,10 +224,10 @@ Standalone OpenClaw installs (no GBrain on PATH, or `--standalone`) support thre
 git -C ~/gskills fetch --tags origin
 git -C ~/gskills checkout --detach <commit>
 git -C ~/gskills status --short   # must print nothing
-GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>
+GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag>
 ```
 
-The first three lines put your checkout at the release's own commit, with no local changes, because the installer code comes from the checkout you run (see below).
+The first three lines put your checkout at the release's own commit, with no local changes, because the installer code comes from the checkout you run (see below). Add `--expect-commit <commit>` only if you want to stay on this release: it also [pauses automatic updates](sync.md#when-updates-are-paused).
 
 What it changes:
 
@@ -242,7 +245,7 @@ On a host that already has hundreds of skills, the resolver suggests a gskills s
 
 **Host skill history.** Installing or upgrading on an OpenClaw host turns on read-only capture for the host's own file-backed skills into `$GSKILLS_HOME/mine` on `refs/gskills/host`, prints a one-line summary with counts plus the marked periodic-save crontab block (with removal line and systemd timer alternative; suppress the schedule block with `--quiet` or turn host capture off with `--no-host-history`, and `--json` includes it under `mine_save.schedule`), and writes a capture-only launcher at `$GSKILLS_HOME/bin/gskills-mine-save` (updated on install and upgrade; a file you wrote at that path yourself is left alone). Pass `--no-host-history` to `install.mjs` to keep host capture off from the start; like `gskills mine host off`, it persists until `gskills mine host on`. `GSKILLS_MINE_HOST=off` turns capture off only for the commands run with it set: scheduled saves and later shells without it still capture. Upgrades also prepare 3-way merges for locally edited skills in `$GSKILLS_HOME/skills` (leaving clean merges waiting for `gskills mine merge`, or applying them directly under `--mine-merge auto`, without touching OpenClaw host folders). Host skill capture never writes inside OpenClaw's folders (standalone `--openclaw-workspace` installs write only gskills' own tracked files in the chosen workspace) and host-history capture itself never installs its own cron job or service; run `gskills mine host schedule` to print the host-history crontab line or systemd user timer on demand (see [Auto-sync and scheduled updates](sync.md) for gskills' opt-out background sync schedule, disabled with `--no-schedule`, `--no-auto-update`, or `gskills sync schedule off`), `gskills mine restore host/<label>/<path> <version>` to restore any saved host version into `$GSKILLS_HOME/restored/` with a checked put-back script and checked undo, and `gskills mine keep-local` / `gskills mine unkeep` to opt one flagged host skill into local-only history. See [On an OpenClaw host](my-skills.md#on-an-openclaw-host).
 
-**Why a named release.** OpenClaw loads `skills.load.extraDirs` as it is. A host that reviews, scans or approves skills before they go into its own skill folders never sees gskills' folder pass through those checks. gskills' own checks stand in for them. Every change runs them before it can reach a release, and `--release` with `--expect-commit` makes the installer stop unless the skills, sets and shared helpers it installs are exactly that release's (see [Install a named release](#install-a-named-release)). Two things are not covered by that check. The installer code itself (`install.mjs`, `bin/`, `hooks/`, `lib/install/`, the bundled `lib/core/` and `lib/follow/` plus the helpers the installer uses) comes from the checkout you run, which is why the commands above put that checkout at the same commit first. And a skill you edited after an earlier install is kept as you left it, as on any upgrade, so it is yours rather than the release's. An upgrade is the same commands with the newer tag and its commit; it keeps the registration as it is, and the same commands with the older tag and its commit go back. `gskills status` says whether the resolver's index holds gskills' skills. [Go back or uninstall](uninstall.md) says what uninstalling changes in OpenClaw.
+**Why a named release.** OpenClaw loads `skills.load.extraDirs` as it is. A host that reviews, scans or approves skills before they go into its own skill folders never sees gskills' folder pass through those checks. gskills' own checks stand in for them. Every change runs them before it can reach a release, and `--release` makes the installer stop unless the skills, sets and shared helpers it installs are exactly that release's (see [Install a named release](#install-a-named-release)). Two things are not covered by that check. The installer code itself (`install.mjs`, `bin/`, `hooks/`, `lib/install/`, the bundled `lib/core/` and `lib/follow/` plus the helpers the installer uses) comes from the checkout you run, which is why the commands above put that checkout at the same commit first. And a skill you edited after an earlier install is kept as you left it, as on any upgrade, so it is yours rather than the release's. An upgrade is the same commands with the newer tag and its commit; it keeps the registration as it is, and the same commands with the older tag and its commit go back, with `--expect-commit <commit>` so the next automatic update doesn't undo it. `gskills status` says whether the resolver's index holds gskills' skills. [Go back or uninstall](uninstall.md) says what uninstalling changes in OpenClaw.
 
 ## Check for updates
 
@@ -279,7 +282,7 @@ gskills origin show         # inspect effective update origin and precedence
 If an older install predates `gskills sync`, bootstrap it in place without losing your sets, pins, or skill edits:
 
 ```bash
-if [ -d ~/gskills/.git ]; then git -C ~/gskills pull --ff-only; else git clone https://github.com/garrytan/gskills.git ~/gskills; fi && ~/gskills/install.mjs --yes
+if [ -d ~/gskills/.git ]; then git -C ~/gskills pull --ff-only; else git clone --sparse https://github.com/garrytan/gskills.git ~/gskills; fi && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 See [Automatic sync and OS scheduling](sync.md) for full details on channels (`stable` vs `main`), Stage-2 `--context`/`--dispatch`, OpenClaw index controls, and local skill discovery.
