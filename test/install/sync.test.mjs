@@ -184,7 +184,6 @@ describe('Stage-1 gskills sync: read-only checks, flag conflicts, legacy app mig
     expect(fs.existsSync(sp.syncLock)).toBe(false);
 
     // Flag conflicts exit 2 with zero side effects.
-    expect(gskillsJson(['sync', '--check', '--clear-hold'], env).status).toBe(2);
     expect(gskillsJson(['sync', '--no-runtime-upgrade', '--allow-runtime-upgrade-on-main'], env).status).toBe(2);
     expect(gskillsJson(['sync', '--cached', '--refresh'], env).status).toBe(2);
     expect(fs.existsSync(sp.root)).toBe(false);
@@ -280,9 +279,37 @@ describe('Stage-1 gskills sync: read-only checks, flag conflicts, legacy app mig
     expect(recovered.status, recovered.out).toBe(0);
     expect(JSON.parse(recovered.stdout).home).toBe(paths.gskills);
   });
+
+  test('files someone put in ~/.gskills/app are copied before a sync takes it out of use', () => {
+    const root = testDir('sync-gen-edits');
+    const env = makeSelfContainedEnv(root);
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(makeSource(root, 'skills-v1', { name: 'runner' }), ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    const kept = path.join(paths.gskills, 'kept-edits');
+    const sync = (tag) => {
+      publishRelease(root, tag, 'skills-v2', { origin: v1.origin, stable: true, edit: (dir) => fs.appendFileSync(path.join(dir, 'lib', 'install', 'util.mjs'), '\n// ' + tag + '\n') });
+      const r = gskills(['sync'], env);
+      expect(r.status, r.out).toBe(0);
+      pruneGenerations(paths, env, { keepExtra: 0 });
+      return r;
+    };
+    for (const [tag, text] of [['v1.1.0', 'my file in the first folder'], ['v1.2.0', 'my file in the next folder']]) {
+      const before = fs.existsSync(kept) ? fs.readdirSync(kept) : [];
+      fs.writeFileSync(path.join(paths.app, 'mine.md'), text);
+      const r = sync(tag);
+      const [copy, ...more] = fs.readdirSync(kept).filter((n) => !before.includes(n));
+      expect(more).toEqual([]);
+      expect(fs.readFileSync(path.join(kept, copy, 'copy', 'mine.md'), 'utf8')).toBe(text);
+      expect(r.out).toContain(copy);
+    }
+    const before = fs.readdirSync(kept);
+    sync('v1.3.0');
+    expect(fs.readdirSync(kept)).toEqual(before);
+  });
 });
 
-describe('Channels, guards, soak window, rollback hold, and frozen runtime installer_min gate', () => {
+describe('Channels, guards, soak window, and frozen runtime installer_min gate', () => {
   test('--channel main fetches branch safely, --scheduled --channel main freezes runtime, and installer_min > INSTALLER_FORMAT holds atomically (exit 6)', () => {
     const root = testDir('sync-main-frozen');
     const env = makeSelfContainedEnv(root);
@@ -337,7 +364,7 @@ describe('Channels, guards, soak window, rollback hold, and frozen runtime insta
     });
   });
 
-  test('dirty checkout requires --adopt-channel, no-downgrade ancestry blocks downgrades, pinned receipts default check-only on --scheduled, and rollback_hold survives rollback', () => {
+  test('dirty checkout requires --adopt-channel, no-downgrade ancestry blocks downgrades, pinned receipts default check-only on --scheduled, and --allow-downgrade goes back', () => {
     const root = testDir('sync-guards');
     const env = makeSelfContainedEnv(root);
     const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
@@ -358,25 +385,9 @@ describe('Channels, guards, soak window, rollback hold, and frozen runtime insta
     expect(adopted.status, adopted.out).toBe(0);
     expect(readJson(gskillsPaths(env).receipt).source.tag).toBe('v1.0.0');
 
-    // 2. Publish v1.1.0, sync to v1.1.0, then roll back -> rollback_hold blocks re-applying v1.1.0 until --clear-hold!
+    // 2. Publish v1.1.0 and sync to it.
     const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
     expect(gskillsJson(['sync'], env).status).toBe(0);
-    expect(readJson(gskillsPaths(env).receipt).source.commit).toBe(v2.commit);
-
-    const rb = gskills(['rollback'], env);
-    expect(rb.status, rb.out).toBe(0);
-    const afterRbState = readSyncState(gskillsPaths(env), env);
-    // Unjournaled sync/state.json survived rollback with both config.origin and rollback_hold!
-    expect(afterRbState.config.origin).toBe(v1.origin);
-    expect(afterRbState.rollback_hold?.blocked_commit).toBe(v2.commit);
-
-    const held = gskillsJson(['sync'], env);
-    expect(held.status, held.out).toBe(0);
-    expect(held.body.status).toBe('held_by_rollback');
-    expect(readJson(gskillsPaths(env).receipt).source.commit).toBe(v1.commit);
-
-    const cleared = gskillsJson(['sync', '--clear-hold'], env);
-    expect(cleared.status, cleared.out).toBe(0);
     expect(readJson(gskillsPaths(env).receipt).source.commit).toBe(v2.commit);
 
     // 3. No-downgrade ancestry guard: move stable tag back to v1.0.0 -> sync reports 'ahead' instead of downgrading!
@@ -392,7 +403,9 @@ describe('Channels, guards, soak window, rollback hold, and frozen runtime insta
     expect(readJson(gskillsPaths(env).receipt).source.commit).toBe(v1.commit);
   });
 
-  test('gskills sync finishes an update that was killed part way, and refuses to finish one that was for another release', () => {
+  const killIn = (step, at) => ({ BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: at });
+
+  test('gskills sync finishes an update that was killed part way, also when a newer release is out by then', () => {
     const root = testDir('sync-killed');
     const env = makeSelfContainedEnv(root);
     const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
@@ -401,66 +414,61 @@ describe('Channels, guards, soak window, rollback hold, and frozen runtime insta
     const paths = gskillsPaths(env);
     const mine = path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md');
     fs.appendFileSync(mine, '\nMy own line.\n');
-    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    let newest = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    const before = path.join(root, 'home-before');
+    fs.cpSync(env.HOME, before, { recursive: true, verbatimSymlinks: true });
 
-    for (const [step, at] of [['runtime', 'touch'], ['skills', 'touch'], ['receipt', 'touch']]) {
-      const killed = gskills(['sync', '--clear-hold'], { ...env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: at });
+    for (const [step, at, newer] of [['runtime', 'touch'], ['skills', 'touch'], ['receipt', 'touch'], ['skills', 'touch', true]]) {
+      fs.rmSync(env.HOME, { recursive: true });
+      fs.cpSync(before, env.HOME, { recursive: true, verbatimSymlinks: true });
+      const killed = gskills(['sync'], { ...env, ...killIn(step, at) });
       expect(killed.status, killed.out).not.toBe(0);
-      expect(readJson(paths.journal)).toMatchObject({ status: 'running', current_step: step });
+      expect(readJson(paths.unfinished).step).toBe(step);
+      if (newer) newest = publishRelease(root, 'v1.2.0', 'skills-v2', { origin: v1.origin, stable: true });
 
-      const again = gskillsJson(['sync', '--clear-hold'], env);
+      const again = gskillsJson(['sync'], env);
       expect([0, 4, 6], step + ': ' + again.out).toContain(again.status);
-      expect(readJson(paths.journal).status).toBe('complete');
-      expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+      expect(fs.existsSync(paths.unfinished)).toBe(false);
+      expect(readJson(paths.receipt).source.commit).toBe(newest.commit);
       expect(fs.readFileSync(mine, 'utf8')).toContain('My own line.');
-
-      const back = gskills(['rollback'], env);
-      expect(back.status, back.out).toBe(0);
-      expect(readJson(paths.receipt).source.commit).toBe(v1.commit);
+      expect(again.out).not.toContain('It may hold an edit of yours');
     }
-
-    gskills(['sync', '--clear-hold'], { ...env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: 'skills', GSKILLS_TEST_INTERRUPT_AT: 'touch' });
-    const v3 = publishRelease(root, 'v1.2.0', 'skills-v2', { origin: v1.origin, stable: true });
-    const other = gskillsJson(['sync', '--clear-hold'], env);
-    expect(other.status, other.out).not.toBe(0);
-    expect(other.out).toContain('GSKILLS_PARTIAL_INSTALL');
-    expect(gskills(['rollback'], env).status).toBe(0);
-    expect([0, 4, 6]).toContain(gskillsJson(['sync', '--clear-hold'], env).status);
-    expect(readJson(paths.receipt).source.commit).toBe(v3.commit);
-    expect(fs.readFileSync(mine, 'utf8')).toContain('My own line.');
   });
 
-  test('a second gskills sync keeps the pin of the killed one, and does not finish it for another runtime choice or Codex home', () => {
-    const root = testDir('sync-killed-choices');
+  test('a second gskills sync keeps the pin of the killed one', () => {
+    const root = testDir('sync-killed-pin');
     const env = makeSelfContainedEnv(root);
     const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
     const runner = makeSource(root, 'skills-v1', { name: 'runner' });
     expect(install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
     const paths = gskillsPaths(env);
-    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true, edit: (dir) => fs.appendFileSync(path.join(dir, 'lib', 'install', 'util.mjs'), '\n') });
-    const kill = (args, step) => {
-      const r = gskills(['sync', '--clear-hold', ...args], { ...env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: 'start' });
-      expect(r.status, r.out).not.toBe(0);
-      expect(readJson(paths.journal)).toMatchObject({ status: 'running', current_step: step });
-    };
-
-    kill(['--no-runtime-upgrade'], 'skills');
-    const other = gskillsJson(['sync', '--clear-hold'], env);
-    expect(other.status, other.out).not.toBe(0);
-    expect(readJson(paths.journal).status).toBe('running');
-    const held = gskillsJson(['sync', '--clear-hold', '--no-runtime-upgrade'], env);
-    expect([0, 4, 6], held.out).toContain(held.status);
-    expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
-    expect(gskills(['rollback'], env).status).toBe(0);
-
-    kill(['--expect-manifest', v2.sha], 'codex-hooks');
-    const moved = path.join(root, 'other-codex');
-    const elsewhere = gskillsJson(['sync', '--clear-hold'], { ...env, CODEX_HOME: moved });
-    expect(elsewhere.status, elsewhere.out).not.toBe(0);
-    expect(fs.existsSync(path.join(moved, 'hooks.json'))).toBe(false);
-    const again = gskillsJson(['sync', '--clear-hold'], env);
+    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    const killed = gskills(['sync', '--expect-manifest', v2.sha], { ...env, ...killIn('codex-hooks', 'start') });
+    expect(killed.status, killed.out).not.toBe(0);
+    expect(readJson(paths.unfinished).step).toBe('codex-hooks');
+    const again = gskillsJson(['sync'], env);
     expect([0, 4, 6], again.out).toContain(again.status);
     expect(readJson(paths.receipt).source).toMatchObject({ commit: v2.commit, commit_pinned: true, expect_manifest: v2.sha });
+  });
+
+  test('going back to an older release stays there: a scheduled sync only reports the newer one', () => {
+    const root = testDir('sync-going-back');
+    const env = makeSelfContainedEnv(root);
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1');
+    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const paths = gskillsPaths(env);
+    const source = (tag) => {
+      const r = install(runner, ['--release', tag, '--origin', v1.origin, '--yes', '--harness', 'codex'], env);
+      expect(r.status, r.out).toBe(0);
+      return readJson(paths.receipt).source;
+    };
+    expect(source('v1.1.0').commit_pinned).toBe(false);
+    for (let i = 0; i < 2; i++) expect(source('v1.0.0')).toMatchObject({ commit: v1.commit, commit_pinned: true });
+    const scheduled = gskillsJson(['sync', '--scheduled'], env);
+    expect(scheduled.body.status, scheduled.out).toBe('pinned_update_available');
+    expect(readJson(paths.receipt).source.commit).toBe(v1.commit);
+    expect(source('v1.1.0')).toMatchObject({ commit: v2.commit, commit_pinned: false });
   });
 
   test('pinned receipts default to check-only on --scheduled, and client-side dwell soak gates scheduled stable upgrades', () => {
@@ -673,20 +681,21 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(() => acquireSyncLock(paths, env, { mode: 'sync' })).toThrow(/is running.*stale_suspect/i);
     fs.rmSync(sp.syncLock, { force: true });
 
-    // Generation pruning protects active, last_verified_generation, rollback_hold, and journal references.
+    // Generation pruning protects active, last_verified_generation, and what an older gskills' saved installs name.
     const gensDir = path.join(paths.gskills, 'app-generations');
     fs.mkdirSync(gensDir, { recursive: true });
-    for (const id of ['gen-keep-verified', 'gen-keep-hold', 'gen-old-1', 'gen-old-2', 'gen-old-3', 'gen-old-4']) {
+    for (const id of ['gen-keep-verified', 'gen-keep-journal', 'gen-old-1', 'gen-old-2', 'gen-old-3', 'gen-old-4']) {
       fs.mkdirSync(path.join(gensDir, id), { recursive: true });
     }
     updateSyncState(paths, env, (s) => {
       s.last_verified_generation = 'gen-keep-verified';
-      s.rollback_hold = { blocked_commit: 'a'.repeat(40), generation: 'gen-keep-hold' };
       return s;
     });
+    fs.mkdirSync(paths.journalDir, { recursive: true });
+    fs.writeFileSync(path.join(paths.journalDir, 'install-journal-old.json'), JSON.stringify({ touched: [{ path: paths.app, link: path.join(gensDir, 'gen-keep-journal') }] }));
     const pruned = pruneGenerations(paths, env, { keepExtra: 1 });
     expect(fs.existsSync(path.join(gensDir, 'gen-keep-verified'))).toBe(true);
-    expect(fs.existsSync(path.join(gensDir, 'gen-keep-hold'))).toBe(true);
+    expect(fs.existsSync(path.join(gensDir, 'gen-keep-journal'))).toBe(true);
     expect(pruned.length).toBeGreaterThanOrEqual(2);
   });
 
@@ -774,14 +783,14 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(readJson(paths.receipt).source).toMatchObject({ commit: v2.commit, commit_pinned: true, expect_commit: v2.commit });
 
     // 2d. Crash recovery from a pinned stable sync MUST compare recSrc.commit against opts.expectCommit (not probe.commit)
-    // and check receipt.source.manifest_sha256 so matching pins resume without overwriting the rollback journal while mismatched pins fail closed!
+    // and check receipt.source.manifest_sha256 so matching pins resume without installing again while mismatched pins fail closed!
     const v2ManifestSha = readJson(paths.receipt).source.manifest_sha256;
     expect(v2ManifestSha).toMatch(/^[0-9a-f]{64}$/);
-    const journalBeforeResume = readJson(paths.journal)?.id ?? null;
+    const receiptBeforeResume = readJson(paths.receipt).id;
     const crashPinMismatchId = 'sync-crash-pin-mismatch-1';
     const crashPinMismatchDir = path.join(syncPaths(paths, env).workDir, crashPinMismatchId);
     fs.mkdirSync(crashPinMismatchDir, { recursive: true });
-    fs.writeFileSync(path.join(crashPinMismatchDir, 'stage1-result.json'), JSON.stringify({ journal_id: journalBeforeResume ?? 'j-pin-1', conflicts: [], kept: [] }) + '\n');
+    fs.writeFileSync(path.join(crashPinMismatchDir, 'stage1-result.json'), JSON.stringify({ journal_id: receiptBeforeResume, conflicts: [], kept: [] }) + '\n');
     updateSyncState(paths, env, (s) => {
       s.config.track_channel_explicit = true;
       s.in_progress_sync_id = crashPinMismatchId;
@@ -795,7 +804,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     const crashPinMatchId = 'sync-crash-pin-match-1';
     const crashPinMatchDir = path.join(syncPaths(paths, env).workDir, crashPinMatchId);
     fs.mkdirSync(crashPinMatchDir, { recursive: true });
-    fs.writeFileSync(path.join(crashPinMatchDir, 'stage1-result.json'), JSON.stringify({ journal_id: journalBeforeResume ?? 'j-pin-2', conflicts: [], kept: [] }) + '\n');
+    fs.writeFileSync(path.join(crashPinMatchDir, 'stage1-result.json'), JSON.stringify({ journal_id: receiptBeforeResume, conflicts: [], kept: [] }) + '\n');
     updateSyncState(paths, env, (s) => {
       s.config.track_channel_explicit = true;
       s.in_progress_sync_id = crashPinMatchId;
@@ -806,7 +815,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(matchManifestRetry.status, matchManifestRetry.out).toBe(0);
     expect(matchManifestRetry.body.data.resumed).toBe(true);
     expect(readSyncState(paths, env).config.track_channel_explicit).toBe(false);
-    expect(readJson(paths.journal)?.id ?? null).toBe(journalBeforeResume);
+    expect(fs.existsSync(paths.unfinished)).toBe(false);
 
     // 2e. Direct pinned install fails closed if clearing track_channel_explicit in sync/state.json fails!
     const syncStateFile = syncPaths(paths, env).stateFile;
@@ -819,7 +828,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
       expect(readJson(paths.receipt).id).toBe(savedReceiptId);
     } finally {
       fs.writeFileSync(syncStateFile, savedSyncStateRaw);
-      fs.rmSync(paths.journal, { force: true });
+      fs.rmSync(paths.unfinished, { force: true });
     }
 
     const v3 = publishRelease(root, 'v1.2.0', 'skills-v2', { origin: v1.origin, stable: true });
@@ -828,13 +837,13 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(schedAfterPin.body.status).toBe('pinned_update_available');
     expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
 
-    // 3. In-process failure (corrupt/unfinished journal under --no-runtime-upgrade) MUST NOT report clean or advance last_success_at!
+    // 3. In-process failure under --no-runtime-upgrade MUST NOT report clean or advance last_success_at!
     const successBeforeFail = readSyncState(paths, env).last_success_at;
-    fs.writeFileSync(paths.journal, JSON.stringify({ id: 'stuck-run', status: 'running', touched: [] }, null, 2) + '\n');
+    fs.writeFileSync(path.join(paths.gskills, 'install.lock'), process.pid + '\n');
     const inProcFail = gskillsJson(['sync', '--no-runtime-upgrade'], env);
     expect(inProcFail.status).not.toBe(0);
     expect(readSyncState(paths, env).last_success_at).toBe(successBeforeFail);
-    fs.rmSync(paths.journal, { force: true });
+    fs.rmSync(path.join(paths.gskills, 'install.lock'));
 
     // 4. Unknown/diverged ancestry (unrelated git repo origin) fails closed (exit 6) without --allow-downgrade!
     const unrelatedRoot = path.join(root, 'unrelated-repo-root');
@@ -893,7 +902,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(fs.readFileSync(path.join(secDir, 'SKILL.md'), 'utf8')).toContain('Secondary workspace local edit.');
   });
 
-  test('pass-2 hardening: main --expect-commit mismatch, --expect-manifest on main, verified-source gate, takeLock env isolation, corrupt state fail-closed, status lock fields, failed-journal idle guard, checkSkill .git & symlink preservation, and corrupt generation repair', () => {
+  test('pass-2 hardening: main --expect-commit mismatch, --expect-manifest on main, verified-source gate, takeLock env isolation, corrupt state fail-closed, status lock fields, unfinished-install idle guard, checkSkill .git & symlink preservation, and corrupt generation repair', () => {
     const root = testDir('sync-pass2-hardening');
     const runner = makeSource(root, 'skills-v1');
     const editSkill = (d, note) => {
@@ -911,7 +920,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(gskillsJson(['sync', 'config', '--channel', 'main'], env).status).toBe(0);
 
     // 1. --channel main --expect-commit <older v1> fails closed with GSKILLS_RELEASE_DIGEST_MISMATCH
-    //    (never bypasses no-downgrade/rollback guards).
+    //    (never bypasses the no-downgrade guard).
     const mismatchMain = gskillsJson(['sync', '--channel', 'main', '--expect-commit', v1.commit], env);
     expect(mismatchMain.status, mismatchMain.out).toBe(1);
     expect(mismatchMain.err.code).toBe('GSKILLS_RELEASE_DIGEST_MISMATCH');
@@ -966,24 +975,22 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
       heldLock.release();
     }
 
-    // 6. Corrupt sync/state.json fails closed inside updateSyncState instead of wiping rollback_hold/config.
+    // 6. Corrupt sync/state.json fails closed inside updateSyncState instead of wiping config.
     const sp = syncPaths(paths, env);
     const savedStateRaw = fs.readFileSync(sp.stateFile, 'utf8');
     fs.writeFileSync(sp.stateFile, '{corrupt json!!!');
     expect(() => updateSyncState(paths, env, (s) => s)).toThrow(/corrupt or unreadable/);
     fs.writeFileSync(sp.stateFile, savedStateRaw);
 
-    // 7. Fast idle up_to_date shortcut does NOT trigger when paths.journal has status === 'failed'.
-    const savedJournal = fs.existsSync(paths.journal) ? fs.readFileSync(paths.journal, 'utf8') : null;
-    fs.writeFileSync(paths.journal, JSON.stringify({ id: 'j-failed-test', status: 'failed', touched: [] }));
-    const checkWithFailedJournal = gskillsJson(['sync', '--check', '--channel', 'main'], env);
-    expect(checkWithFailedJournal.status, checkWithFailedJournal.out).toBe(10);
-    expect(checkWithFailedJournal.body.status).toBe('update_available');
+    // 7. Fast idle up_to_date shortcut does NOT trigger over an unfinished install.
+    fs.writeFileSync(paths.unfinished, JSON.stringify({ step: 'skills' }));
+    const checkUnfinished = gskillsJson(['sync', '--check', '--channel', 'main'], env);
+    expect(checkUnfinished.status, checkUnfinished.out).toBe(10);
+    expect(checkUnfinished.body.status).toBe('update_available');
     // Routine sync --check fix command does not inadvertently pin --expect-commit, while pinned_sync_command preserves it.
-    expect(checkWithFailedJournal.body.fix).not.toContain('--expect-commit');
-    expect(checkWithFailedJournal.body.data.pinned_sync_command).toContain('--expect-commit ' + v2.commit);
-    if (savedJournal !== null) fs.writeFileSync(paths.journal, savedJournal);
-    else fs.rmSync(paths.journal, { force: true });
+    expect(checkUnfinished.body.fix).not.toContain('--expect-commit');
+    expect(checkUnfinished.body.data.pinned_sync_command).toContain('--expect-commit ' + v2.commit);
+    fs.rmSync(paths.unfinished);
 
     // 8. checkSkill rejects .git inside a skill folder, and materializeConflictWorkdir preserves symlinks without dereferencing.
     const dotGitSkill = path.join(root, 'dotgit-skill');
@@ -1028,7 +1035,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     const repairedGen = activeAppGeneration(paths);
     expect(repairedGen).toBeTruthy();
     expect(repairedGen).not.toBe(activeGen);
-    // Previous active generation is preserved on disk so journal rollback stays valid until pruned.
+    // Previous active generation is preserved on disk until pruned.
     expect(fs.existsSync(activeGenDir)).toBe(true);
     expect(fs.existsSync(path.join(paths.gskills, 'app-generations', '.' + repairedGen + '.sha256'))).toBe(true);
 
@@ -1054,13 +1061,12 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(ackBad.status, ackBad.out).toBe(2);
     expect(ackBad.err.code).toBe('GSKILLS_USAGE');
 
-    // 12. Fresh install into a home with leftover sync/state.json clears stale origin, rollback_hold, and pending_queue.
+    // 12. Fresh install into a home with leftover sync/state.json clears stale origin and pending_queue.
     const freshHome = path.join(root, 'reinstall-reset-home');
     const freshEnv = makeSelfContainedEnv(root, { GSKILLS_HOME: freshHome });
     const freshPaths = gskillsPaths(freshEnv);
     updateSyncState(freshPaths, freshEnv, (s) => {
       s.config.origin = 'https://example.invalid/old-fork.git';
-      s.rollback_hold = { commit: v2.commit, blocked_commit: v2.commit, tag: 'v2.0.0', channel: 'stable' };
       s.pending_queue = [{ item_id: 'old:item', skill: 'old', kind: 'merge_clash', human_only: false, attempts: 1 }];
       return s;
     });
@@ -1068,7 +1074,6 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(freshInst.status, freshInst.out).toBe(0);
     const freshSyncState = readSyncState(freshPaths, freshEnv);
     expect(freshSyncState.config.origin).toBeNull();
-    expect(freshSyncState.rollback_hold).toBeNull();
     expect(freshSyncState.pending_queue).toEqual([]);
 
     // 13. syncVerifyCommand clears resolved clean_merge_waiting items when mine no longer reports pending_merge.
@@ -1113,7 +1118,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(applyNoQueue.err.code).toBe('GSKILLS_SYNC_APPLY_STALE');
   });
 
-  test('final-pass hardening: clean_merge_waiting reconcile across idle/carry/mine-error, declined apply stale, OpenClaw digest sync, rollback backup preservation, concurrent swap guard, symlink-safe gskillsTreeDigest, and lean journal', () => {
+  test('final-pass hardening: clean_merge_waiting reconcile across idle/carry/mine-error, declined apply stale, OpenClaw digest sync, swap backup preservation, concurrent swap guard, and symlink-safe gskillsTreeDigest', () => {
     const root = testDir('sync-final-hardening');
     const env = makeSelfContainedEnv(root);
     const runner = makeSource(root, 'skills-v1', { name: 'runner' });
@@ -1124,17 +1129,11 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     const skillName = Object.keys(st0.skills).sort()[0];
     expect(skillName).toBeTruthy();
 
-    // 1. Lean journal: after syncing to v1.1.0, journal.json source has NO manifest or manifest_raw Buffer.
-    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
     const syncV2 = gskillsJson(['sync'], env);
     expect(syncV2.status, syncV2.out).toBe(0);
-    const journalRaw = fs.readFileSync(paths.journal, 'utf8');
-    expect(journalRaw.length).toBeLessThan(65_536);
-    const journalData = JSON.parse(journalRaw);
-    expect(journalData.source?.manifest).toBeUndefined();
-    expect(journalData.source?.manifest_raw).toBeUndefined();
 
-    // 2. Idle up-to-date sync clears resolved clean_merge_waiting items (exits 0 instead of 4).
+    // 1. Idle up-to-date sync clears resolved clean_merge_waiting items (exits 0 instead of 4).
     updateSyncState(paths, env, (s) => {
       s.pending_queue.push({
         item_id: 'clean_merge_waiting:' + skillName,
@@ -1151,7 +1150,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(idleRes.body.status).toBe('up_to_date');
     expect(readSyncState(paths, env).pending_queue.some((q) => q.kind === 'clean_merge_waiting')).toBe(false);
 
-    // 3. When mine.status throws (symlinked paths.mine), sync --verify preserves clean_merge_waiting items.
+    // 2. When mine.status throws (symlinked paths.mine), sync --verify preserves clean_merge_waiting items.
     const mineBackup = path.join(root, 'mine-backup');
     const mineExisted = fs.existsSync(paths.mine);
     if (mineExisted) fs.renameSync(paths.mine, mineBackup);
@@ -1174,13 +1173,13 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     fs.unlinkSync(paths.mine);
     if (mineExisted) fs.renameSync(mineBackup, paths.mine);
 
-    // 4. Carry-forward during a new sync release drops resolved clean_merge_waiting items.
+    // 3. Carry-forward during a new sync release drops resolved clean_merge_waiting items.
     publishRelease(root, 'v1.2.0', 'skills-v2', { origin: v1.origin, stable: true, edit: (src) => { fs.appendFileSync(path.join(src, 'README.md'), '\nv1.2.0\n'); } });
     const syncV3 = gskillsJson(['sync'], env);
     expect(syncV3.status, syncV3.out).toBe(0);
     expect(readSyncState(paths, env).pending_queue.some((q) => q.kind === 'clean_merge_waiting')).toBe(false);
 
-    // 5. Declining a mine merge makes sync apply (--dry-run and mutating) fail with exit 7 (GSKILLS_SYNC_APPLY_STALE).
+    // 4. Declining a mine merge makes sync apply (--dry-run and mutating) fail with exit 7 (GSKILLS_SYNC_APPLY_STALE).
     const clashMd = path.join(paths.skills, skillName, 'SKILL.md');
     const origLines = fs.readFileSync(clashMd, 'utf8').split('\n');
     const fenceEnd = origLines.indexOf('---', 1);
@@ -1243,7 +1242,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(idleAfterMaxAttempts.status, idleAfterMaxAttempts.out).toBe(0);
     expect(readSyncState(paths, env).pending_queue.some((q) => q.skill === skillName && q.kind === 'max_attempts_exceeded')).toBe(false);
 
-    // 6. Standalone OpenClaw workspace_skill_digests updates when sync apply replaces a skill copy.
+    // 5. Standalone OpenClaw workspace_skill_digests updates when sync apply replaces a skill copy.
     publishRelease(root, 'v1.4.0', 'skills-v2', {
       origin: v1.origin,
       stable: true,
@@ -1287,7 +1286,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(stAfterOc.harnesses.openclaw.workspace_skill_digests[skillName]).toBe(expectedOcDig);
     expect(fs.readFileSync(path.join(ocSkillsDir, 'SKILL.md'), 'utf8')).toContain('Combined v1.4.0 local + upstream guidance.');
 
-    // 7. refreshHarnessCopiesForSkill catches concurrent live edits before swap AND retains .prev backup when rollback restore throws.
+    // 6. refreshHarnessCopiesForSkill catches concurrent live edits before swap AND retains .prev backup when rollback restore throws.
     const swapRoot = path.join(root, 'swap-unit');
     const swapPaths = { skills: path.join(swapRoot, 'skills') };
     const swapLive = path.join(swapPaths.skills, 'demo-skill');
@@ -1327,7 +1326,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(retainedPrev.length).toBe(1);
     expect(fs.readFileSync(path.join(swapPaths.skills, retainedPrev[0], 'SKILL.md'), 'utf8')).toContain('Live edited body.');
 
-    // 8. gskillsTreeDigest matches hashTree/treeDigest on normal trees and hashes symlinks via lstatSync without traversing target.
+    // 7. gskillsTreeDigest matches hashTree/treeDigest on normal trees and hashes symlinks via lstatSync without traversing target.
     const normalDir = path.join(root, 'digest-normal');
     fs.mkdirSync(path.join(normalDir, 'sub'), { recursive: true });
     fs.writeFileSync(path.join(normalDir, 'SKILL.md'), 'normal skill\n');
@@ -1364,7 +1363,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(metrics.network_calls).toBe(0);
   });
 
-  test('PR-2 follow-up hardening: 2-phase swap rollback & expected-absence guard, submit meta digest check, post-install resume preserving rollback journal, strict sync_id validation, mine_backed parity, and retry/ack-shadow lock', () => {
+  test('PR-2 follow-up hardening: 2-phase swap rollback & expected-absence guard, submit meta digest check, post-install resume without a second install, strict sync_id validation, mine_backed parity, and retry/ack-shadow lock', () => {
     const root = testDir('sync-pr2-hardening');
     const env = makeSelfContainedEnv(root);
     const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
@@ -1407,13 +1406,13 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     swapHandle.rollback();
     expect(fs.readFileSync(path.join(primLive, 'SKILL.md'), 'utf8')).toBe('# Live v1\n');
 
-    // 3. Post-install resume from completed stage1-result.json preserves rollback journal ID!
-    const origJournal = readJson(paths.journal);
+    // 3. Post-install resume from completed stage1-result.json does not install again!
+    const receiptBefore = readJson(paths.receipt).id;
     const resumeSyncId = 'sync-resume-test-1';
     const resumeWorkDir = path.join(sp.workDir, resumeSyncId);
     fs.mkdirSync(resumeWorkDir, { recursive: true });
     fs.writeFileSync(path.join(resumeWorkDir, 'stage1-result.json'), JSON.stringify({
-      journal_id: origJournal.id,
+      journal_id: receiptBefore,
       added: [],
       updated: [],
       removed: [],
@@ -1430,7 +1429,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     const resumedRes = gskillsJson(['sync', '--channel', 'stable'], env);
     expect(resumedRes.status, resumedRes.out).toBe(0);
     expect(resumedRes.body.data.resumed).toBe(true);
-    expect(readJson(paths.journal).id).toBe(origJournal.id);
+    expect(readJson(paths.receipt).id).toBe(receiptBefore);
     expect(readSyncState(paths, env).in_progress_sync_id).toBeNull();
 
     // 4. MINE_BACKED_MERGE_KINDS includes needs_layer2_audit/safety_blocked while mine_backed:false merge_base_unknown survives idle sync!

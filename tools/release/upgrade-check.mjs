@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Installs a published release, updates it to the checked-out release candidate
 // with the updater that release shipped, and fails on a refused update, a lost
-// edit or a changed opt-out. It also kills an update part way, finishes it with a
-// second gskills sync, and rolls back. Nothing is published: the install has its
-// own temporary home and reads a local copy of this repository.
+// edit or a changed opt-out. It also kills an update part way and finishes it with a
+// second gskills sync, then goes back to the old release with that release's own
+// installer. Nothing is published: the install has its own temporary home and reads
+// a local copy of this repository.
 //   node tools/release/upgrade-check.mjs --from stable --tag vX.Y.Z --manifest FILE
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -14,6 +15,7 @@ import { fileURLToPath } from "node:url";
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(SELF), "../..");
 const ORIGIN = "https://github.com/garrytan/gskills.git";
+const KILL_STEPS = ["runtime", "skills", "receipt"];
 const KILL_STEP = "GSKILLS_UPGRADE_CHECK_KILL_STEP";
 const KILLER = "GSKILLS_UPGRADE_CHECK_PID";
 const OWN = "upgrade-check-own-skill";
@@ -29,6 +31,8 @@ const must = (cmd, args, opts) => {
   return r.stdout.trim();
 };
 const git = (...args) => must("git", ["-C", ROOT, ...args]);
+// The version tag of the release a commit was published as.
+const oldTag = (commit) => git("tag", "--points-at", commit).split("\n").find((t) => /^v\d/.test(t)) ?? "stable";
 const readJson = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
 
 function files(dir) {
@@ -72,7 +76,7 @@ function makeHome(tmp, origin) {
 const optOuts = (h) => {
   const s = readJson(path.join(h.home, ".gskills", "state.json"));
   const sync = readJson(path.join(h.home, ".gskills", "sync", "state.json"));
-  return JSON.stringify({ off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, sync: sync.config, files: ["mine.off", "follow/auto.off"].filter((f) => fs.existsSync(path.join(h.home, ".gskills", f))) });
+  return JSON.stringify({ off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, sync: { ...sync.config, track_channel_explicit: undefined }, files: ["mine.off", "follow/auto.off"].filter((f) => fs.existsSync(path.join(h.home, ".gskills", f))) });
 };
 
 function check(from, { tag, manifest, commit }) {
@@ -129,25 +133,24 @@ function check(from, { tag, manifest, commit }) {
       expect(doctor.status === 0, when + ": gskills doctor passes", doctor.out);
       kept(when);
     };
-    const rolledBack = (when) => {
-      const r = h.gskills(["rollback"]);
-      expect(r.status === 0, when + ": gskills rollback finishes", r.out);
-      const now = files(h.skills);
-      const differ = [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((f) => before[f] !== now[f]);
-      expect(!differ.length, when + ": every skill file is what it was before the update", differ.slice(0, 20).join("\n"));
-      expect(optOuts(h) === choices, when + ": every opt-out is unchanged");
-    };
-
     origin.publish({ tag, commit, manifest });
-    updated("update", h.gskills(["sync"]));
-    rolledBack("rollback");
-    for (const step of ["runtime", "skills", "receipt"]) {
-      const killed = h.gskills(["sync", "--clear-hold"], { BUN_OPTIONS: "--preload=" + SELF, [KILL_STEP]: step, [KILLER]: String(process.pid) });
-      const journal = readJson(path.join(h.home, ".gskills", "install-journal.json"));
-      expect(killed.status === null && journal.status === "running" && journal.current_step === step, "the update was killed in its " + step + " step", killed.out);
-      updated("second sync after a kill in " + step, h.gskills(["sync", "--clear-hold"]));
-      rolledBack("rollback after a kill in " + step);
+    const saved = path.join(tmp, "before-update");
+    fs.cpSync(h.home, saved, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+    for (const step of KILL_STEPS) {
+      const killed = h.gskills(["sync"], { BUN_OPTIONS: "--preload=" + SELF, [KILL_STEP]: step, [KILLER]: String(process.pid) });
+      const note = path.join(h.home, ".gskills", "install-unfinished.json");
+      expect(killed.status === null && fs.existsSync(note) && readJson(note).step === step, "the update was killed in its " + step + " step", killed.out);
+      updated("second sync after a kill in " + step, h.gskills(["sync"]));
+      fs.rmSync(h.home, { recursive: true, force: true });
+      fs.cpSync(saved, h.home, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
     }
+    updated("update", h.gskills(["sync"]));
+    const old = git("rev-parse", from + "^{commit}");
+    const back = run(path.join(checkout, "install.mjs"), ["--release", from === "stable" ? oldTag(old) : from, "--expect-commit", old, "--yes", "--no-schedule"], { cwd: checkout, env: h.env });
+    expect(back.status === 0 && JSON.stringify(readJson(path.join(h.home, ".gskills", "install-receipt.json"))).includes(old), "going back: the old release installs over the candidate", back.out);
+    const doctor = h.gskills(["doctor"]);
+    expect(doctor.status === 0, "going back: gskills doctor passes", doctor.out);
+    kept("going back");
   } catch (e) {
     expect(false, "the check ran to its end", e.stack);
   } finally {
@@ -179,9 +182,9 @@ function killAt(step) {
   const rename = fs.renameSync;
   fs.renameSync = function renameSync(from, to, ...rest) {
     const result = rename.call(this, from, to, ...rest);
-    if (String(to).endsWith("install-journal.json")) {
+    if (String(to).endsWith("install-unfinished.json")) {
       const j = JSON.parse(fs.readFileSync(to, "utf8"));
-      if (j.current_step === step && !j.steps.includes(step)) {
+      if (j.step === step) {
         if (process.ppid !== Number(process.env[KILLER])) process.kill(process.ppid, "SIGKILL");
         process.kill(process.pid, "SIGKILL");
       }

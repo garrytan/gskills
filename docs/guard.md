@@ -191,17 +191,13 @@ It never retries anything, and nothing it prints suggests allowing a tool for go
 
 Codex's `config.toml` gets the same care: gskills records each entry it writes (and anything it's about to write) in `state.json`, plans again up to three times when the file changes under it, keeps a copy of the file as it was in `~/.gskills/guard/codex-config.displaced.toml`, readable only by you, and won't write through a symbolic link or into a file it can't read as TOML (`GSKILLS_GUARD_CONFIG_UNREADABLE`, naming the line and column). Nothing gskills prints shows the file's text. `gskills guard off` and `gskills uninstall` take out only gskills' lines, and put back an `approval_mode` of yours that `gskills guard lock` replaced.
 
-## Rollback
-
-`gskills rollback` restores `state.json` with everything else, so guard choices made after that install (`allow`, `lock`, `reset`, `on`, `off`) go back to how they were then. A guard change on its own never blocks a rollback. If you edited `settings.json` or Codex's `config.toml` yourself after the install, or after an install that stopped part way, rollback stops with `GSKILLS_ROLLBACK_BLOCKED` and changes nothing, so your edit is kept. The same happens when another program kept changing `settings.json` while the install wrote its rules. It offers `gskills guard off` first, which takes out only gskills' rules, and `gskills rollback --force`, which restores the files anyway.
-
 ## Troubleshooting
 
 | You see | What it means | Fix |
 | --- | --- | --- |
 | `GSKILLS_GUARD_BUSY` | `settings.json` kept changing while gskills wrote it. Nothing was written. | Wait a moment, then `gskills guard sync`. |
 | `GSKILLS_USAGE` (exit 2): "Another gskills command that changes the install is running" | A background index refresh (triggered by a routing turn) or another install command holds `~/.gskills/install.lock`. | Wait a few seconds and retry `gskills guard sync`. Never delete `install.lock` while its process is still running; gskills clears stale locks automatically once a dead process exits. |
-| `GSKILLS_GUARD_PARTIAL` (exit 3) | The level or install you asked for is done; the guard isn't fully written. | Fix what it names, then `gskills guard sync`. A rollback isn't needed. |
+| `GSKILLS_GUARD_PARTIAL` (exit 3) | The level or install you asked for is done; the guard isn't fully written. | Fix what it names, then `gskills guard sync`. |
 | "reminder only (Claude Code 2.1.x is older than 2.1.332 ...)" | The lock was tested from 2.1.332. | Update Claude Code, then `gskills guard sync`. |
 | "removed, not confirmed" | A rule gskills wrote is gone from the file. | `gskills guard allow <tool>`, or the `reset` or `lock` command the message names. |
 | `GSKILLS_DOCTOR_GUARD` | A rule is gone or was never written, or the installed list isn't the one the install wrote. | As above, or run `install.mjs` again from your checkout. |

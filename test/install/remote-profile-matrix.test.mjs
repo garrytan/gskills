@@ -830,7 +830,7 @@ describe('64-skill brain-modes.json remote matrix & capability probe', () => {
     expect(readJson(sa.paths.state).install_profile).toBe('standalone');
   });
 
-  test('post-round-2 hardening: ambient GBRAIN_ROOT/GBRAIN_BIN local compat, OpenClaw remote gateway, capabilities fallback errors, fail-closed grants, identity assertions, and sync rollback restamp', () => {
+  test('post-round-2 hardening: ambient GBRAIN_ROOT/GBRAIN_BIN local compat, OpenClaw remote gateway, capabilities fallback errors, fail-closed grants, and identity assertions', () => {
     const { root, env, paths } = makeBaseMachine('remote-hardening');
 
     // Fix 2: ambient GBRAIN_ROOT (source checkout without bin/gbrain) and pre-whoami local GBRAIN_BIN do NOT force remote probe
@@ -1007,43 +1007,14 @@ describe('64-skill brain-modes.json remote matrix & capability probe', () => {
     // Remote OpenClaw allows link-brain rotation
     const rOcLink = gskills(['link-brain', '--gbrain-bin', ocLauncher.binPath, '--yes'], ocEnv);
     expect(rOcLink.status, rOcLink.out).toBe(0);
-
-    // Fix 8: same-commit remote sync re-probe restamps state.json so gskills rollback without --force succeeds
-    const rbHome = makeBaseMachine('remote-sync-rollback');
-    const rbOrigin = path.join(rbHome.root, 'origin');
-    fs.cpSync(REPO, rbOrigin, { recursive: true, filter: (s) => !s.includes(path.sep + '.git') && !s.includes(path.sep + 'node_modules') });
-    const gitBin = whichReal('git');
-    const { spawnSync } = require('node:child_process');
-    const git = (args) => {
-      const r = spawnSync(gitBin, args, { cwd: rbOrigin, encoding: 'utf8', env: { ...rbHome.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' } });
-      if (r.status !== 0) throw new Error(r.stderr || r.stdout);
-      return r.stdout.trim();
-    };
-    git(['init', '-b', 'main']);
-    git(['add', '.']);
-    git(['commit', '-m', 'seed']);
-    const rbLauncher = makeFakeLauncher(rbHome.root, 'rb-brain', {
-      whoami: ENVELOPES.memoryWriterFull,
-      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'rb-1' },
-    });
-    const rRbInit = install(rbOrigin, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', rbLauncher.binPath, '--sync-channel', 'main', '--no-schedule'], rbHome.env);
-    expect(rRbInit.status, rRbInit.out).toBe(0);
-    // Same-commit scheduled sync re-probes and rewrites state.json under install.lock + restamp
-    const rRbSync = gskills(['sync', '--scheduled', '--channel', 'main', '--origin', rbOrigin, '--json'], rbHome.env);
-    expect([0, 4]).toContain(rRbSync.status);
-    const rbSyncDoc = JSON.parse(rRbSync.stdout);
-    expect(rbSyncDoc.data?.remote_sync?.reprobed).toBe(true);
-    // Subsequent rollback without --force must NOT fail with GSKILLS_ROLLBACK_BLOCKED
-    const rRbBack = gskills(['rollback'], rbHome.env);
-    expect(rRbBack.status, rRbBack.out).toBe(0);
   });
 
-  test('PR 2 installer corner cases: unverified reindex restamp, endpoint/missing-receipt cached-remote guard, --expected-url without gbrain, remote OpenClaw gateway upgrade & --config-plan --level > 0, OpenClaw workspace link-brain --install-profile gbrain, and Hermes gbrain-split uninstall', () => {
+  test('PR 2 installer corner cases: unverified reindex, endpoint/missing-receipt cached-remote guard, --expected-url without gbrain, remote OpenClaw gateway upgrade & --config-plan --level > 0, OpenClaw workspace link-brain --install-profile gbrain, and Hermes gbrain-split uninstall', () => {
     const { reprobeRemoteForSync } = require('../../lib/install/gbrain.mjs');
     const { spawnSync } = require('node:child_process');
     const gitBin = whichReal('git');
 
-    // 1. Same-commit unverified -> verified sync reindexes standalone catalogs and restamps them so rollback without --force succeeds
+    // 1. Same-commit unverified -> verified sync reindexes standalone catalogs
     const unvHome = makeBaseMachine('remote-unv-restamp');
     const unvOrigin = path.join(unvHome.root, 'origin');
     fs.cpSync(REPO, unvOrigin, { recursive: true, filter: (s) => !s.includes(path.sep + '.git') && !s.includes(path.sep + 'node_modules') });
@@ -1067,8 +1038,6 @@ describe('64-skill brain-modes.json remote matrix & capability probe', () => {
     const rUnvSync = gskills(['sync', '--channel', 'main', '--origin', unvOrigin, '--json'], unvHome.env);
     expect([0, 4]).toContain(rUnvSync.status);
     expect(readJson(unvHome.paths.state).remote_probe).toBe('verified');
-    const rUnvBack = gskills(['rollback'], unvHome.env);
-    expect(rUnvBack.status, rUnvBack.out).toBe(0);
 
     // 2. --allow-cached-remote & reprobeRemoteForSync enforce fail-closed endpoint and missing-receipt rotation guards
     const rotHome = makeBaseMachine('remote-endpoint-guard');

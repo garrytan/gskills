@@ -388,7 +388,7 @@ describe('T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, co
   });
 });
 
-describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach, CAS rollback, scoping, and real-binary fixture', () => {
+describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach, scoping, and real-binary fixture', () => {
   test('closed-schema validator fails closed with GSKILLS_MUSE_SETTINGS_UNSUPPORTED on schema_version != 1, malformed JSON, and unknown top-level keys', () => {
     const root = testDir('t17-muse-closed-schema');
     const env = makeHarnessEnv(root, { muse: true });
@@ -543,7 +543,7 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     expect(JSON.stringify(mSetAfter)).toContain('echo user-muse-hook');
   });
 
-  test('CAS json_hooks rollback on Muse preserves concurrent foreign edits and comma-scoped mixed flags toggle harnesses independently', () => {
+  test('comma-scoped mixed flags toggle harnesses independently and keep a hook someone else added', () => {
     const root = testDir('t17-muse-cas-and-scope');
     const env = makeHarnessEnv(root, { claude: true, muse: true });
     const src = makeStandaloneSource(root, 't17-scope');
@@ -556,71 +556,29 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     expect(st1.harnesses['claude-code'].resolver_only).toBe(false);
     expect(st1.harnesses.muse.resolver_only).toBe(true);
 
-    // Add a concurrent foreign hook to Muse settings.json after install, then rollback
+    // A hook someone else adds to Muse's settings.json survives the swap below
     const curMuse = readJson(paths.museSettings);
     curMuse.hooks.SessionStart.push({ hooks: [{ type: 'command', command: 'echo concurrent-foreign-hook', timeout: 5 }] });
     writeJson(paths.museSettings, curMuse);
 
-    const rb = gskills(['rollback'], env);
-    expect(rb.status, rb.out).toBe(0);
-    const rolledMuse = readJson(paths.museSettings);
-    expect(JSON.stringify(rolledMuse)).toContain('echo concurrent-foreign-hook');
-    expect(JSON.stringify(rolledMuse)).not.toContain('gskills-hook.mjs');
-
-    // Fresh install again and swap modes with mixed flags in one command
-    const r2 = install(src, ['--harness', 'claude-code,muse', '--resolver-only=muse', '--yes'], env);
-    expect(r2.status, r2.out).toBe(0);
+    // Swap modes with mixed flags in one command
     const rSwap = install(src, ['--harness', 'claude-code,muse', '--resolver-only=claude-code', '--no-resolver-only=muse', '--yes'], env);
     expect(rSwap.status, rSwap.out).toBe(0);
     const stSwap = readJson(paths.state);
     expect(stSwap.harnesses['claude-code'].resolver_only).toBe(true);
     expect(stSwap.harnesses.muse.resolver_only).toBe(false);
+    expect(JSON.stringify(readJson(paths.museSettings))).toContain('echo concurrent-foreign-hook');
     expect(fs.existsSync(paths.marketplace)).toBe(false);
     expect(readJson(path.join(env.XDG_DATA_HOME, 'muse', 'plugins', 'installed.json')).plugins.gsk).toBeTruthy();
   });
 
-  test('interrupted mixed-scope --resume preserves both --resolver-only and --no-resolver-only scopes and dropped Muse retains pending_detach on hook removal failure', () => {
-    const root = testDir('t17-resume-and-pending-detach');
+  test('a dropped Muse retains pending_detach on hook removal failure', () => {
+    const root = testDir('t17-pending-detach');
     const env = makeHarnessEnv(root, { claude: true, muse: true });
     const src = makeStandaloneSource(root, 't17-res');
     const paths = gskillsPaths(env);
 
-    // 1. Start with claude-code plugin + muse resolver-only
-    const rInit = install(src, ['--harness', 'claude-code,muse', '--resolver-only=muse', '--yes'], env);
-    expect(rInit.status, rInit.out).toBe(0);
-    expect(readJson(paths.state).harnesses['claude-code'].resolver_only).toBe(false);
-    expect(readJson(paths.state).harnesses.muse.resolver_only).toBe(true);
-
-    // Simulate an install interrupted after recording mixed scopes (--resolver-only=claude-code --no-resolver-only=muse)
-    const jDoc = readJson(paths.journal);
-    jDoc.status = 'failed';
-    jDoc.steps = [];
-    jDoc.argv = ['--harness', 'claude-code,muse', '--resolver-only=claude-code', '--no-resolver-only=muse', '--yes'];
-    writeJson(paths.journal, jDoc, 0o600);
-
-    // Plain --resume must preserve BOTH scopes: claude-code -> resolver-only AND muse -> plugin
-    const rResumed = install(src, ['--resume', '--yes'], env);
-    expect(rResumed.status, rResumed.out).toBe(0);
-    const stResumed = readJson(paths.state);
-    expect(stResumed.harnesses['claude-code'].resolver_only).toBe(true);
-    expect(stResumed.harnesses.muse.resolver_only).toBe(false);
-    expect(readJson(path.join(env.XDG_DATA_HOME, 'muse', 'plugins', 'installed.json')).plugins.gsk).toBeTruthy();
-
-    // 1b. Scoped CLI override on --resume over a saved bare --no-resolver-only expands cleanly without throwing
-    const rBothRo = install(src, ['--harness', 'claude-code,muse', '--resolver-only', '--yes'], env);
-    expect(rBothRo.status, rBothRo.out).toBe(0);
-    const jDoc2 = readJson(paths.journal);
-    jDoc2.status = 'failed';
-    jDoc2.steps = [];
-    jDoc2.argv = ['--harness', 'claude-code,muse', '--no-resolver-only', '--yes'];
-    writeJson(paths.journal, jDoc2, 0o600);
-    const rScopedOverride = install(src, ['--resume', '--resolver-only=claude-code', '--yes'], env);
-    expect(rScopedOverride.status, rScopedOverride.out).toBe(0);
-    const stOverride = readJson(paths.state);
-    expect(stOverride.harnesses['claude-code'].resolver_only).toBe(true);
-    expect(stOverride.harnesses.muse.resolver_only).toBe(false);
-
-    // 2. Switch Muse back to resolver-only, corrupt settings.json, and drop Muse via --harness claude-code
+    // Install Muse resolver-only, corrupt settings.json, and drop Muse via --harness claude-code
     const rMuseRo = install(src, ['--harness', 'claude-code,muse', '--resolver-only=claude-code,muse', '--yes'], env);
     expect(rMuseRo.status, rMuseRo.out).toBe(0);
     const savedMuseSettings = fs.readFileSync(paths.museSettings, 'utf8');
@@ -770,18 +728,7 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     expect(unB.status, unB.out).toBe(0);
     expect(readJson(path.join(pA.claudePlugins, 'installed_plugins.json')).plugins['gsk@gsk-local']).toBeTruthy();
 
-    // 8. Bare reinstall of Muse resolver-only skips no-op json_hooks op so rollback keeps pre-existing Muse hooks
-    const rNoop = testDir('p2-muse-noop-rb');
-    const envNoop = makeHarnessEnv(rNoop, { muse: true });
-    const srcNoop = makeStandaloneSource(rNoop, 'p2-noop');
-    const pNoop = gskillsPaths(envNoop);
-    expect(install(srcNoop, ['--harness', 'muse', '--resolver-only', '--yes'], envNoop).status).toBe(0);
-    expect(install(srcNoop, ['--harness', 'muse', '--yes'], envNoop).status).toBe(0);
-    const noopRb = gskills(['rollback'], envNoop);
-    expect(noopRb.status, noopRb.out).toBe(0);
-    expect(JSON.stringify(readJson(pNoop.museSettings))).toContain('gskills-hook.mjs');
-
-    // 9. Doctor flags shadow_probe_failed (exit 1) when resolver-only index.bin is corrupted
+    // 8. Doctor flags shadow_probe_failed (exit 1) when resolver-only index.bin is corrupted
     const rCorrupt = testDir('p2-doctor-corrupt');
     const envCorrupt = makeHarnessEnv(rCorrupt, { claude: true });
     const srcCorrupt = makeStandaloneSource(rCorrupt, 'p2-corrupt');
