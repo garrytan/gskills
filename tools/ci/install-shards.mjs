@@ -19,14 +19,16 @@ export const TEST_DIR = "test/install";
 export const DEFAULT_SECONDS = 100;
 
 // Middle time in seconds for each file across 42 passing floor and stable runs on
-// GitHub's machines, 2026-12-22 to 2026-12-23. Only the ratios matter.
+// GitHub's machines, 2026-12-22 to 2026-12-23. Files added since are from one
+// run, and sync-stopped is an estimate. Only the ratios matter.
 export const SECONDS = {
   "test/install/mine-install.test.mjs": 640,
+  "test/install/run-again.test.mjs": 500,
+  "test/install/install-edits.test.mjs": 401,
   "test/install/install.test.mjs": 391,
-  "test/install/resume.test.mjs": 361,
-  "test/install/rollback-edits.test.mjs": 327,
   "test/install/guard.test.mjs": 322,
   "test/install/plugin-edit.test.mjs": 302,
+  "test/install/sync-stopped.test.mjs": 250,
   "test/install/keep-on-existing.test.mjs": 241,
   "test/install/sets.test.mjs": 221,
   "test/install/shared.test.mjs": 197,
@@ -49,6 +51,7 @@ export const SECONDS = {
   "test/install/grok.test.mjs": 47,
   "test/install/hermes.test.mjs": 42,
   "test/install/harness.test.mjs": 38,
+  "test/install/openclaw-sync-stopped.test.mjs": 29,
   "test/install/propose.test.mjs": 28,
   "test/install/grok-bot.test.mjs": 26,
   "test/install/mine-local-reindex.test.mjs": 26,
@@ -64,6 +67,7 @@ export const SECONDS = {
   "test/install/muse.test.mjs": 12,
   "test/install/follow-fetch.test.mjs": 11,
   "test/install/follow-updates.test.mjs": 11,
+  "test/install/own-command.test.mjs": 10,
   "test/install/hook-notified.test.mjs": 9,
   "test/install/evals-isolation.test.mjs": 8,
   "test/install/load-check.test.mjs": 8,
@@ -71,25 +75,22 @@ export const SECONDS = {
   "test/install/follow.test.mjs": 7,
   "test/install/mine-lint.test.mjs": 7,
   "test/install/pi.test.mjs": 7,
-  "test/install/catalog-rollback.test.mjs": 6,
   "test/install/lesson-vet.test.mjs": 6,
   "test/install/mine-host.test.mjs": 6,
   "test/install/bun-missing.test.mjs": 5,
   "test/install/sync-discovery.test.mjs": 5,
+  "test/install/doctor-git.test.mjs": 5,
   "test/install/reconcile-status.test.mjs": 4,
   "test/install/lesson-ops.test.mjs": 3,
   "test/install/resolver-only-foundation.test.mjs": 3,
   "test/install/router-v4-cli.test.mjs": 3,
   "test/install/schedule.test.mjs": 3,
-  "test/install/journal-state-machine.test.mjs": 2,
-  "test/install/openclaw-plugin-rollback.test.mjs": 2,
+  "test/install/openclaw-plugin-ownership.test.mjs": 2,
   "test/install/guard-check-run.test.mjs": 1,
   "test/install/harnesses.test.mjs": 1,
   "test/install/hook.test.mjs": 1,
   "test/install/outbound-firewall.test.mjs": 1,
   "test/install/pin-lines.test.mjs": 1,
-  "test/install/rollback-options.test.mjs": 1,
-  "test/install/rollback.test.mjs": 1,
 };
 
 // These files never use an installed GBrain, so they run once, with the stable shards and

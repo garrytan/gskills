@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pluginSkills } from '../../lib/install/claude.mjs';
 import { save, SESSION_BUDGET_MS, SESSION_CEILING_MS, sessionSave, status } from '../../lib/install/mine.mjs';
 import { installedDigest } from '../../lib/install/receipt.mjs';
-import { gskillsPaths, hashTree, treeDigest } from '../../lib/install/util.mjs';
+import { gskillsPaths, hashTree, treeDigest, writeJson } from '../../lib/install/util.mjs';
 import { FIXTURES, git, makeEnv, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(120_000);
@@ -229,15 +229,15 @@ describe('the save at session start', () => {
   }, 30_000);
 
   test('a save is skipped while an install is running or has stopped part way', () => {
-    const h = home('session-journal');
+    const h = home('session-unfinished');
     edit(h);
-    for (const status of ['running', 'failed']) {
-      fs.writeFileSync(h.paths.journal, JSON.stringify({ status }));
+    for (const [file, doc] of [[h.paths.unfinished, { step: 'skills' }], [h.paths.journal, { status: 'running' }], [h.paths.journal, { status: 'failed' }]]) {
+      writeJson(file, doc);
       expect(sessionSave(h.paths, h.env, h.state)).toBeNull();
       expect(fs.existsSync(h.repo)).toBe(false);
       expect(fs.existsSync(path.join(h.paths.gskills, 'install.lock'))).toBe(false);
+      fs.rmSync(file);
     }
-    fs.rmSync(h.paths.journal);
     expect(sessionSave(h.paths, h.env, h.state).saved).toEqual([SKILL]);
   });
 

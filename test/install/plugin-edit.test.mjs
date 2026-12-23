@@ -77,6 +77,11 @@ test('an edit in the copy Claude Code loads stops an upgrade that changes the sk
   expect(again.status, again.out).toBe(0);
   expect(text(loaded(env))).toContain('My edit');
 
+  const unsaved = install(v2, ['--harness', 'claude-code', '--take-upstream', '--json'], env);
+  expect(jsonError(unsaved)).toMatchObject({ code: 'GSKILLS_UPGRADE_CONFLICT', side_effects: 'none' });
+  expect(jsonError(unsaved).fix).toContain('mine save');
+  expect(text(loaded(env))).toContain('My edit');
+  expect(gskills(['mine', 'save'], env).status).toBe(0);
   const take = install(v2, ['--harness', 'claude-code', '--take-upstream'], env);
   expect(take.status, take.out).toBe(0);
   expect(text(loaded(env))).toContain('Version 2.');
@@ -129,8 +134,8 @@ test('an install with no record of what it built rebuilds the copy Claude Code l
   expect(r.status, r.out).toBe(0);
   expect(text(loaded(env))).toContain('Version 2.');
   expect(text(loaded(env))).not.toContain('My edit');
-  const earlier = r.out.match(/The earlier copy is in (\S+)/)[1];
-  expect(text(path.join(earlier, SKILL, 'SKILL.md'))).toContain('My edit');
+  const earlier = r.out.match(/so a copy is in (\S+)\.$/m)[1];
+  expect(text(path.join(earlier, 'SKILL.md'))).toContain('My edit');
   expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).plugin_digests[SKILL]).toBeTruthy();
 });
 
@@ -200,7 +205,7 @@ test('gskills add and remove treat an edit in the copy Claude Code loads as the 
   expect(text(loaded(env))).toContain('My edit');
 });
 
-test('uninstall keeps an edit made in the copy Claude Code loads, and rollback will not overwrite one without --force', () => {
+test('uninstall keeps an edit made in the copy Claude Code loads', () => {
   const root = testDir('plugin-edit-uninstall');
   const env = makeEnv(root);
   expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
@@ -210,9 +215,6 @@ test('uninstall keeps an edit made in the copy Claude Code loads, and rollback w
   expect(run('gbrain', ['setup', 'claude-code', '--skill-loading', 'resolve', '--json'], env).status).toBe(0);
   expect(install(makeSource(root, 'skills-v1'), ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
   fs.appendFileSync(loaded(env), EDIT);
-  const rb = gskills(['rollback'], env);
-  expect(rb.status, rb.out).toBe(1);
-  expect(rb.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
   const r = gskills(['uninstall', '--yes'], env);
   expect(r.status, r.out).toBe(0);
   const rel = path.join('claude-marketplace', 'plugins', 'gsk', 'skills', SKILL);
@@ -271,13 +273,13 @@ test('a kept skill holding a link, edited only in the copy Claude Code loads, is
   expect(fs.lstatSync(path.join(path.dirname(mine(env, 'fixture-recall-first')), 'linked.md')).isSymbolicLink()).toBe(true);
 });
 
-test('a resumed --take-upstream upgrade that stopped before the plugin was rebuilt finishes it', () => {
-  const { env, v2 } = setup('plugin-edit-resume');
+test('a --take-upstream upgrade that stopped before the plugin was rebuilt finishes when it is run again', () => {
+  const { env, v2 } = setup('plugin-edit-again');
   fs.appendFileSync(loaded(env), EDIT);
   const killed = run(process.execPath, ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(v2, 'install.mjs'), '--harness', 'claude-code', '--take-upstream'], { ...env, GSKILLS_TEST_INTERRUPT_STEP: 'claude-plugin', GSKILLS_TEST_INTERRUPT_AT: 'start' });
   expect(killed.status, killed.out).not.toBe(0);
   expect(text(loaded(env))).toContain('My edit');
-  const r = install(v2, ['--resume'], env);
+  const r = install(v2, ['--harness', 'claude-code', '--take-upstream'], env);
   expect(r.status, r.out).toBe(0);
   expect(text(loaded(env))).toContain('Version 2.');
 });
