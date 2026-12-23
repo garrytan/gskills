@@ -61,9 +61,11 @@ for (const [step, at, newCode] of STOPS) test('gskills sync keeps and names Open
   expect(stopped.status, stopped.out).not.toBe(0);
   expect(readJson(paths.journal)).toMatchObject({ status: 'running', current_step: step });
 
-  // One skill the release changes, one it doesn't, a new file in a third, and a new skill.
+  // One skill the release changes, two it doesn't (gskills backs up the first one before the
+  // 'touch' stop), a new file in another, and a new skill.
   const edits = {
     [copy('fixture-plain-helper', 'SKILL.md')]: 'EDIT-CHANGED',
+    [copy('fixture-follow-up-chaser', 'SKILL.md')]: 'EDIT-BACKED-UP',
     [copy('fixture-meeting-prep', 'SKILL.md')]: 'EDIT-UNCHANGED',
     [copy('fixture-recall-first', 'my-notes.md')]: 'EDIT-NOTE',
     [copy('my-later', 'SKILL.md')]: 'EDIT-OWN',
@@ -79,7 +81,7 @@ for (const [step, at, newCode] of STOPS) test('gskills sync keeps and names Open
   expect(readJson(paths.journal).status).toBe('complete');
   const replaced = Object.entries(edits).filter(([file, text]) => !fs.existsSync(file) || !fs.readFileSync(file, 'utf8').includes(text)).map(([, text]) => text);
   expect(replaced, again.out).toEqual([]);
-  expect(again.out).toContain('Kept locally modified OpenClaw workspace skill(s) instead of overwriting them: fixture-meeting-prep, fixture-plain-helper, fixture-recall-first.');
+  expect(again.out).toContain('Kept locally modified OpenClaw workspace skill(s) instead of overwriting them: fixture-follow-up-chaser, fixture-meeting-prep, fixture-plain-helper, fixture-recall-first.');
 
   // Going back must work too, and leave every edit in place or in a copy it names.
   let back = gskills(['rollback'], env);
