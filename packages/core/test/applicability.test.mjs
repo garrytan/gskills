@@ -2118,6 +2118,9 @@ triggers:
   }
   for (const message of [
     "Don't skip render-pdf. Render this report as a clean PDF.",
+    'We cannot skip render-pdf. Render this report as a clean PDF.',
+    "Don't ever skip render-pdf. Render this report as a clean PDF.",
+    'Render this report as a clean PDF without $render-pdf:ocr.',
     "Don't forget to use render-pdf when you render this report.",
     "I'm not sure how to use render-pdf. Render this report as a clean PDF.",
     'Why not use render-pdf to render this report?',
