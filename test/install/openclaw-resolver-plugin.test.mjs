@@ -412,10 +412,14 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     fs.writeFileSync(path.join(skill, 'real', 'run.mjs'), 'my script', { mode: 0o755 });
     fs.symlinkSync('real', path.join(skill, 'scripts-link'));
     fs.symlinkSync('real/run.mjs', path.join(skill, 'run-link.mjs'));
+    fs.symlinkSync('..', path.join(skill, 'real', 'back'));
+    fs.symlinkSync('itself', path.join(skill, 'real', 'itself'));
+    fs.symlinkSync('run.mjs/none', path.join(skill, 'real', 'through-a-file'));
     for (let i = 0; i < 2; i++) {
       const r = install(src, args, h.env);
       expect(r.status, r.out).toBe(0);
       expect(r.out).not.toContain('Kept locally modified');
+      expect(fs.readdirSync(path.join(h.ws, 'skills', name, 'real'))).toEqual(['run.mjs']);
       for (const f of ['real/run.mjs', 'scripts-link/run.mjs', 'run-link.mjs']) {
         const at = path.join(h.ws, 'skills', name, f);
         expect(fs.lstatSync(path.join(h.ws, 'skills', name, f.split('/')[0])).isSymbolicLink()).toBe(false);
