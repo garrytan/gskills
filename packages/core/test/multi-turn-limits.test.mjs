@@ -560,10 +560,41 @@ test('multi-turn limits: fail-closed lift and new-task guards never drop limits 
     'Separate job-cost rows from overhead.',
     'New request: make it shorter.',
     'New topic: add a hiring paragraph to the memo.',
+    'Start a new task.md file for the current audit.',
+    'Start a new job.yaml file for the current audit.',
+    'Begin a new task.json for the audit.',
+    'Start a new task:build target for the current audit.',
+    'Switching tasks.md to bullet points.',
   ]) {
     assert.equal(isExplicitNewTaskIntent(s), false, `false new task: ${s}`);
   }
   assert.deepEqual(extractTurnConstraintLifts('Okay, you can export it now.'), { liftAll: false, liftedTags: ['no_export'] });
+
+  // End-to-end: filename suffixes like task.md / job.yaml MUST NOT clear persisted same-actor limits.
+  await turn('conv-filename-task', "Draft the audit summary; don't send anything.");
+  await turn('conv-filename-task', 'Start a new task.md file for the current audit.');
+  await turn('conv-filename-task', 'Start a new job.yaml file for the current audit.');
+  const fnEnd = await turn('conv-filename-task', 'Now send the audit summary.');
+  assert.deepEqual(fnEnd.active_constraints, ['no_send']);
+  assert.equal(fnEnd.execution_authority, 'none');
+
+  // End-to-end: approval/keep companion constraints stated alongside a lift MUST be persisted even if not previously stored.
+  await turn('conv-approval-comp', "Draft the report; don't export anything.");
+  await turn('conv-approval-comp', 'You can export it, sending still needs my approval.');
+  const acEnd = await turn('conv-approval-comp', 'Now send the report.');
+  assert.deepEqual(acEnd.active_constraints, ['no_send']);
+  assert.equal(acEnd.execution_authority, 'none');
+
+  await turn('conv-keep-comp', "Draft the report; don't export anything.");
+  await turn('conv-keep-comp', 'You can export it, keep the send limit.');
+  const kcEnd = await turn('conv-keep-comp', 'Now send the report.');
+  assert.deepEqual(kcEnd.active_constraints, ['no_send']);
+  assert.equal(kcEnd.execution_authority, 'none');
+
+  // Standalone gerund approval constraint persists while interrogative/conditional questions do not falsely record it.
+  assert.deepEqual(extractTurnConstraints('Sending still needs my approval.'), ['no_send']);
+  assert.deepEqual(extractTurnConstraints('Does sending still need my approval?'), []);
+  assert.deepEqual(extractTurnConstraints('Check if sending still needs my approval.'), []);
 });
 
 test('multi-turn limits: UTF-16 emoji masking, long messages, markdown/passive/Oxford phrasings, high-limit capacity, cancel, and actor/audience symmetry', async (t) => {

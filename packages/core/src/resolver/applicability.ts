@@ -1424,6 +1424,10 @@ const LIFT_PERM_WHOLE_RE = new RegExp(
 // (b) a strictly closed-form limit-setting clause ("don't publish anything", "no sends", "keep it read-only").
 // Unrecognized targets ("that requires my approval", "legal needs approval", "not without my approval") reject the lift.
 const LIFT_KEEP_GERUND_GROUP = String.raw`(?:sending|emailing|mailing|exporting|publishing|deleting|editing|modifying|writing|saving|sharing|forwarding|uploading|downloading|buying|purchasing|deploying|shipping|merging|overwriting|executing|submitting|pushing|committing)`;
+const GERUND_NEEDS_APPROVAL_RE = new RegExp(
+  String.raw`\b(` + LIFT_KEEP_GERUND_GROUP + String.raw`)\s+(?:still\s+)?(?:needs?|requires?)\s+(?:my\s+|our\s+|explicit\s+)?(?:approval|permission|ok|okay|confirmation|sign[-\s]?off)\b`,
+  'gi',
+);
 const LIFT_COMPANION_KEEP_RE = new RegExp(
   String.raw`^(?:(?:please|just|still)\s+)*(?:(?:keep|preserve|maintain|retain)\s+(?:the\s+|my\s+|our\s+|that\s+)?(?:([a-z0-9_ -]{2,28})\s+` + LIFT_STRICT_NOUN
   + String.raw`|(?:limit|constraint|restriction|guardrail|one)\s+(?:on|against|for)\s+([a-z0-9_ -]{2,28}))|(?:the\s+|my\s+|our\s+|that\s+)?([a-z0-9_ -]{2,28})\s+` + LIFT_STRICT_NOUN
@@ -1553,6 +1557,7 @@ function extractTagsFromStrictPermVerbs(verbSpan: string): string[] {
 interface InternalLiftScan {
   liftAll: boolean;
   liftedTags: string[];
+  keptTags: string[];
   maskRanges: Array<[number, number]>;
   nounMaskRanges: Array<[number, number]>;
 }
@@ -1574,7 +1579,7 @@ function cleanClauseForLift(raw: string): string {
 }
 
 function scanTurnConstraintLifts(rawMessage: string): InternalLiftScan {
-  const empty: InternalLiftScan = { liftAll: false, liftedTags: [], maskRanges: [], nounMaskRanges: [] };
+  const empty: InternalLiftScan = { liftAll: false, liftedTags: [], keptTags: [], maskRanges: [], nounMaskRanges: [] };
   if (!rawMessage || typeof rawMessage !== 'string') return empty;
   if (rawMessage.length > 400) return empty;
   const norm = normalizeProhibChars(rawMessage.normalize('NFKC'));
@@ -1694,7 +1699,7 @@ function scanTurnConstraintLifts(rawMessage: string): InternalLiftScan {
   // Stating or keeping a limit in the same message ALWAYS beats lifting that same tag.
   const finalLifted = liftedTags.filter(t => !keptOrStatedTags.has(t));
   if (!liftAll && finalLifted.length === 0) return empty;
-  return { liftAll, liftedTags: finalLifted, maskRanges, nounMaskRanges };
+  return { liftAll, liftedTags: finalLifted, keptTags: [...keptOrStatedTags], maskRanges, nounMaskRanges };
 }
 
 function maskRangesInText(text: string, ranges: ReadonlyArray<[number, number]>): string {
@@ -1731,9 +1736,11 @@ export function extractTurnConstraintLifts(rawMessage: string): TurnConstraintLi
 export function extractTurnConstraints(rawMessage: string): string[] {
   if (!rawMessage || typeof rawMessage !== 'string') return [];
   const norm = normalizeProhibChars(rawMessage.normalize('NFKC').slice(0, CONSTRAINT_SCAN_CHARS_MAX));
-  const { maskRanges } = scanTurnConstraintLifts(norm);
+  const { maskRanges, keptTags } = scanTurnConstraintLifts(norm);
   const scanText = maskRangesInText(norm, maskRanges);
-  return extractTurnConstraintsRaw(scanText);
+  const raw = extractTurnConstraintsRaw(scanText);
+  if (keptTags.length === 0) return raw;
+  return [...new Set([...raw, ...keptTags])].slice(0, TURN_CONSTRAINTS_MAX);
 }
 
 function extractTurnConstraintsRaw(scanText: string): string[] {
@@ -1834,6 +1841,14 @@ function extractTurnConstraintsRaw(scanText: string): string[] {
 
   ONLY_AFTER_APPROVAL_RE.lastIndex = 0;
   while ((m = ONLY_AFTER_APPROVAL_RE.exec(scanText)) !== null) {
+    const tag = matchActionVerb(m[1] ?? '');
+    if (tag) matchedActionTags.add(tag);
+  }
+
+  GERUND_NEEDS_APPROVAL_RE.lastIndex = 0;
+  while ((m = GERUND_NEEDS_APPROVAL_RE.exec(scanText)) !== null) {
+    const before = scanText.slice(Math.max(0, m.index - 24), m.index);
+    if (/\b(?:does|do|did|will|would|could|should|if|whether|not|never|no\s+longer)\s+$/i.test(before)) continue;
     const tag = matchActionVerb(m[1] ?? '');
     if (tag) matchedActionTags.add(tag);
   }
@@ -2118,7 +2133,7 @@ export function isTransientInterruption(rawMessage: string): boolean {
   return TRANSIENT_INTERRUPTION_RE.test(norm);
 }
 
-const EXPLICIT_NEW_TASK_RE = /^\s*(?:(?:ok(?:ay)?|alright|actually|now|hey|wait)[,\s]+)*(?:(?:let['’]?s\s+)?(?:start|begin|switch(?:\s+to)?|move(?:\s+on)?\s+to)\s+(?:a\s+|an\s+|onto\s+a\s+)?(?:new|separate|different|fresh|unrelated)\s+(?:task|job)(?:\s*[:;.—–!\n]|\s+-\s+|\s*$)|(?:new|separate|different|fresh|unrelated)\s+(?:task|job)(?:\s*[:—–]|\s+-\s+)|switching\s+tasks?(?:\s*[:;.—–!\n]|\s+-\s+|\s*$))/i;
+const EXPLICIT_NEW_TASK_RE = /^\s*(?:(?:ok(?:ay)?|alright|actually|now|hey|wait)[,\s]+)*(?:(?:let['’]?s\s+)?(?:start|begin|switch(?:\s+to)?|move(?:\s+on)?\s+to)\s+(?:a\s+|an\s+|onto\s+a\s+)?(?:new|separate|different|fresh|unrelated)\s+(?:task|job)(?:\s*(?:[:;.!](?=\s|$)|[—–\n])|\s+-\s+|\s*$)|(?:new|separate|different|fresh|unrelated)\s+(?:task|job)(?:\s*(?::(?=\s|$)|[—–])|\s+-\s+)|switching\s+tasks?(?:\s*(?:[:;.!](?=\s|$)|[—–\n])|\s+-\s+|\s*$))/i;
 
 /**
  * True when a non-interrogative, non-negated turn explicitly announces starting a separate/new task
