@@ -159,7 +159,7 @@ describe('tools/check/rules/composes.mjs — repo lint rule & strict allow.json 
       ]),
     });
     const res = check(exactAllowRoot, { only: ['composes'] });
-    expect(res.findings.some((f) => f.code === 'composes/duplication')).toBe(false);
+    expect([...res.findings, ...res.warnings].some((f) => f.code === 'composes/duplication')).toBe(false);
     expect(res.findings.some((f) => f.code === 'composes/dangling' && f.child === 'ghost-skill')).toBe(true);
 
     for (const badEntry of [

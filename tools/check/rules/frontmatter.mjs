@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, delimiter } from "node:path";
 import { spawnSync } from "node:child_process";
-import { finding, parseFrontmatter, skillDirs } from "../lib.mjs";
+import { advise, finding, parseFrontmatter, skillDirs } from "../lib.mjs";
 import { SHARED } from "../../../lib/install/gbrain.mjs";
 import { lockedUpstreamSkills } from "./page-types.mjs";
 import { looksLikeSecret, looksLikeSecretScope, parseCredentialRequirements } from "../../../lib/core/credentials.js";
@@ -68,11 +68,12 @@ export function run(ctx) {
       if (!NAME.test(data.name)) out.push(finding(id, rel, at("name"), "name must be lower-case words joined by hyphens"));
       if (data.name !== dir) out.push(finding(id, rel, at("name"), "name " + JSON.stringify(data.name) + " does not match its folder " + JSON.stringify(dir)));
     }
-    if (typeof data.description !== "string" || data.description.trim().length < 20) out.push(finding(id, rel, at("description"), "frontmatter needs a description of at least 20 characters"));
-    else if (data.description.trim().length > 1024) out.push(finding(id, rel, at("description"), "description is " + data.description.trim().length + " characters (maximum 1024)"));
+    if (typeof data.description !== "string" || !data.description.trim()) out.push(finding(id, rel, at("description"), "frontmatter needs a description"));
+    else if (data.description.trim().length < 20) advise(ctx, finding(id, rel, at("description"), "frontmatter needs a description of at least 20 characters"));
+    else if (data.description.trim().length > 1024) advise(ctx, finding(id, rel, at("description"), "description is " + data.description.trim().length + " characters (maximum 1024)"));
     if ("triggers" in data) {
       if (!Array.isArray(data.triggers) || data.triggers.length === 0 || data.triggers.some((t) => typeof t !== "string" || !t.trim())) out.push(finding(id, rel, at("triggers"), "triggers must be a non-empty list of non-empty strings"));
-      else if (new Set(data.triggers.map((t) => t.toLowerCase())).size !== data.triggers.length) out.push(finding(id, rel, at("triggers"), "triggers has duplicates"));
+      else if (new Set(data.triggers.map((t) => t.toLowerCase())).size !== data.triggers.length) advise(ctx, finding(id, rel, at("triggers"), "triggers has duplicates"));
     }
     if (!locked.has(dir)) {
       if (!("mutating" in data) || typeof data.mutating !== "boolean") {

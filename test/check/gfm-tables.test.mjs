@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { run, skill } from "./_import.mjs";
+import { skill, warnings } from "./_import.mjs";
 import { checkMarkdownTables, delimiterColumnCount, findUnescapedCodeSpanPipes, splitGfmRow } from "../../tools/check/rules/gfm-tables.mjs";
 
 const BT = String.fromCharCode(96);
@@ -27,7 +27,7 @@ test("well-formed GFM tables (including escaped pipes in code spans and pipe-les
     BT.repeat(3),
   ].join("\n") + "\n";
 
-  const findings = run({
+  const findings = warnings({
     "skills/demo/SKILL.md": skill("demo", "", "| Key | Value |\n|---|---|\n| Mode | " + BT + "fast \\| safe" + BT + " |\n"),
     "skills/demo/references/tables.md": ref,
   }, "gfm-tables");
@@ -52,7 +52,7 @@ test("unescaped pipes inside inline code spans fire on both body and header rows
     "| " + BT + BT + "a " + BT + " | b" + BT + BT + " | Double-backtick unescaped pipe |",
   ].join("\n") + "\n";
 
-  const findings = run({
+  const findings = warnings({
     "skills/demo/references/error-budgets.md": ref,
   }, "gfm-tables");
 
@@ -72,7 +72,7 @@ test("pipe-free body rows inside a GFM table do not terminate validation prematu
     "| " + BT + "a|b" + BT + " | ok |",
   ].join("\n") + "\n";
 
-  const findings = run({
+  const findings = warnings({
     "skills/demo/references/pipe-free.md": doc,
   }, "gfm-tables");
 
@@ -91,7 +91,7 @@ test("inconsistent column counts fire on header and body rows even without code-
     "| 1 |",
   ].join("\n") + "\n";
 
-  const findings = run({
+  const findings = warnings({
     "skills/demo/SKILL.md": skill("demo", "", doc),
   }, "gfm-tables");
 
@@ -125,7 +125,7 @@ test("locked upstream GBrain skills and skills/*/evals/ fixtures are skipped", (
     },
   });
 
-  const findings = run({
+  const findings = warnings({
     "coverage/gbrain-skills.json": coverage,
     "skills/locked-skill/SKILL.md": skill("locked-skill", "", brokenTable),
     "skills/locked-skill/references/doc.md": brokenTable,

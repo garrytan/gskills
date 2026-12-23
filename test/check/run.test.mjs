@@ -11,17 +11,17 @@ const cli = (args) => spawnSync(process.execPath, [RUN, ...args], { encoding: "u
 test("the CLI exits 0 on a clean tree and 1 with path:line output on findings", () => {
   const clean = tree({ "gskills.json": CONTRACT, "README.md": "# demo\n" });
   expect(cli(["--root", clean]).status).toBe(0);
-  const dirty = tree({ "gskills.json": CONTRACT, "README.md": "# demo\n[x](missing.md)\n" });
-  const r = cli(["--root", dirty]);
+  const dirty = tree({ "gskills.json": CONTRACT, "skills/demo/SKILL.md": "# demo\n[x](missing.md)\n" });
+  const r = cli(["--root", dirty, "--only", "link-closure"]);
   expect(r.status).toBe(1);
-  expect(r.stdout).toContain("README.md:2  link-closure");
+  expect(r.stdout).toContain("skills/demo/SKILL.md:2  link-closure");
 });
 
 test("allow.json suppresses a confirmed finding only with a reason", () => {
-  const root = tree({ "gskills.json": CONTRACT, "README.md": "[x](missing.md)\n", "tools/check/allow.json": JSON.stringify([{ rule: "link-closure", path: "README.md", reason: "target is generated during the build" }]) });
-  expect(cli(["--root", root]).status).toBe(0);
-  writeFileSync(join(root, "tools/check/allow.json"), JSON.stringify([{ rule: "link-closure", path: "README.md" }]));
-  expect(cli(["--root", root]).status).not.toBe(0);
+  const root = tree({ "gskills.json": CONTRACT, "skills/demo/SKILL.md": "[x](missing.md)\n", "tools/check/allow.json": JSON.stringify([{ rule: "link-closure", path: "skills/demo/SKILL.md", reason: "target is generated during the build" }]) });
+  expect(cli(["--root", root, "--only", "link-closure"]).status).toBe(0);
+  writeFileSync(join(root, "tools/check/allow.json"), JSON.stringify([{ rule: "link-closure", path: "skills/demo/SKILL.md" }]));
+  expect(cli(["--root", root, "--only", "link-closure"]).status).not.toBe(0);
 });
 
 test("unknown options and rules are usage errors", () => {

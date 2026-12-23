@@ -140,14 +140,30 @@ export function previousWasCounted(prevDir: string): boolean {
 }
 
 /**
- * 0: every setup passes the release bars and none was left out. 3: the release
- * bars are missed but every wave gate (paired regression check) that ran holds.
- * 4: a wave gate failed or could not run.
+ * Whether a run's evidence is whole, not whether its scores are good (PREREG.md, Amendment 250). 0: every setup was measured on
+ * enough rows; `scoreWarnings` names any score that missed. 3: a setup was left out, nothing was measured or there were too few
+ * rows. 4: the run doesn't count, a paired check couldn't compare its rows, or a parity check failed.
  */
 export function exitCode(report: Array<Record<string, unknown>>, setupsLeftOut: boolean, notCounted = false): 0 | 3 | 4 {
   if (notCounted) return 4;
-  if (report.some(r => (r.wave_gate as { pass: boolean } | null)?.pass === false)) return 4;
-  return !setupsLeftOut && report.length > 0 && report.every(r => (r.verdict as { pass: boolean }).pass) ? 0 : 3;
+  for (const r of report) {
+    const gate = r.wave_gate as { comparable?: boolean } | null | undefined;
+    const parity = r.parity as { mismatches?: string[]; errors?: number } | undefined;
+    if ((gate && gate.comparable !== true) || parity?.mismatches?.length || parity?.errors) return 4;
+  }
+  return !setupsLeftOut && report.length > 0 && report.every(r => (r.verdict as { powered?: boolean }).powered === true) ? 0 : 3;
+}
+
+/** One line for each setup whose scores missed the release bars or fell by more than 3 points: shown, never a reason to stop. */
+export function scoreWarnings(report: Array<Record<string, unknown>>): string[] {
+  return report.flatMap(r => {
+    const verdict = r.verdict as { pass: boolean; reasons: string[] };
+    const gate = r.wave_gate as { pass: boolean; reasons: string[] } | null | undefined;
+    return [
+      ...(verdict.pass ? [] : [`${r.setup}: below the release bars: ${verdict.reasons.join('; ')}`]),
+      ...(!gate || gate.pass ? [] : [`${r.setup}: 3-point check against the previous run: ${gate.reasons.join('; ')}`]),
+    ];
+  });
 }
 
 /** Setups a run leaves out, and why, so a counted run's output says what it did not measure. */
@@ -636,7 +652,7 @@ async function main() {
             reg = regression(results, prev);
           } catch (e) { reg = { pass: false, error: String(e) }; }
         }
-        const waveGate = !reg ? null : { pass: reg.pass, reasons: 'error' in reg ? [`regression check could not run: ${reg.error}`] : reg.reasons };
+        const waveGate = !reg ? null : { pass: reg.pass, comparable: !('error' in reg) && reg.comparable, reasons: 'error' in reg ? [`regression check could not run: ${reg.error}`] : reg.reasons };
         const parityWhy = parityFailure(name, parity, verdict, waveGate);
         if (parityWhy && values.counted) notCounted ??= parityWhy;
         let replays;
@@ -713,6 +729,7 @@ async function main() {
   };
   writeFileSync(join(out, 'results.json'), JSON.stringify({ receipt, setups: report, with_sets: extraSets && (withSets || withSetsError) ? { sets: extraSets, gates: 'nothing', ...(withSetsError ? { error: withSetsError } : { setups: withSets }) } : null }, null, 2) + '\n');
   writeFileSync(join(out, 'summary.md'), renderSummary(receipt, report, withSets ?? undefined) + (withSetsError ? `\n## With optional sets: ${extraSets!.join(', ')} (not measured)\n\n${withSetsError}\n` : ''));
+  for (const w of scoreWarnings(report)) console.error(`warning: ${w}`);
   process.exitCode = values.counted && withSetsError ? 1 : exitCode(report, leftOut.length > 0, !!notCounted);
 }
 

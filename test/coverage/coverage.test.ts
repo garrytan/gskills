@@ -45,6 +45,18 @@ describe('checkCoverage', () => {
     expect(r.ok).toBe(false);
     expect(r.unmapped).toEqual(['gamma']);
   });
+  test('the command fails on a skill the release ships and the map lacks, because the published count comes from the map', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'coverage-'));
+    mkdirSync(join(dir, 'skills'));
+    writeFileSync(join(dir, 'map.json'), JSON.stringify(map));
+    const run = (names: string[]) => {
+      writeFileSync(join(dir, 'skills', 'manifest.json'), JSON.stringify({ skills: names.map(name => ({ name })) }));
+      const r = spawnSync('bun', [join(import.meta.dir, '..', '..', 'coverage', 'check.ts'), '--gbrain-root', dir, '--map', join(dir, 'map.json')], { encoding: 'utf8' });
+      return { status: r.status, out: r.stdout };
+    };
+    expect(run(['alpha', 'beta']).status).toBe(0);
+    expect(run(['alpha', 'beta', 'extra-skill'])).toEqual({ status: 1, out: expect.stringContaining('extra-skill') });
+  });
   test('fails on an entry with no disposition, no reason, or invalid maintained_in', () => {
     const bad = { schema_version: 1, skills: { alpha: { disposition: 'maybe', reason: 'r' }, beta: { disposition: 'keep', reason: ' ' }, gamma: { disposition: 'keep', reason: 'r', maintained_in: 'gskills' }, delta: { disposition: 'move', reason: 'r', maintained_in: 'other' } } } as unknown as CoverageMap;
     expect(checkCoverage(['alpha', 'beta', 'gamma', 'delta'], bad).invalid).toEqual(['alpha', 'beta', 'delta', 'gamma']);

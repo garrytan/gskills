@@ -12,6 +12,12 @@ export function wilson(k: number, n: number, z = Z95): Interval {
   return { k, n, p, lo: Math.max(0, centre - half), hi: Math.min(1, centre + half) };
 }
 
+/** True when a recorded rate is exactly what these counts give, so a rate or bound edited on its own shows. */
+export function sameRate(recorded: Partial<Interval> | null | undefined, k: number, n: number): boolean {
+  const want = wilson(k, n);
+  return (['k', 'n', 'p', 'lo', 'hi'] as const).every(f => (Number.isNaN(want[f]) ? recorded?.[f] == null || Number.isNaN(recorded[f]) : Math.abs((recorded?.[f] ?? NaN) - want[f]) < 1e-9));
+}
+
 export interface PairedDiff { n: number; both: number; onlyA: number; onlyB: number; neither: number; pA: number; pB: number; diff: number; lo: number; hi: number }
 
 /** Difference pA - pB for paired binary outcomes, with Newcombe's method 10 interval (95%). */
