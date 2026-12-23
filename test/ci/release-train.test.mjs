@@ -55,7 +55,7 @@ describe("release-train.yml", () => {
   test("the daily run never publishes, and a run started by hand publishes only with dry_run off", () => {
     for (const runtime_changed of ["true", "false"]) {
       const outputs = { needs_release: "true", runtime_changed, promote_stable_due: "true" };
-      expect(starts({ event: "schedule", outputs })).toEqual([]);
+      expect(starts({ event: "schedule", outputs, dry_run: false, promote_stable: true })).toEqual([]);
       expect(starts({ outputs, dry_run: true, promote_stable: true })).toEqual([]);
       expect(starts({ outputs, dry_run: false, promote_stable: true })).toEqual([publishing[runtime_changed === "true" ? 1 : 0]]);
       expect(starts({ outputs: { ...outputs, needs_release: "false" }, dry_run: false, promote_stable: true })).toEqual([]);
@@ -103,9 +103,9 @@ describe("release-train.yml", () => {
     const verify = (...answers) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gskills-main-checks-"));
       try {
-        answers.forEach((a, i) => fs.writeFileSync(path.join(dir, String(i)), JSON.stringify({ check_runs: a.partial ?? a })));
+        answers.forEach((a, i) => fs.writeFileSync(path.join(dir, String(i)), (a.partial ?? a).map((r) => JSON.stringify(r) + "\n").join("")));
         const fails = answers.flatMap((a, i) => (a.partial ? [i] : []));
-        fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\nn=$(cat "${dir}/calls" 2>/dev/null || echo 0)\necho $((n + 1)) > "${dir}/calls"\n[ "$n" -lt ${answers.length} ] || n=${answers.length - 1}\ncat "${dir}/$n"\ncase " ${fails.join(" ")} " in *" $n "*) exit 1;; esac\n`, { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\nn=$(cat "${dir}/calls" 2>/dev/null || echo 0)\necho $((n + 1)) > "${dir}/calls"\n[ "$*" = "api repos/o/r/commits/abc/check-runs?per_page=100 --paginate --jq .check_runs[]" ] || exit 2\n[ "$n" -lt ${answers.length} ] || n=${answers.length - 1}\ncat "${dir}/$n"\ncase " ${fails.join(" ")} " in *" $n "*) exit 1;; esac\n`, { mode: 0o755 });
         fs.writeFileSync(path.join(dir, "sleep"), `#!/bin/bash\necho "$1" >> "${dir}/slept"\n`, { mode: 0o755 });
         const r = spawnSync("bash", ["-e", "-c", run], { env: { PATH: dir + path.delimiter + process.env.PATH, HEAD_SHA: "abc", REPO: "o/r" }, encoding: "utf8" });
         const slept = fs.existsSync(path.join(dir, "slept")) ? fs.readFileSync(path.join(dir, "slept"), "utf8").trim().split("\n").map(Number) : [];
@@ -143,11 +143,11 @@ describe("release-train.yml", () => {
       expect(verify({ partial: green() }, [...green(), check("custody tests", "failure")])).toMatchObject({ status: 1, waits: 1 });
     });
 
-    test("the wait ends after 45 minutes, inside the job's time limit", () => {
+    test("the wait ends after 60 minutes, inside the job's time limit", () => {
       const r = verify([...without("install tests"), check("install tests", null)]);
-      expect(r).toMatchObject({ status: 1, seconds: 45 * 60 });
-      expect(r.output).toContain("::error::CI checks on abc didn't finish within 45 minutes");
-      expect(doc.jobs["plan-and-verify"]["timeout-minutes"]).toBeGreaterThanOrEqual(45 + 30);
+      expect(r).toMatchObject({ status: 1, seconds: 60 * 60 });
+      expect(r.output).toContain("::error::CI checks on abc didn't finish within 60 minutes");
+      expect(doc.jobs["plan-and-verify"]["timeout-minutes"]).toBeGreaterThanOrEqual(60 + 30);
     });
   });
 
