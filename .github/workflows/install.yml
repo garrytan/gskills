@@ -167,17 +167,28 @@ jobs:
       - name: Run this shard's install tests in temp HOME folders
         shell: bash
         run: |
-          list=$(node tools/ci/install-shards.mjs --of ${{ matrix.shards }} --shard ${{ matrix.shard }})
-          mapfile -t files <<< "$list"
-          if [ -z "$list" ] || [ "${#files[@]}" -eq 0 ]; then
-            echo "::error::Shard ${{ matrix.shard }} has no test files"
+          run() {
+            printf 'Running %s\n' "$@"
+            bun test "$@" 2>&1 | tee "$RUNNER_TEMP/install-tests.log"
+            if ! grep -Eq "across $# files?\." "$RUNNER_TEMP/install-tests.log"; then
+              echo "::error::bun ran a different number of test files than the $# this shard was given"
+              exit 1
+            fi
+          }
+          shard=(node tools/ci/install-shards.mjs --of ${{ matrix.shards }} --shard ${{ matrix.shard }} --gbrain ${{ matrix.gbrain }})
+          list=$("${shard[@]}")
+          if [ -z "$list" ]; then
+            echo "::error::Shard ${{ matrix.shard }} has no test files that use GBrain"
             exit 1
           fi
-          printf 'Running %s\n' "${files[@]}"
-          bun test "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/install-tests.log"
-          if ! grep -Eq "across ${#files[@]} files?\." "$RUNNER_TEMP/install-tests.log"; then
-            echo "::error::bun ran a different number of test files than the ${#files[@]} this shard was given"
-            exit 1
+          mapfile -t files <<< "$list"
+          run "${files[@]}"
+          list=$("${shard[@]}" --without-gbrain)
+          if [ -n "$list" ]; then
+            echo "The next files run once, without GBrain. One that needs it must leave WITHOUT_GBRAIN in tools/ci/install-shards.mjs."
+            rm -rf "$HOME/.bun/install/global" "$HOME/.bun/bin/gbrain"
+            mapfile -t files <<< "$list"
+            run "${files[@]}"
           fi
 
   install-advisory:
@@ -280,7 +291,7 @@ jobs:
       - name: Run this shard's install tests in temp HOME folders
         shell: bash
         run: |
-          list=$(node tools/ci/install-shards.mjs --of ${{ matrix.shards }} --shard ${{ matrix.shard }})
+          list=$(node tools/ci/install-shards.mjs --of ${{ matrix.shards }} --shard ${{ matrix.shard }} --gbrain ${{ matrix.gbrain }})
           mapfile -t files <<< "$list"
           if [ -z "$list" ] || [ "${#files[@]}" -eq 0 ]; then
             echo "::error::Shard ${{ matrix.shard }} has no test files"
