@@ -352,7 +352,7 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     }
   });
 
-  test('detects legacy catalog receipts without composes metadata (composes_unsupported_by_index) and maps core errors to read-only CLI errors without rollback', () => {
+  test('detects legacy catalog receipts without composes metadata (composes_unsupported_by_index) and maps core errors to read-only CLI errors', () => {
     const root = testDir('cli-legacy-and-errors');
     const env = makeHarnessEnv(root, 'codex');
     const { src } = makeComposableCheckout(root);
@@ -383,21 +383,19 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     expect(treeRes.status, treeRes.out).toBe(0);
     expect(JSON.parse(treeRes.stdout.trim()).legacy_warnings.some((w) => w.code === 'composes_unsupported_by_index')).toBe(true);
 
-    // Read-only typed error for missing slug: zero traces, never mentions rollback.
+    // Read-only typed error for missing slug: zero traces.
     const missingSlug = run(bun(), [CLI, 'skills', 'resolve', 'does-not-exist', '--json'], env);
     expect(missingSlug.status).toBe(1);
     const err1 = jsonError(missingSlug);
     expect(err1.code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
     expect(err1.side_effects).toBe('none');
-    expect(missingSlug.out.toLowerCase()).not.toContain('rollback');
 
-    // Read-only typed error for nonexistent explicit --catalog on --text query: never mentions rollback.
+    // Read-only typed error for nonexistent explicit --catalog on --text query.
     const missingCat = run(bun(), [CLI, 'skills', 'resolve', '--text', 'spec sheet', '--catalog', 'no-such-catalog', '--json'], env);
     expect(missingCat.status).toBe(1);
     const err2 = jsonError(missingCat);
     expect(err2.code).toBe('GSKILLS_RESOLVER_INSPECT_FAILED');
     expect(err2.side_effects).toBe('none');
-    expect(missingCat.out.toLowerCase()).not.toContain('rollback');
 
     // Zero filesystem mutation across all read-only commands (including zero trace files created).
     expect(snapshot(paths.gskills)).toEqual(before);

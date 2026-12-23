@@ -4,8 +4,7 @@ import path from 'node:path';
 import { writeHooks } from '../../lib/install/codex.mjs';
 import { codexLoads, configError, headerLine, keyLine, quoteKey, readModel, tokenize } from '../../lib/install/guard-codex.mjs';
 import { guardError, guardStatus, loadTable, newlyLines, syncGuard, tableNames, TESTED } from '../../lib/install/guard.mjs';
-import { Journal, rollback } from '../../lib/install/journal.mjs';
-import { gskillsPaths, readJson, sha256, shellQuote, writeJson } from '../../lib/install/util.mjs';
+import { gskillsPaths, readJson, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { install, jsonError, makeEnv, makeLinkedEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
@@ -508,30 +507,6 @@ describe('checking with Codex before the write', () => {
     expect(newlyLines(uSync).join('\n')).toContain('by hand');
   });
 
-  test('Codex pre-validation refusal returns the inspected digest so rollback protects a concurrent live fix', () => {
-    const initial = '[mcp_servers.gmail]\ncommand = "x"\n';
-    const h = home('cx-refusal-digest', { config: initial });
-    const j = Journal.open(h.paths);
-    j.touch(h.paths.codexConfig);
-    let mutated = false;
-    const out = sync(h, {
-      hooks: {
-        codexLoads: () => {
-          if (!mutated) { mutated = true; fs.writeFileSync(h.paths.codexConfig, '[mcp_servers.gmail]\ncommand = "fixed"\n'); }
-          return { ok: false, config: { kind: 'parse error', line: 1, column: 1, key: null } };
-        },
-      },
-    }).harnesses.codex;
-    expect(out.code).toBe('GSKILLS_GUARD_CONFIG_UNREADABLE');
-    expect(out.digest).toBe(sha256(Buffer.from(initial)));
-    j.stamp(h.paths.codexConfig, out.digest);
-    j.finish();
-    let err;
-    try { rollback(h.paths); } catch (e) { err = e; }
-    expect(err?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(text(h)).toContain('command = "fixed"');
-  });
-
   test('a long bare key reads, an inline mcp_servers defines only its own members, and a trusted project file that is not a regular file is skipped', () => {
     expect(readModel('[mcp_servers.gmail]\ncommand = "x"\nenv = { ' + 'K'.repeat(300) + ' = "v" }\n').error).toBeUndefined();
     const inline = readModel('mcp_servers = { mail = { command = "x" } }\n');
@@ -629,7 +604,7 @@ const both = ['--yes', '--harness', 'claude-code,codex'];
 const modeIn = (m, s, t) => m.doc().mcp_servers?.[s]?.tools?.[t]?.approval_mode;
 const ours = (m) => m.text().split('\n').filter((l) => l.includes('# gskills guard'));
 
-describe('install, commands, doctor, uninstall and rollback with Codex', () => {
+describe('install, commands, doctor and uninstall with Codex', () => {
   test('an install for both harnesses guards each Codex server, says so, and uninstall takes out only gskills\' entries', () => {
     const m = machine('cx-install');
     const r = install(m.src, [...both, '--json'], m.env);
@@ -721,24 +696,6 @@ describe('install, commands, doctor, uninstall and rollback with Codex', () => {
     expect(cli(m, ['guard', 'sync']).status).toBe(0);
     expect(m.text()).not.toContain('"gmail"');
     expect(JSON.parse(cli(m, ['doctor', '--json']).stdout).doctor.status).toBe('ok');
-  });
-
-  test('rollback: a guard write after the install keeps rollback working; after a person\'s edit to config.toml it blocks and keeps the edit', () => {
-    const m = machine('cx-rollback');
-    expect(install(m.src, both, m.env).status).toBe(0);
-    expect(cli(m, ['guard', 'allow', 'codex:gmail/send_email']).status).toBe(0);
-    let r = cli(m, ['rollback']);
-    expect(r.status, r.out).toBe(0);
-    expect(m.text()).toBe(MAIL);
-    const n = machine('cx-rollback-edit');
-    expect(install(n.src, both, n.env).status).toBe(0);
-    fs.writeFileSync(n.paths.codexConfig, n.text() + '\n# my own edit\n');
-    expect(cli(n, ['guard', 'allow', 'codex:gmail/send_email']).status).toBe(0);
-    r = cli(n, ['rollback', '--json']);
-    expect(r.status).toBe(1);
-    expect(jsonError(r).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(jsonError(r).message).toContain(n.paths.codexConfig);
-    expect(n.text()).toContain('# my own edit');
   });
 
   test('a Codex-only install guards Codex and leaves Claude Code\'s settings alone; a Codex older than the tested version gets the reminder only, and says so', () => {

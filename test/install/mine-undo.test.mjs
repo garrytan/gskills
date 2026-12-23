@@ -10,8 +10,7 @@ import { git, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource,
 setDefaultTimeout(600_000);
 
 // gskills mine undo, restore, drop, add and keep-local on a real install: each
-// writes a new version, the copies Claude Code and Codex load both get it, and
-// gskills rollback puts everything back.
+// writes a new version, and the copies Claude Code and Codex load both get it.
 const SKILL = 'fixture-plain-helper';
 const gs = (env) => path.join(env.HOME, '.gskills');
 const codexCopy = (env, name = SKILL) => path.join(gs(env), 'skills', name, 'SKILL.md');
@@ -44,7 +43,7 @@ const ownFolder = (root, name, body = 'Do it.') => {
 };
 
 describe('undo and restore', () => {
-  test('undo puts the earlier version into both copies a harness loads, the undone version stays in the log, and rollback brings it back', () => {
+  test('undo puts the earlier version into both copies a harness loads, and the undone version stays in the log, where restore finds it', () => {
     const { env } = setup('mine-undo');
     edit(env, 'First edit.');
     edit(env, 'Second edit.');
@@ -66,11 +65,10 @@ describe('undo and restore', () => {
     expect(statusOf(env).state).toBe('saved');
     expect(gskills(['mine', 'save'], env).stdout).toContain('Nothing to save');
 
-    const back = gskills(['rollback'], env);
+    const back = mine(env, 'restore', SKILL, second.commit);
     expect(back.status, back.out).toBe(0);
     for (const t of both(env)) expect(t).toContain('Second edit.');
     expect(git(repo(env), 'show', 'main:skills/' + SKILL + '/SKILL.md')).toContain('Second edit.');
-    expect(log(env)[0].subject).toContain('Roll back ' + SKILL);
     expect(statusOf(env).state).toBe('saved');
   });
 
@@ -88,23 +86,21 @@ describe('undo and restore', () => {
     expect(log(env).some((v) => git(repo(env), 'show', v.commit + ':skills/' + SKILL + '/SKILL.md').includes('Not saved yet.'))).toBe(true);
   });
 
-  test('an undo that fails before it changes anything leaves the last install\'s journal as it was', () => {
+  test('an undo that fails before it changes anything leaves both copies as they were, and works when it is run again', () => {
     const { env } = setup('mine-undo-fail');
     edit(env, 'First edit.');
     edit(env, 'Second edit.');
-    const journal = path.join(gs(env), 'install-journal.json');
-    const was = fs.readFileSync(journal);
     const lock = path.join(repo(env), '.git', 'refs', 'gskills', 'records.lock');
     fs.writeFileSync(lock, '');
     const u = mine(env, 'undo', SKILL);
     expect(u.status).not.toBe(0);
-    expect(fs.readFileSync(journal)).toEqual(was);
+    expect(fs.existsSync(path.join(gs(env), 'install-unfinished.json'))).toBe(false);
     for (const t of both(env)) expect(t).toContain('Second edit.');
     fs.rmSync(lock);
     expect(mine(env, 'undo', SKILL).status).toBe(0);
   });
 
-  test('restore puts back a named version, and rollback undoes the restore', () => {
+  test('restore puts back a named version', () => {
     const { env } = setup('mine-restore');
     edit(env, 'First edit.');
     edit(env, 'Second edit.');
@@ -119,13 +115,11 @@ describe('undo and restore', () => {
     expect(log(env)[0].subject).toBe('Restore ' + SKILL + ' to ' + first.slice(0, 12));
     expect(mine(env, 'restore', SKILL, first).json.unchanged).toBe(true);
     expect(mine(env, 'restore', SKILL, 'deadbeef').error.code).toBe('GSKILLS_USAGE');
-    expect(gskills(['rollback'], env).status).toBe(0);
-    for (const t of both(env)) expect(t).toContain('Third edit.');
   });
 });
 
 describe('drop', () => {
-  test('without a terminal and without --yes it exits 2 naming --yes and restore; with --yes gskills\' copy is back and recorded, and restore and rollback bring yours back', () => {
+  test('without a terminal and without --yes it exits 2 naming --yes and restore; with --yes gskills\' copy is back and recorded, and restore brings yours back', () => {
     const { env, v1 } = setup('mine-drop');
     edit(env, 'My edit.');
     const release = text(path.join(v1, 'skills', SKILL, 'SKILL.md'));
@@ -144,12 +138,6 @@ describe('drop', () => {
     expect(doctor(gskillsPaths(env), env).skills.find((s) => s.name === SKILL).outcome).toBe('ok');
     expect(gskills(['mine', 'save'], env).stdout).toContain('Nothing to save');
 
-    const back = gskills(['rollback'], env);
-    expect(back.status, back.out).toBe(0);
-    for (const t of both(env)) expect(t).toContain('My edit.');
-    expect(statusOf(env).state).toBe('saved');
-
-    expect(mine(env, 'drop', SKILL, '--yes').status).toBe(0);
     const mineVersion = log(env).find((v) => v.subject.startsWith('Save')).commit;
     const r = mine(env, 'restore', SKILL, mineVersion);
     expect(r.status, r.out).toBe(0);
@@ -194,11 +182,6 @@ describe('add', () => {
       expect(t).not.toMatch(new RegExp('^name: ' + SKILL + '$', 'm'));
     }
     expect(text(path.join(same, 'SKILL.md'))).toMatch(new RegExp('^name: ' + SKILL + '$', 'm'));
-
-    expect(gskills(['rollback'], env).status).toBe(0);
-    expect(fs.existsSync(path.join(gs(env), 'skills', 'my-helper'))).toBe(false);
-    expect(fs.existsSync(claudeCopy(env, 'my-helper'))).toBe(false);
-    expect(fs.existsSync(codexCopy(env, 'my-notes'))).toBe(true);
   });
 
   test('re-adding after removed copies succeeds without crashing, and new subdirectories are not world-writable', () => {
@@ -224,7 +207,7 @@ describe('add', () => {
 });
 
 describe('keep-local', () => {
-  test('a held skill goes on a local-only ref, status and the next save leave it there, it says what GBrain sends, and rollback takes it out', () => {
+  test('a held skill goes on a local-only ref, status and the next save leave it there, and it says what GBrain sends', () => {
     const { root, env } = setup('mine-keep-local');
     const email = 'jo.person' + '@' + 'fastmail.com';
     const flagged = ownFolder(root, 'private-notes', 'Write to ' + email + '.');
@@ -261,9 +244,7 @@ describe('keep-local', () => {
     expect(on.status, on.out).toBe(0);
     expect(on.stdout).toContain('to the embedder for skill vectors (openai:text-embedding-3-large)');
 
-    expect(gskills(['rollback'], env).status).toBe(0);
-    const local = git(repo(env), 'rev-parse', 'refs/gskills/local/skills/' + SKILL);
-    expect(off.json.commit).toBe(local);
+    expect(git(repo(env), 'rev-parse', 'refs/gskills/local/skills/' + SKILL + '^')).toBe(off.json.commit);
   });
 
   test('a skill named followed can be kept local alongside refs/gskills/local/followed/...', () => {
@@ -391,7 +372,7 @@ describe('keep-local', () => {
     expect(rBig.error.code).toBe('GSKILLS_MINE_ADMISSION');
   });
 
-  test('legacy refs/gskills/local/<name> and refs/gskills/local/skills migrate cleanly on keep-local and rollback', () => {
+  test('legacy refs/gskills/local/<name> and refs/gskills/local/skills migrate cleanly on keep-local', () => {
     const { root, env } = setup('mine-legacy-local');
     const email = 'jo.person' + '@' + 'fastmail.com';
     fs.appendFileSync(codexCopy(env), '\nCall ' + email + '.\n');
@@ -415,9 +396,6 @@ describe('keep-local', () => {
     expect(second.json.ref).toBe('refs/gskills/local/skills/' + SKILL);
     expect(git(repo(env), 'rev-parse', 'refs/gskills/local/skills/skills')).toBe(first.json.commit);
     expect(git(repo(env), 'rev-list', '--count', 'refs/gskills/local/skills/' + SKILL)).toBe('2');
-
-    expect(gskills(['rollback'], env).status).toBe(0);
-    expect(git(repo(env), 'rev-parse', 'refs/gskills/local/' + SKILL)).toBe(first.json.commit);
 
     // Legacy refs/gskills/local/followed migrates automatically before saveLocal writes refs/gskills/local/followed/<key>/<unit>
     git(repo(env), 'update-ref', 'refs/gskills/local/followed', first.json.commit);

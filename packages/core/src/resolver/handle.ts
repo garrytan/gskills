@@ -46,7 +46,7 @@ export function openCatalog(catalogs: string[], opts: CatalogHandleOptions): Cat
   const source: TurnSource = {
     settings(configFile, env, harness, composeHarness, cliApplicability) {
       const e = env ?? process.env;
-      const key = `${configFile}|${fileId(configFile)}|${e.GSKILLS_SKILLS_NO_AUTOREBUILD ?? ''}|${e.GBRAIN_SKILLS_NO_AUTOREBUILD ?? ''}|${e.GSKILLS_APPLICABILITY_LAYER ?? ''}|${e.GBRAIN_APPLICABILITY_LAYER ?? ''}|${e.GSKILLS_STRUCTURAL_DISAMBIGUATOR ?? ''}|${harness ?? ''}|${composeHarness ?? ''}|${String(cliApplicability ?? '')}`;
+      const key = `${configFile}|${fileId(configFile)}|${e.GSKILLS_SKILLS_NO_AUTOREBUILD ?? ''}|${e.GBRAIN_SKILLS_NO_AUTOREBUILD ?? ''}|${e.GSKILLS_APPLICABILITY_LAYER ?? ''}|${e.GBRAIN_APPLICABILITY_LAYER ?? ''}|${harness ?? ''}|${composeHarness ?? ''}|${String(cliApplicability ?? '')}`;
       if (settings?.key !== key) {
         try { settings = { key, value: readResolverSettings(configFile, env, harness, composeHarness, cliApplicability) }; } catch (error) { settings = { key, error }; }
       }

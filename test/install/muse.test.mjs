@@ -61,6 +61,38 @@ function museEnv(root, binDir, extra = {}) {
 }
 
 describe('Muse Code cold v4 launcher protection', () => {
+  test('installing twice, asking for the removed rollback, and going back all keep the Muse hooks', () => {
+    const root = testDir('muse-hooks-stay'), env = museEnv(root, makeMuseShim(root));
+    const settings = gskillsPaths(env).museSettings, args = ['--standalone', '--harness', 'muse', '--resolver-only=muse', '--yes'];
+    const v1 = makeStandaloneSource(root), v2 = makeStandaloneSource(root, 'skills-v2');
+    const installs = (src) => {
+      const r = install(src, args, env);
+      expect(r.status, r.out).toBe(0);
+      return readJson(settings).hooks;
+    };
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, '{ "theme": "dark" }\n');
+    const hooks = installs(v1);
+    expect(JSON.stringify(hooks)).toContain('gskills');
+    expect(installs(v1)).toEqual(hooks);
+    const before = fs.readFileSync(settings, 'utf8');
+    expect(gskills(['rollback'], env).status).not.toBe(0);
+    expect(install(v1, ['--rollback'], env).status).not.toBe(0);
+    expect(fs.readFileSync(settings, 'utf8')).toBe(before);
+    const otherBun = path.join(root, 'other-bun');
+    fs.mkdirSync(otherBun);
+    fs.copyFileSync(fs.realpathSync(bun()), path.join(otherBun, 'bun'));
+    fs.chmodSync(path.join(otherBun, 'bun'), 0o755);
+    const stopped = run(bun(), ['--preload', path.join(REPO, 'test', 'install', 'interrupt.mjs'), path.join(v1, 'install.mjs'), ...args], { ...env, PATH: otherBun + ':' + env.PATH, GSKILLS_TEST_INTERRUPT_STEP: 'verify', GSKILLS_TEST_INTERRUPT_AT: 'start' });
+    expect(stopped.status, stopped.out).toBeNull();
+    fs.writeFileSync(settings, JSON.stringify({ ...readJson(settings), mine: 'added after the stop' }));
+    expect(installs(v1)).toEqual(hooks);
+    expect(gskills(['rollback'], env).status).not.toBe(0);
+    expect(Object.keys(installs(v2))).toEqual(Object.keys(hooks));
+    expect(installs(v1)).toEqual(hooks);
+    expect(readJson(settings)).toMatchObject({ theme: 'dark', mine: 'added after the stop' });
+  });
+
   test('reinstall repairs a registered but missing Muse package without enabling it', () => {
     const root = testDir('muse-repair-cache'), bin = makeMuseShim(root), env = museEnv(root, bin);
     const paths = gskillsPaths(env), src = makeStandaloneSource(root), args = ['--harness', 'muse', '--yes'];
@@ -76,8 +108,8 @@ describe('Muse Code cold v4 launcher protection', () => {
     expect(fs.existsSync(path.join(after.installed_path, '.claude-plugin/plugin.json'))).toBe(true);
   });
 
-  test('resume finishes the recorded detach and restores a user disable after interrupted reinstall', () => {
-    const root = testDir('muse-resume-intent');
+  test('the next install finishes the recorded detach and restores a user disable after a stopped reinstall', () => {
+    const root = testDir('muse-again-intent');
     const src = makeStandaloneSource(root);
     const bin = shimBin(path.join(root, 'bin'), {
       grok: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test/install/stand-ins/grok.mjs')) + ' "$@"',
@@ -91,15 +123,15 @@ describe('Muse Code cold v4 launcher protection', () => {
     expect(stop.status).not.toBe(0);
     expect(readJson(paths.state).harnesses.grok).toBeUndefined();
     expect(readJson(paths.museInstalled).plugins.gsk.enabled).toBe(true);
-    const resume = install(src, ['--resume', '--yes'], env);
-    expect(resume.status, resume.out).toBe(0);
+    const again = install(src, ['--harness', 'muse', '--yes'], env);
+    expect(again.status, again.out).toBe(0);
     expect(readJson(paths.museInstalled).plugins.gsk.enabled).toBe(false);
     expect(Object.values(readJson(paths.grokPluginRegistry).repos).some((r) => r.plugins.gsk)).toBe(false);
     expect(gskills(['uninstall', '--yes'], { ...env, XDG_DATA_HOME: path.join(root, 'new-data') }).status).toBe(0);
     expect(readJson(paths.museInstalled).plugins.gsk).toBeUndefined();
   });
 
-  test('a soft failure is not a completed journal step and retries on resume', () => {
+  test('a soft failure is tried again by the next install', () => {
     const root = testDir('muse-soft-retry'), src = makeStandaloneSource(root);
     const bin = shimBin(path.join(root, 'bin'), {
       grok: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test/install/stand-ins/grok.mjs')) + ' "$@"',
@@ -107,9 +139,8 @@ describe('Muse Code cold v4 launcher protection', () => {
     });
     const env = museEnv(root, bin), paths = gskillsPaths(env);
     expect(install(src, ['--yes'], { ...env, FAKE_GROK_FAIL: 'install', FAKE_MUSE_FAIL: 'install' }).status).not.toBe(0);
-    expect(readJson(paths.journal).steps).not.toContain('grok-plugin');
-    const resume = install(src, ['--resume', '--yes'], env);
-    expect(resume.status, resume.out).toBe(0);
+    const again = install(src, ['--yes'], env);
+    expect(again.status, again.out).toBe(0);
     expect(readJson(paths.state).harnesses.grok.status).toBe('active');
     expect(gskills(['doctor'], env).status).toBe(0);
   });
@@ -256,8 +287,8 @@ describe('Muse Code plugin-host lifecycle', () => {
     expect(jsonError(rEdit).code).toBe('GSKILLS_PLUGIN_EDIT_CONFLICT');
   });
 
-  test('delta rollback and uninstall preserve unrelated Muse plugins and never pass --delete-data', () => {
-    const root = testDir('muse-rollback-uninstall');
+  test('uninstall preserves unrelated Muse plugins and never pass --delete-data', () => {
+    const root = testDir('muse-uninstall');
     const src = makeStandaloneSource(root, 'skills-v1');
     const bin = makeMuseShim(root);
     const env = museEnv(root, bin, { FAKE_MUSE_FORBID_DELETE_DATA: '1' });
@@ -275,14 +306,7 @@ describe('Muse Code plugin-host lifecycle', () => {
     fs.writeFileSync(path.join(otherDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'other-muse', version: '1.0.0' }));
     expect(run(path.join(bin, 'muse'), ['plugins', 'install', otherDir, '--scope', 'user', '--json'], env).status).toBe(0);
 
-    expect(gskills(['rollback'], env).status).toBe(0);
-    const afterRb = readJson(paths.museInstalled);
-    expect(afterRb.plugins.gsk).toBeUndefined();
-    expect(afterRb.plugins['other-muse']).toBeTruthy();
-    expect(fs.readFileSync(dataFile, 'utf8')).toBe('keep me');
-
-    // Reinstall, test missing-CLI deferredHarnesses uninstall, then complete cleanly with CLI restored.
-    expect(install(src, ['--harness', 'muse', '--yes'], env).status).toBe(0);
+    // Uninstall without the muse CLI waits, then completes cleanly with it restored.
     const installedPath = readJson(paths.state).harnesses.muse.installed_path;
     const envNoMuse = museEnv(root, '');
     const u1 = gskills(['uninstall', '--yes'], envNoMuse);
@@ -369,32 +393,5 @@ describe('Muse Code plugin-host lifecycle', () => {
     const failDoc = JSON.parse(failRes.stdout);
     expect(failDoc.doctor.status).toBe('error');
     expect(failDoc.doctor.plugin_hosts.muse.status).toBe('unverified');
-  });
-
-  test('rollback restores disabled Muse plugin as disabled and errors if re-disabling fails', () => {
-    const root = testDir('muse-rollback-disabled');
-    const v1 = makeStandaloneSource(root, 'skills-v1', { name: 'v1' });
-    const v2 = makeStandaloneSource(root, 'skills-v2', { name: 'v2' });
-    const bin = makeMuseShim(root);
-    const env = museEnv(root, bin);
-    const paths = gskillsPaths(env);
-
-    expect(install(v1, ['--harness', 'muse', '--yes'], env).status).toBe(0);
-    expect(run(path.join(bin, 'muse'), ['plugins', 'disable', 'gsk'], env).status).toBe(0);
-    expect(readJson(paths.museInstalled).plugins.gsk.enabled).toBe(false);
-
-    // Upgrade to v2 preserves disabled state.
-    expect(install(v2, ['--harness', 'muse', '--yes'], env).status).toBe(0);
-    expect(readJson(paths.museInstalled).plugins.gsk.enabled).toBe(false);
-
-    // If muse plugins disable fails during rollback, rollback throws instead of silently re-enabling.
-    const rbFail = gskills(['rollback', '--json'], { ...env, FAKE_MUSE_FAIL: 'disable' });
-    expect(rbFail.status).not.toBe(0);
-
-    // Retrying rollback with working CLI completes idempotently and restores disabled state.
-    const rbOk = gskills(['rollback'], env);
-    expect(rbOk.status).toBe(0);
-    expect(readJson(paths.museInstalled).plugins.gsk.enabled).toBe(false);
-    expect(gskills(['doctor', '--json'], env).status).toBe(0);
   });
 });

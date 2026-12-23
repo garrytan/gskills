@@ -108,6 +108,17 @@ describe('the error contract', () => {
     expect(fs.readFileSync(e.trace, 'utf8')).toContain('SyntaxError');
   });
 
+  test('a skill index lock that a stopped install left says how long to wait', () => {
+    let out = '';
+    const write = process.stderr.write;
+    process.stderr.write = (chunk) => { out += String(chunk); return true; };
+    try { reportError(Object.assign(new Error('Another process holds this skill-index lock; its lease expires in 90 s.'), { code: 'skill_index_locked' }), { json: true }); } finally { process.stderr.write = write; }
+    const { error } = JSON.parse(out);
+    expect(error.code).toBe('GSKILLS_RESOLVER_SETUP_FAILED');
+    expect(error.message).toContain('expires in 90 s');
+    expect(error.fix).toStartWith('Wait until');
+  });
+
   test('usage errors and level errors exit 2', () => {
     const env = makeEnv(root, { PATH: shimBin(root, fakeClaude) + ':/usr/bin:/bin' });
     const r = install(src, ['--bogus', '--json'], env);
@@ -263,7 +274,7 @@ describe('the error contract', () => {
     expect(noTraceMut.stderr).not.toContain(fakeSecret);
   });
 
-  test('read-only CLI commands, migrate preview, and dry-run remote probes crash cleanly with zero trace files and zero rollback advice', () => {
+  test('read-only CLI commands, migrate preview, and dry-run remote probes crash cleanly with zero trace files', () => {
     const dir = testDir('ro-cli-crash');
     const codexBin = shimBin(dir, { codex: 'echo "codex-cli 0.40.0"' });
     const env = baseEnv(dir, { PATH: isolatedPath([codexBin]) });
@@ -295,7 +306,6 @@ describe('the error contract', () => {
       ['status', '--json'],
       ['guard', '--json'],
       ['mine', 'status', '--json'],
-      ['rollback', '--dry-run', '--json'],
       ['migrate', 'codex', '--dry-run', '--json'],
       ['migrate', 'codex', '--preview', '--json'],
       ['migrate', 'codex', '--json'],
@@ -317,11 +327,10 @@ describe('the error contract', () => {
     for (const argv of [['doctor', '--json'], ['updates', '--json'], ['sync', 'config', '--json'], ['mine', 'host', 'schedule', '--json'], ['sync', '--help']]) {
       const r = gskills(argv, offlineEnv);
       expect(r.out, argv.join(' ')).not.toContain(canary);
-      expect(r.stderr.toLowerCase(), argv.join(' ')).not.toContain('install.mjs --rollback');
     }
 
     // Read-only commands hitting pre-constructed GskillsError('GSKILLS_UNEXPECTED') (e.g. corrupt sync/state.json)
-    // must still report side_effects: none, zero rollback advice, zero trace files, and scrub secrets.
+    // must still report side_effects: none, zero trace files, and scrub secrets.
     fs.mkdirSync(path.join(gskillsDir, 'sync'), { recursive: true });
     fs.writeFileSync(path.join(gskillsDir, 'sync', 'state.json'), '{"secret":"' + canary + '"');
     const syncStRes = gskills(['sync', 'status', '--json'], offlineEnv);
@@ -330,15 +339,14 @@ describe('the error contract', () => {
     expect(syncStErr?.code).toBe('GSKILLS_UNEXPECTED');
     expect(syncStErr?.side_effects).toBe('none');
     expect(syncStErr?.recovery).toBe('Nothing was changed; this command only reads.');
-    expect(syncStRes.stderr.toLowerCase()).not.toContain('rollback');
     expect(syncStRes.stderr).not.toContain(canary);
     fs.rmSync(path.join(gskillsDir, 'sync'), { recursive: true, force: true });
 
-    // Direct reportError({ readOnly: true }) on a pre-constructed GskillsError('GSKILLS_UNEXPECTED') with rollback fix.
+    // Direct reportError({ readOnly: true }) on a pre-constructed GskillsError('GSKILLS_UNEXPECTED').
     const roGskillsErr = run(bun(), ['-e', `
       import { GskillsError, reportError } from ${JSON.stringify(path.join(REPO, 'lib/install/errors.mjs'))};
       const code = reportError(
-        new GskillsError('GSKILLS_UNEXPECTED', 'Corrupt state with ' + ${JSON.stringify(canary)}, { fix: 'install.mjs --rollback' }),
+        new GskillsError('GSKILLS_UNEXPECTED', 'Corrupt state with ' + ${JSON.stringify(canary)}),
         { json: true, traceDir: ${JSON.stringify(path.join(gskillsDir, 'traces'))}, readOnly: true },
       );
       process.exit(code);
@@ -347,7 +355,6 @@ describe('the error contract', () => {
     const roGE = JSON.parse(roGskillsErr.stderr.trim()).error;
     expect(roGE.side_effects).toBe('none');
     expect(roGE.recovery).toBe('Nothing was changed; this command only reads.');
-    expect(roGE.fix.toLowerCase()).not.toContain('rollback');
     expect(roGskillsErr.stderr).not.toContain(canary);
     expect(fs.existsSync(path.join(gskillsDir, 'traces'))).toBe(false);
 

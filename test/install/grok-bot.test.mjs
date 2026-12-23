@@ -20,7 +20,7 @@ import {
   normalizeGrokBotFrontmatter,
   renderSkillTreeForGrokBot,
 } from '../../lib/install/grok-bot.mjs';
-import { Journal, rollback } from '../../lib/install/journal.mjs';
+import { InstallRun } from '../../lib/install/install-run.mjs';
 import { parseArgs, resolveHarnesses } from '../../lib/install/main.mjs';
 import { gskillsPaths, parseFrontmatter, readJson, writeJson } from '../../lib/install/util.mjs';
 import { gskills, install, jsonError, makeEnv, REPO, run, shimBin, testDir } from './helpers.mjs';
@@ -642,7 +642,7 @@ process.exit(17);
   });
 });
 
-describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor, rollback/crash-intent, uninstall partial+full+dry-run, and mixed-harness coexistence', () => {
+describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor, crashes, uninstall partial+full+dry-run, and mixed-harness coexistence', () => {
   test('skills off/on digest guard + re-render, --take-upstream-skill on edited workflow, doctor mismatch codes, and uninstall --dry-run + scoped detach + full uninstall keepDir', () => {
     const root = testDir('gb-lifecycle');
     const wf = path.join(root, 'workflows');
@@ -764,72 +764,23 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(fs.existsSync(s2)).toBe(false);
   });
 
-  test('rollback never creates .gskills-restore-* inside workflows_dir and refuses to clobber post-crash user edits without --force', () => {
-    const root = testDir('gb-crash-intent');
+  test('a stop just before a workflow is replaced leaves the old one, and a folder that appears during a claim is left alone', () => {
+    const root = testDir('gb-crash-swap');
     const wf = path.join(root, 'workflows');
-    fs.mkdirSync(wf, { recursive: true });
-    const env = makeEnv(root);
-    const paths = gskillsPaths(env);
-    fs.mkdirSync(paths.gskills, { recursive: true });
-
     const slot = path.join(wf, 'qr-code');
     fs.mkdirSync(slot, { recursive: true });
     fs.writeFileSync(path.join(slot, 'SKILL.md'), 'BEFORE_CONTENT');
-    const beforeDigest = folderInventoryDigest(slot).digest;
-
-    const j = Journal.open(paths, { argv: ['--harness', 'grok-bot'] });
-    j.touch(slot, { externalRestoreParent: path.dirname(wf) });
-
-    // Simulate crash right after writing prepared folder_host_intents via onBeforeSwap
-    let crashed = false;
-    try {
-      atomicReplaceSlot(
-        slot,
-        { 'SKILL.md': { content: Buffer.from('AFTER_CONTENT'), mode: 0o644 } },
-        {
-          rootAbs: wf,
-          rootReal: realPath(wf),
-          fallbackStageParent: paths.gskills,
-          expectedBeforeDigest: beforeDigest,
-          journal: j,
-          slug: 'qr-code',
-          onBeforeSwap: () => { throw new Error('SIMULATED_MID_SWAP_CRASH'); },
-        },
-      );
-    } catch (e) {
-      crashed = e.message === 'SIMULATED_MID_SWAP_CRASH';
-    }
-    expect(crashed).toBe(true);
-    // Zero leftover staging entries inside workflows_dir!
-    expect(fs.readdirSync(wf)).toEqual(['qr-code']);
-
-    // User edits qr-code AFTER the crash
-    fs.writeFileSync(path.join(slot, 'SKILL.md'), 'POST_CRASH_USER_EDIT');
-    j.fail(new Error('crash'));
-
-    // Rollback without --force MUST refuse to clobber POST_CRASH_USER_EDIT!
-    let rbErr = null;
-    try { rollback(paths, { force: false }); } catch (e) { rbErr = e; }
-    expect(rbErr?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(fs.readFileSync(path.join(slot, 'SKILL.md'), 'utf8')).toBe('POST_CRASH_USER_EDIT');
-
-    // Rollback with --force restores BEFORE_CONTENT without creating .gskills-restore-* inside workflows_dir!
-    rollback(paths, { force: true });
+    const at = { rootAbs: wf, rootReal: realPath(wf), fallbackStageParent: root };
+    const files = (t) => ({ 'SKILL.md': { content: Buffer.from(t), mode: 0o644 } });
+    expect(() => atomicReplaceSlot(slot, files('AFTER_CONTENT'), { ...at, onBeforeSwap: () => { throw new Error('stopped'); } })).toThrow('stopped');
     expect(fs.readFileSync(path.join(slot, 'SKILL.md'), 'utf8')).toBe('BEFORE_CONTENT');
-    expect(fs.readdirSync(wf)).toEqual(['qr-code']);
 
-    // Foreign workflow appearing during exclusive claim is untouched by subsequent rollback
-    const foreignSlot = path.join(wf, 'foreign-race');
-    const j2 = Journal.open(paths, { argv: ['--harness', 'grok-bot'] });
-    j2.touch(foreignSlot, { externalRestoreParent: path.dirname(wf) });
-    fs.mkdirSync(foreignSlot, { recursive: true });
-    fs.writeFileSync(path.join(foreignSlot, 'SKILL.md'), 'FOREIGN_OWNED');
-    const raceClaim = claimNewSlot(foreignSlot, { 'SKILL.md': { content: Buffer.from('OURS'), mode: 0o644 } }, { rootAbs: wf, rootReal: realPath(wf) });
-    expect(raceClaim.status).toBe('preexisting_folder');
-    j2.untouch(foreignSlot);
-    j2.finish();
-    rollback(paths, { force: false });
-    expect(fs.readFileSync(path.join(foreignSlot, 'SKILL.md'), 'utf8')).toBe('FOREIGN_OWNED');
+    const foreign = path.join(wf, 'foreign-race');
+    fs.mkdirSync(foreign);
+    fs.writeFileSync(path.join(foreign, 'SKILL.md'), 'FOREIGN_OWNED');
+    expect(claimNewSlot(foreign, files('OURS'), at).status).toBe('preexisting_folder');
+    expect(fs.readFileSync(path.join(foreign, 'SKILL.md'), 'utf8')).toBe('FOREIGN_OWNED');
+    expect(fs.readdirSync(wf).sort()).toEqual(['foreign-race', 'qr-code']);
   });
 
   test('mixed-harness coexistence: Codex (--set default) + Grok Bot projects all 89 workflows resolving backing scripts via paths.skills and paths.app', () => {
@@ -891,8 +842,8 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     }
   });
 
-  test('partial Grok Bot apply + --resume adopts claimed slots and finishes partial mkdir slots without orphaning', () => {
-    const root = testDir('gb-resume-partial');
+  test('installing again over an older gskills\' partial Grok Bot apply adopts claimed slots and finishes partial mkdir slots without orphaning', () => {
+    const root = testDir('gb-again-partial');
     const wf = path.join(root, 'workflows');
     fs.mkdirSync(wf, { recursive: true });
     const env = makeEnv(root);
@@ -908,27 +859,25 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     const [claimedSlug, partialSlug] = slugs;
     const claimedDigest = st0.harnesses['grok-bot'].installed[claimedSlug].rendered_digest;
 
-    // Roll back state.harnesses['grok-bot'].installed to empty (pre-step state), leave claimedSlug fully written,
-    // leave partialSlug as an empty mkdir (mid-claimNewSlot crash), and mark journal as failed at grok-bot-sync.
+    // Empty state.harnesses['grok-bot'].installed (pre-step state), leave claimedSlug fully written, leave
+    // partialSlug as an empty mkdir (mid-claimNewSlot crash), and write the journal an older gskills would have left.
     for (const s of slugs.slice(2)) fs.rmSync(path.join(wf, s), { recursive: true, force: true });
     fs.rmSync(path.join(wf, partialSlug), { recursive: true, force: true });
     fs.mkdirSync(path.join(wf, partialSlug), { recursive: true });
 
     const preCrashState = { ...st0, harnesses: { 'grok-bot': { ...st0.harnesses['grok-bot'], installed: {}, skipped: {}, status: 'pending' } } };
     fs.writeFileSync(paths.state, JSON.stringify(preCrashState, null, 2));
-    const j = readJson(paths.journal);
-    j.status = 'failed';
-    j.failed_step = 'grok-bot-sync';
-    j.steps = (j.steps || []).filter((s) => s !== 'grok-bot-sync');
-    j.folder_host_intents = {
-      [claimedSlug]: { slug: claimedSlug, dest: path.join(wf, claimedSlug), kind: 'install', desired_digest: claimedDigest, state: 'claimed' },
-      [partialSlug]: { slug: partialSlug, dest: path.join(wf, partialSlug), kind: 'install', desired_digest: 'partial', state: 'claiming' },
-    };
-    fs.writeFileSync(paths.journal, JSON.stringify(j, null, 2));
+    writeJson(paths.journal, {
+      id: '2026-01-01T00-00-00-000Z', status: 'failed', failed_step: 'grok-bot-sync', steps: ['runtime', 'skills'],
+      folder_host_intents: {
+        [claimedSlug]: { slug: claimedSlug, dest: path.join(wf, claimedSlug), kind: 'install', desired_digest: claimedDigest, state: 'claimed' },
+        [partialSlug]: { slug: partialSlug, dest: path.join(wf, partialSlug), kind: 'install', desired_digest: 'partial', state: 'claiming' },
+      },
+    });
 
-    // Resume must adopt claimedSlug AND finish partialSlug (neither classified as preexisting_folder!)
-    const resumed = install(src, ['--resume', '--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf], env);
-    expect(resumed.status, resumed.out).toBe(0);
+    // The next install must adopt claimedSlug AND finish partialSlug (neither classified as preexisting_folder!)
+    const again = install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf], env);
+    expect(again.status, again.out).toBe(0);
     const stAfter = readJson(paths.state);
     expect(stAfter.harnesses['grok-bot'].installed[claimedSlug]).toBeTruthy();
     expect(stAfter.harnesses['grok-bot'].installed[partialSlug]).toBeTruthy();
@@ -936,7 +885,7 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(stAfter.harnesses['grok-bot'].skipped?.[claimedSlug]).toBeUndefined();
     expect(stAfter.harnesses['grok-bot'].skipped?.[partialSlug]).toBeUndefined();
 
-    // Full uninstall cleans up every adopted & resumed workflow with zero orphans left behind
+    // Full uninstall cleans up every adopted & finished workflow with zero orphans left behind
     const un = gskills(['uninstall', '--yes'], env);
     expect(un.status, un.out).toBe(0);
     expect(fs.readdirSync(wf)).toEqual([]);
@@ -1024,27 +973,14 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(bareErr.message).toContain('detached');
   });
 
-  test('security & crash invariants: rollback guards claimed intent edits, renderer rejects source symlinks, null digest refuses delete, --gbrain-bin validates basename, transport never leaks, doctor flags failed status, and narrowing detaches grok-bot', () => {
+  test('security invariants: renderer rejects source symlinks, null digest refuses delete, --gbrain-bin validates basename, transport never leaks, doctor flags failed status, and narrowing detaches grok-bot', () => {
     const root = testDir('gb-hardening');
     const wf = path.join(root, 'workflows');
     fs.mkdirSync(wf, { recursive: true });
     const env = makeEnv(root);
     const paths = gskillsPaths(env);
 
-    // 1. Rollback without --force refuses deleting a claimed install slot edited after crash
     const slot = path.join(wf, 'qr-code');
-    const j = Journal.open(paths, { argv: ['--harness', 'grok-bot'] });
-    j.touch(slot, { externalRestoreParent: path.dirname(wf) });
-    const cl = claimNewSlot(slot, { 'SKILL.md': { content: Buffer.from('CLAIMED_ORIG'), mode: 0o644 } }, { rootAbs: wf, rootReal: realPath(wf) });
-    j.data.folder_host_intents = { 'qr-code': { slug: 'qr-code', dest: path.resolve(slot), kind: 'install', desired_digest: cl.digest, state: 'claimed' } };
-    j.fail(new Error('crash before stamp'));
-    fs.writeFileSync(path.join(slot, 'SKILL.md'), 'POST_CRASH_EDIT');
-    let rbErr = null;
-    try { rollback(paths, { force: false }); } catch (e) { rbErr = e; }
-    expect(rbErr?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(fs.readFileSync(path.join(slot, 'SKILL.md'), 'utf8')).toBe('POST_CRASH_EDIT');
-    rollback(paths, { force: true });
-    expect(fs.existsSync(slot)).toBe(false);
 
     // 2. removeManagedSlotIfUnedited refuses deleting when expectedDigest is null
     fs.mkdirSync(slot, { recursive: true });
@@ -1097,7 +1033,7 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(readJson(gskillsPaths(env2).state).harnesses['grok-bot']).toBeUndefined();
   });
 
-  test('Pass-3 hardening regressions: bridge transport allowlist, --gbrain-root > GBRAIN_BIN, always-bound PATH prepend, committed intent rollback, desiredDigest concurrent-file protection, scoped detach -> full uninstall preservation, doctor same-commit fix hint, lstat unmanaged collision fast-path, skills on gbDir scoping, and uninstall help', () => {
+  test('Pass-3 hardening regressions: bridge transport allowlist, --gbrain-root > GBRAIN_BIN, always-bound PATH prepend, desiredDigest concurrent-file protection, scoped detach -> full uninstall preservation, doctor same-commit fix hint, lstat unmanaged collision fast-path, skills on gbDir scoping, and uninstall help', () => {
     const { inventoryDigestFromFilesMap } = require('../../lib/install/folder-host.mjs');
     const root = testDir('gb-pass3-hardening');
     const wf = path.join(root, 'workflows');
@@ -1185,35 +1121,6 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(fs.existsSync(movedCopy)).toBe(true);
     expect(fs.readFileSync(movedCopy, 'utf8')).toContain('PRESERVED_ACROSS_DETACH');
 
-    // 5. Journal checks committed intent / final_digest during interrupted-update rollback
-    const rootJ = testDir('gb-committed-intent');
-    const wfJ = path.join(rootJ, 'workflows');
-    fs.mkdirSync(wfJ, { recursive: true });
-    const envJ = makeEnv(rootJ);
-    const pathsJ = gskillsPaths(envJ);
-    const slotJ = path.join(wfJ, 'qr-code');
-    fs.mkdirSync(slotJ, { recursive: true });
-    fs.writeFileSync(path.join(slotJ, 'SKILL.md'), 'BEFORE_UPDATE');
-    const j = Journal.open(pathsJ, { argv: ['--harness', 'grok-bot'] });
-    j.touch(slotJ, { externalRestoreParent: path.dirname(wfJ) });
-    const desiredFiles = { 'SKILL.md': { content: Buffer.from('AFTER_UPDATE'), mode: 0o644 } };
-    const swapRes = atomicReplaceSlot(slotJ, desiredFiles, {
-      rootAbs: wfJ,
-      rootReal: realPath(wfJ),
-      fallbackStageParent: pathsJ.gskills,
-      journal: j,
-      slug: 'qr-code',
-      force: true,
-    });
-    expect(swapRes.status).toBe('updated');
-    // Crash before journal.stamp(slotJ) + user edits committed slot
-    j.fail(new Error('crash after commit before stamp'));
-    fs.writeFileSync(path.join(slotJ, 'SKILL.md'), 'USER_POST_COMMIT_EDIT');
-    let rbCommitErr = null;
-    try { rollback(pathsJ, { force: false }); } catch (e) { rbCommitErr = e; }
-    expect(rbCommitErr?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(fs.readFileSync(path.join(slotJ, 'SKILL.md'), 'utf8')).toBe('USER_POST_COMMIT_EDIT');
-
     // 6. atomicReplaceSlot records expected desiredDigest even if a concurrent user file appears in destDir (never claiming user file as installer-owned)
     const rootC = testDir('gb-concurrent-file');
     const wfC = path.join(rootC, 'workflows');
@@ -1227,7 +1134,6 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
       rootAbs: wfC,
       rootReal: realPath(wfC),
       fallbackStageParent: rootC,
-      force: true,
       onBeforeSwap: ({ nextDir }) => {
         // Inject a concurrent user file BEFORE swap completes (after desiredDigest is computed)
         // so reverting folder-host.mjs to post-swap re-hashing would absorb it and fail this assertion.
@@ -1354,7 +1260,7 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(readJson(gskillsPaths(envM).state).harnesses['grok-bot'].skipped['render-pdf']).toBe('symlink_unsafe');
   }, 30_000);
 
-  test('Pass-3 regressions: multi-harness doctor repairCmd, dual active+pending_detach full uninstall, preserved merge over pending/relocated priorGrokBot, and committed-intent + take_upstream recovery', async () => {
+  test('Pass-3 regressions: multi-harness doctor repairCmd, dual active+pending_detach full uninstall, preserved merge over pending/relocated priorGrokBot, and recovery of what a stopped install wrote', async () => {
     const gbMod = await import('../../lib/install/grok-bot.mjs');
     // A (#1). inspectGrokBotHealth suggests all installed harnesses in repairCmd so sibling harnesses are never detached
     const rootDoc = testDir('gb-p3-doctor-multi');
@@ -1406,11 +1312,11 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     const rPresInit = install(srcPres, ['--yes', '--standalone', '--harness', 'codex,grok-bot', '--grok-bot-dir', wfP], envPres);
     expect(rPresInit.status, rPresInit.out).toBe(0);
     // Locally edit qr-code so partial detach preserves it into state.preserved_grok_bot
-    fs.appendFileSync(path.join(wfP, 'qr-code', 'SKILL.md'), '\n<!-- edited before resume merge -->\n');
+    fs.appendFileSync(path.join(wfP, 'qr-code', 'SKILL.md'), '\n<!-- edited before the merge -->\n');
     expect(gskills(['uninstall', '--harness', 'grok-bot', '--yes'], envPres).status).toBe(0);
     const stPres = readJson(gskillsPaths(envPres).state);
     expect(stPres.preserved_grok_bot).toBeTruthy();
-    // Simulate a crashed --resume where priorGrokBot exists as a pending stub with empty installed{}
+    // Simulate a stopped install where priorGrokBot exists as a pending stub with empty installed{}
     stPres.harnesses['grok-bot'] = {
       workflows_dir: wfP,
       workflows_dir_real: realPath(wfP),
@@ -1423,9 +1329,9 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     const stReAdopt = readJson(gskillsPaths(envPres).state);
     expect(stReAdopt.harnesses['grok-bot'].installed['qr-code']).toBeTruthy();
     expect(stReAdopt.harnesses['grok-bot'].skipped['qr-code']).toBeUndefined();
-    expect(fs.readFileSync(path.join(wfP, 'qr-code', 'SKILL.md'), 'utf8')).toContain('edited before resume merge');
+    expect(fs.readFileSync(path.join(wfP, 'qr-code', 'SKILL.md'), 'utf8')).toContain('edited before the merge');
 
-    // D (#8). planGrokBotSync recovers committed priorIntent (same digest -> unchanged, newer upstream -> update) and applyGrokBotPlan honors take_upstream even with priorIntent
+    // D (#8). planGrokBotSync recovers what a stopped install wrote (same digest -> unchanged, newer upstream -> update), and applyGrokBotPlan honors take_upstream over a later edit
     const rootInt = testDir('gb-p3-intent-recovery');
     const wfInt = path.join(rootInt, 'wf-int');
     const envInt = makeEnv(rootInt);
@@ -1455,35 +1361,14 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     const planV1 = gbMod.planGrokBotSync({ ...basePlanArgs, conflict: 'keep-edited' });
     const d1 = planV1.renderCache.get('qr-code').desiredDigest;
     expect(d1).not.toBe(d0);
-    // Apply V1 to disk (leaving stInt with stale d0) and record a committed journal intent for d1
-    const fakeJournal = {
-      data: { folder_host_intents: {} },
-      touch() {},
-      stamp() {},
-      save() {},
-      hasTouched() { return false; },
-      untouch() {},
-    };
-    gbMod.applyGrokBotPlan(planV1, {
-      paths: pathsInt,
-      priorGrokBot: stInt.harnesses['grok-bot'],
-      adapter: basePlanArgs.adapter,
-      journal: fakeJournal,
-    });
-    const committedIntents = {
-      'qr-code': {
-        slug: 'qr-code',
-        dest: path.resolve(path.join(wfInt, 'qr-code')),
-        kind: 'update',
-        before_digest: d0,
-        final_digest: d1,
-        state: 'committed',
-      },
-    };
-    // D1: same upstream digest D1 recovers as unchanged/recovered_committed instead of keep_edited
+    // Apply V1 to disk (leaving stInt with stale d0), as an install that stopped right after would.
+    const progress = new InstallRun(pathsInt);
+    const recoverArgs = { ...basePlanArgs, progress };
+    const apply = (plan) => gbMod.applyGrokBotPlan(plan, { paths: pathsInt, priorGrokBot: stInt.harnesses['grok-bot'], adapter: basePlanArgs.adapter, progress });
+    apply(planV1);
+    // D1: same upstream digest D1 recovers as unchanged instead of keep_edited
     const planRecoverSame = gbMod.planGrokBotSync({
-      ...basePlanArgs,
-      priorIntents: committedIntents,
+      ...recoverArgs,
       conflict: 'keep-edited',
     });
     const rowSame = planRecoverSame.rows.find((r) => r.slug === 'qr-code');
@@ -1493,38 +1378,26 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     // D2: newer upstream digest D2 recovers as update with expectedBeforeDigest = D1 and updates disk cleanly
     fs.writeFileSync(skillFile, origSkill + '\nV2_CHANGE\n');
     const planRecoverV2 = gbMod.planGrokBotSync({
-      ...basePlanArgs,
-      priorIntents: committedIntents,
+      ...recoverArgs,
       conflict: 'keep-edited',
     });
     const rowV2 = planRecoverV2.rows.find((r) => r.slug === 'qr-code');
     expect(rowV2.action).toBe('update');
     expect(rowV2.expectedBeforeDigest).toBe(d1);
-    const applyV2 = gbMod.applyGrokBotPlan(planRecoverV2, {
-      paths: pathsInt,
-      priorGrokBot: stInt.harnesses['grok-bot'],
-      adapter: basePlanArgs.adapter,
-      journal: { ...fakeJournal, data: { folder_host_intents: { ...committedIntents } } },
-    });
+    const applyV2 = apply(planRecoverV2);
     expect(applyV2.installed['qr-code'].rendered_digest).toBe(planRecoverV2.renderCache.get('qr-code').desiredDigest);
     expect(fs.readFileSync(path.join(wfInt, 'qr-code', 'SKILL.md'), 'utf8')).toContain('V2_CHANGE');
 
-    // D3: user edit after committed intent + --take-upstream forces replacement instead of silently preserving
+    // D3: user edit after the stop + --take-upstream forces replacement instead of silently preserving
     fs.appendFileSync(path.join(wfInt, 'qr-code', 'SKILL.md'), '\nUSER_POST_CRASH_EDIT\n');
     const planForce = gbMod.planGrokBotSync({
-      ...basePlanArgs,
-      priorIntents: committedIntents,
+      ...recoverArgs,
       conflict: 'take-upstream',
     });
     const rowForce = planForce.rows.find((r) => r.slug === 'qr-code');
     expect(rowForce.action).toBe('update');
     expect(rowForce.reason).toBe('take_upstream');
-    gbMod.applyGrokBotPlan(planForce, {
-      paths: pathsInt,
-      priorGrokBot: stInt.harnesses['grok-bot'],
-      adapter: basePlanArgs.adapter,
-      journal: { ...fakeJournal, data: { folder_host_intents: { ...committedIntents } } },
-    });
+    apply(planForce);
     const contentAfterForce = fs.readFileSync(path.join(wfInt, 'qr-code', 'SKILL.md'), 'utf8');
     expect(contentAfterForce).toContain('V2_CHANGE');
     expect(contentAfterForce).not.toContain('USER_POST_CRASH_EDIT');
