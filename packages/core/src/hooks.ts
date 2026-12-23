@@ -93,6 +93,7 @@ function command(target: HookInstall, sub: string, harness: Carrier) {
       target.bun,
       '--no-env-file',
       '--config=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'),
+      ...(process.platform === 'win32' ? [] : ['--tsconfig-override=/dev/null', '--env-file=/dev/null']),
       join(target.app, 'hooks', 'gskills-hook.mjs'),
       sub,
       '--harness',

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Includes a security fix. Please update.
+
+- On Codex, approve gskills' two commands again in `/hooks` after you update. Until you do, Codex doesn't run them and gskills suggests no skills there.
+
+- `gskills-eval` no longer reads API keys from a `.env` file in the current folder. Set them in your shell.
+
+- The hint for an optional skill set shows the whole command, also when the path is long.
+
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
