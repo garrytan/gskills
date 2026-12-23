@@ -787,8 +787,9 @@ export function renderOptInSetHintBlock(
 ): { block: string; tokens: number } {
   if (!hint.set || !hint.command || cap <= 0) return { block: '', tokens: 0 };
   const safeSet = hint.set.replace(/[^a-z0-9_-]/gi, '').slice(0, 48);
-  const safeCmd = hint.command.replace(/[\u0000-\u001f\u007f<>]+/g, ' ').trim().slice(0, 160);
-  if (!safeSet || !safeCmd) return { block: '', tokens: 0 };
+  const safeCmd = hint.command.replace(/[\u0000-\u001f\u007f<>]+/g, ' ').trim();
+  // Shown whole or not at all.
+  if (!safeSet || !safeCmd || safeCmd !== hint.command) return { block: '', tokens: 0 };
   const block = `<gskills_set_hint>\nOptional "${safeSet}" set may help: ${safeCmd}\n</gskills_set_hint>`;
   const tokens = estimateTokens(block);
   if (tokens > cap) return { block: '', tokens: 0 };

@@ -19,6 +19,6 @@ test('both shell entrypoints isolate Bun on POSIX and Windows bash', t => {
     const output = execFileSync('sh', [fileURLToPath(new URL('../../../' + path, import.meta.url)), '--help'], {
       cwd, timeout: 5000, encoding: 'utf8', env: { PATH: join(cwd, 'bin') + ':' + process.env.PATH, OSTYPE: os, GSKILLS_BUN_CONFIG: 'ignored' },
     });
-    assert.deepEqual(output.trimEnd().split('\n').slice(0, 2), ['--no-env-file', '--config=' + config]);
+    assert.deepEqual(output.trimEnd().split('\n').filter((a) => a.startsWith('--') && a !== '--help'), ['--no-env-file', '--config=' + config, ...(os === 'linux' ? ['--tsconfig-override=/dev/null', '--env-file=/dev/null'] : [])]);
   }
 });
