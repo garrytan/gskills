@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { askOpenclaw, OPENCLAW_AT_ONCE } from '../../lib/install/openclaw-ask.mjs';
+import { askAhead, askOpenclaw, OPENCLAW_AT_ONCE } from '../../lib/install/openclaw-ask.mjs';
 import { shellQuote } from '../../lib/install/util.mjs';
 import { git, gskills, install, makeEnv, makeSource, publish, shimBin, testDir } from './helpers.mjs';
 
@@ -13,8 +13,9 @@ const DIRS = ['config', 'get', 'skills.load.extraDirs', '--json'];
 const list = (id) => ['skills', 'list', '--json', '--agent', id];
 
 // A stand-in openclaw that answers with the config file's content and logs
-// when each command starts and ends. It fails while a file named fail exists,
-// and, with a file named alone, whenever another command is running.
+// when each command starts and ends. It fails while a file named fail exists
+// and, with a file named alone, whenever another command is running. With a file
+// named slow it takes 20 seconds.
 function host(label, config = '{"n":1}') {
   const root = testDir('oc-ask-' + label);
   const state = path.join(root, 'state');
@@ -27,6 +28,7 @@ function host(label, config = '{"n":1}') {
     PATH: shimBin(root, { openclaw: [
       'echo "start $*" >> ' + JSON.stringify(log),
       '[ -e ' + q('fail') + ' ] && { echo offline >&2; exit 1; }',
+      '[ -e ' + q('slow') + ' ] && sleep 20',
       'if [ -e ' + q('alone') + ' ]; then mkdir ' + q('busy') + ' 2>/dev/null || exit 1; sleep 0.5; rmdir ' + q('busy') + '; else sleep 0.3; fi',
       'if [ "$3" = skills.load.extraDirs ]; then echo \'{"ok":false,"error":{"message":"Config path is valid but unset: skills.load.extraDirs."}}\'; echo "end $*" >> ' + JSON.stringify(log) + '; exit 1; fi',
       'echo "$*"; cat ' + JSON.stringify(configPath),
@@ -68,6 +70,8 @@ describe('questions to OpenClaw', () => {
     expect(h.starts()).toHaveLength(6);
 
     const inc = host('include', '{"$include":"./more.json"}');
+    askAhead(inc.env, [AGENTS, ROSTER]);
+    expect(inc.starts()).toEqual([]);
     askOpenclaw(inc.env, [AGENTS]);
     askOpenclaw(inc.env, [AGENTS]);
     expect(inc.starts()).toHaveLength(2);
@@ -83,6 +87,14 @@ describe('questions to OpenClaw', () => {
     fs.writeFileSync(path.join(alone.root, 'alone'), '');
     expect(askOpenclaw(alone.env, [list('main'), list('helper')]).map((r) => [r.status, r.stdout.split('\n')[0]])).toEqual([[0, list('main').join(' ')], [0, list('helper').join(' ')]]);
     expect(alone.starts()).toHaveLength(3);
+
+    // One that runs out of time is not asked again.
+    const slow = host('slow');
+    fs.writeFileSync(path.join(slow.root, 'slow'), '');
+    const began = Date.now();
+    expect(askOpenclaw(slow.env, [list('main'), list('helper')], { timeout: 3_000 }).map((r) => r.signal)).toEqual(['SIGTERM', 'SIGTERM']);
+    expect(Date.now() - began).toBeLessThan(15_000);
+    expect(slow.starts()).toHaveLength(2);
   });
 
   test('a sync with nothing new asks OpenClaw no question twice', () => {
