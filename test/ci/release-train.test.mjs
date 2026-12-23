@@ -93,7 +93,7 @@ describe("release-train.yml", () => {
 
   describe("waiting for main's own checks", () => {
     const { run } = steps[step(steps, "Verify main commit CI checks")];
-    const NAMES = ["checks (GBrain floor)", "checks (GBrain stable)", "core (Node 24, Bun 1.4.4)", "skill tests", "install tests"];
+    const NAMES = ["checks (GBrain floor)", "checks (GBrain stable)", "core (Node 24, Bun 1.4.4)", "GBrain floor (v0.60.849.0)", "GBrain stable", "archived bench results are unchanged", "hermes wire proof (pinned v2026.9.24 + GBrain v0.60.849.0)", "plan install tests", "skill tests", "install tests"];
     let id = 0;
     const check = (name, conclusion = "success") => ({ id: ++id, name, status: conclusion ? "completed" : "in_progress", conclusion });
     const green = () => NAMES.map((name) => check(name));
@@ -106,8 +106,9 @@ describe("release-train.yml", () => {
         answers.forEach((a, i) => fs.writeFileSync(path.join(dir, String(i)), (a.partial ?? a).map((r) => JSON.stringify(r) + "\n").join("")));
         const fails = answers.flatMap((a, i) => (a.partial ? [i] : []));
         fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\nn=$(cat "${dir}/calls" 2>/dev/null || echo 0)\necho $((n + 1)) > "${dir}/calls"\n[ "$*" = "api repos/o/r/commits/abc/check-runs?per_page=100 --paginate --jq .check_runs[]" ] || exit 2\n[ "$n" -lt ${answers.length} ] || n=${answers.length - 1}\ncat "${dir}/$n"\ncase " ${fails.join(" ")} " in *" $n "*) exit 1;; esac\n`, { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, "git"), `#!/bin/bash\n[ "$*" = "show origin/main:tools/release/main-checks.mjs" ] && cat "${REPO}/tools/release/main-checks.mjs"\n`, { mode: 0o755 });
         fs.writeFileSync(path.join(dir, "sleep"), `#!/bin/bash\necho "$1" >> "${dir}/slept"\n`, { mode: 0o755 });
-        const r = spawnSync("bash", ["-e", "-c", run], { env: { PATH: dir + path.delimiter + process.env.PATH, HEAD_SHA: "abc", REPO: "o/r" }, encoding: "utf8" });
+        const r = spawnSync("bash", ["-e", "-c", run], { env: { PATH: dir + path.delimiter + process.env.PATH, HEAD_SHA: "abc", REPO: "o/r", RUNNER_TEMP: dir }, encoding: "utf8" });
         const slept = fs.existsSync(path.join(dir, "slept")) ? fs.readFileSync(path.join(dir, "slept"), "utf8").trim().split("\n").map(Number) : [];
         return { status: r.status, waits: slept.length, seconds: slept.reduce((a, b) => a + b, 0), output: r.stdout + r.stderr };
       } finally {
