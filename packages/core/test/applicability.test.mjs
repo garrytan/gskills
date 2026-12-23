@@ -1445,6 +1445,27 @@ test('cancelling lets go of the task: a new request in the same message and a re
     const list = `list-${confirmed}`;
     await start(list);
     assert.deepEqual(ids(await say(list, 'Cancel the log audit, the customer invoices export and the backup.')), [], 'a list of cancelled things is not a request');
+    for (const [i, message] of [
+      'Cancel these tasks: invoice-export.',
+      'Cancel these tasks:\n- invoice-export\n- deploy-audit',
+      'Cancel these tasks:\ninvoice-export\ndeploy-audit',
+      'Cancel that and these:\n\n1. invoice-export\n2. deploy-audit',
+    ].entries()) {
+      await start(`${list}-${i}`);
+      assert.deepEqual(ids(await say(`${list}-${i}`, message)), [], message);
+    }
+
+    const lines = `lines-${confirmed}`;
+    await start(lines);
+    assert.deepEqual(ids(await say(lines, 'Cancel that.\nExport customer invoices to a spreadsheet.')), ['invoice-export']);
+    const newKey = sessionKey('on', 'openclaw', lines);
+    assert.equal(await confirmSessionTaskRead(stateRoot, newKey, 'deploy-audit'), false, 'a late read does not bring the cancelled task back');
+    assert.equal(await confirmSessionTaskRead(stateRoot, newKey, 'invoice-export'), true);
+    assert.equal(getSessionActiveTask(stateRoot, newKey)?.skill_id, 'invoice-export', 'opening the new skill makes it the active task');
+
+    const same = `same-${confirmed}`;
+    await start(same);
+    assert.deepEqual(ids(await say(same, 'Cancel that. Instead, audit deployment logs for staging.')), ['deploy-audit'], 'the new request may need the skill that was just cancelled');
   }
 });
 

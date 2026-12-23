@@ -1473,9 +1473,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const newRequest = requestBesideCancel(input.message);
         if (newRequest) {
           const { pending_task: _pending, session_constraints: _constraints, ...kept } = state;
-          const next = await resolveInner({ ...input, message: newRequest }, opts, home, t0, source, { ...kept, active_task: tombstone });
+          const forgotten = new Set(forget_suggested);
+          const unseen = <T>(seen: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(seen).filter(([id]) => !forgotten.has(id)));
+          // Cancelled on the turn before, so opening a skill of the new request counts as later than the cancel.
+          const cancelledBefore: ActiveTaskState = { ...tombstone, turn: state.turn };
+          const next = await resolveInner({ ...input, message: newRequest }, opts, home, t0, source, { ...kept, last: unseen(kept.last), again: unseen(kept.again), active_task: cancelledBefore });
           if ((next.shadowOutput ?? next.output).suggestions.length > 0 && next.pending) {
-            next.pending.delta = { active_task: tombstone, pending_task: null, session_constraints: null, expected_active_task_rev: state.active_task_rev ?? 0, ...next.pending.delta, forget_suggested };
+            next.pending.delta = { active_task: cancelledBefore, pending_task: null, session_constraints: null, expected_active_task_rev: state.active_task_rev ?? 0, ...next.pending.delta, forget_suggested };
             return next;
           }
         }

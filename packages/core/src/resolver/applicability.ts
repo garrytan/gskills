@@ -1268,10 +1268,14 @@ export function classifyTaskLifecycleIntent(rawMessage: string): 'cancel' | 'pau
 
 /** The clauses of a cancel message that don't cancel anything, such as a new request ("Cancel that. Instead, ..."). */
 export function requestBesideCancel(rawMessage: string): string {
+  const listItem = /\n\s*(?:(?:[-*•]|\d+[.)])\s+)?/g;
   return rawMessage
     .normalize('NFKC')
     .trim()
-    .split(/(?<=[.!?;:\n]|\b(?:that|this|it|mind),)\s+|\s+[—–-]\s+|\s+(?:and\s+)?(?=instead\b)/i)
+    // Keep a list in one clause with the line that introduces it, so "Cancel these:" also covers its items.
+    .replace(/:[^\S\n]*\n\s*[^\n]+(?:\n[^\n]+)*/g, list => list.replace(listItem, ', '))
+    .replace(/\n\s*(?:[-*•]|\d+[.)])\s+/g, ', ')
+    .split(/(?<=[.!?;]|\b(?:that|this|it|mind),)\s+|\s*\n\s*|\s+[—–-]\s+|\s+(?:and\s+)?(?=instead\b)/i)
     .filter(clause => clause.trim() && classifyTaskLifecycleIntent(clause) !== 'cancel')
     .join(' ');
 }
