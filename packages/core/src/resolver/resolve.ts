@@ -76,6 +76,7 @@ import {
   isContextualAnaphoricFollowUp,
   isStatusFollowUpQuestion,
   isTransientInterruption,
+  requestBesideCancel,
   MANDATORY_CHECK_RESURFACE_CAP,
   manifestLabelForCheck,
   classifyTurnAct,
@@ -1105,7 +1106,7 @@ export async function runTurn(rawInput: TurnInput | unknown, opts: ResolveOption
   }
 }
 
-async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: ResolveOptions, home: string, t0: number, source: TurnSource): Promise<ResolveResult> {
+async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: ResolveOptions, home: string, t0: number, source: TurnSource, cancelledState?: SessionState): Promise<ResolveResult> {
   const now = (opts.now ?? Date.now)();
   const cli = formatCliPrefix(opts.runtime.rebuildCommandPrefix);
   const check = opts.deadlineMs === undefined ? () => {} : () => {
@@ -1208,7 +1209,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     };
     const scope = input.shadow ? 'shadow' : 'on';
     const key = input.session_id ? sessionKey(scope, input.harness, input.session_id) : null;
-    const state: SessionState = key && !input.reset_session ? loadSession(home, key) : freshState();
+    const state: SessionState = cancelledState ?? (key && !input.reset_session ? loadSession(home, key) : freshState());
     const turnNo = state.turn + 1;
     const spentFrac = budget === 0 ? 1 : state.spent / budget;
     const kEff = spentFrac < 0.5 ? input.top_k : spentFrac < 0.8 ? Math.min(input.top_k, 3) : 1;
@@ -1224,6 +1225,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         tokens: number;
         suggested: string[];
         resuggested: string[];
+        forget_suggested?: string[];
         dep_suggested?: string[];
         checks_surfaced?: Array<[string, string]>;
         checks_resurfaced_inc?: number;
@@ -1464,9 +1466,22 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           read_confirmed: Boolean(liveActiveTask?.read_confirmed),
           reason: 'cancelled',
         };
+        const forget_suggested = [...new Set([
+          ...(liveActiveTask ? [liveActiveTask.skill_id, ...(liveActiveTask.confirmed_skills ?? [])] : []),
+          ...(livePendingTask?.candidates.map(c => c.skill_id) ?? []),
+        ])];
+        const newRequest = requestBesideCancel(input.message);
+        if (newRequest) {
+          const { pending_task: _pending, session_constraints: _constraints, ...kept } = state;
+          const next = await resolveInner({ ...input, message: newRequest }, opts, home, t0, source, { ...kept, active_task: tombstone });
+          if ((next.shadowOutput ?? next.output).suggestions.length > 0 && next.pending) {
+            next.pending.delta = { active_task: tombstone, pending_task: null, session_constraints: null, expected_active_task_rev: state.active_task_rev ?? 0, ...next.pending.delta, forget_suggested };
+            return next;
+          }
+        }
         return finish(
           { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep, execution_authority: 'none' },
-          { tokens: 0, suggested: [], resuggested: [], active_task: tombstone, pending_task: null, session_constraints: null },
+          { tokens: 0, suggested: [], resuggested: [], forget_suggested, active_task: tombstone, pending_task: null, session_constraints: null },
         );
       }
       if (taskLifecycleIntent === 'pause' && liveActiveTask) {
