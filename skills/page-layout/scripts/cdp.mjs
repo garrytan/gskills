@@ -8,7 +8,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findBrowser } from "../../../lib/browser.mjs";
+import { findBrowser, fontSettings } from "../../../lib/browser.mjs";
 import { readEnv } from "../../../lib/env.mjs";
 
 export const NO_CHROME = "No Chrome or Chromium found. Install one (the skill's Setup section gives the command for each system) or set GSKILLS_BROWSER to the path of the one you have.";
@@ -226,7 +226,7 @@ export async function launch({ noSandbox = false, env = process.env, deadline = 
     "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--remote-debugging-pipe", "--user-data-dir=" + profile, ...(noSandbox ? ["--no-sandbox"] : []), "about:blank"];
   const group = process.platform !== "win32";
-  const proc = spawn(chrome, args, { detached: group, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  const proc = spawn(chrome, args, { detached: group, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: { ...process.env, ...fontSettings(profile, { env }) } });
   const killAll = () => { try { if (group) process.kill(-proc.pid, "SIGKILL"); else proc.kill("SIGKILL"); } catch {} };
   const removeProfile = () => { try { rmSync(profile, { recursive: true, force: true }); } catch {} };
   const onSignal = (sig) => { killAll(); removeProfile(); unhook(); process.kill(process.pid, sig); };

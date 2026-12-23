@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import http from "node:http";
-import { findBrowser, renderedHtml, screenshot, printPdf, startGuard } from "../../lib/browser.mjs";
+import { findBrowser, fontSettings, renderedHtml, screenshot, printPdf, startGuard } from "../../lib/browser.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "gskills-browser-test-"));
 const stubBrowser = join(dir, "chromium");
@@ -58,6 +58,19 @@ test("screenshot and printPdf pass their output paths and open local files", asy
   expect(calls[1].args.at(-1).startsWith("file://")).toBe(true);
   expect(calls[1].args.some((a) => a.startsWith("--print-to-pdf="))).toBe(true);
   for (const call of calls) expect(call.args).toContain("--font-render-hinting=none");
+});
+
+test("on Linux Chrome gets its own font settings, which load the computer's and change nothing else", () => {
+  const fonts = mkdtempSync(join(dir, "a&b-")), out = mkdtempSync(join(dir, "out-")), conf = join(fonts, "fonts.conf");
+  writeFileSync(conf, "<fontconfig></fontconfig>");
+  const written = (env) => { const r = fontSettings(out, { env, platform: "linux" }); expect(r).toEqual({ FONTCONFIG_FILE: join(out, "gskills-fonts.conf") }); return readFileSync(r.FONTCONFIG_FILE, "utf8"); };
+  const loads = "<include>" + conf.replace("&", "&amp;") + "</include>";
+  for (const env of [{ FONTCONFIG_FILE: conf }, { FONTCONFIG_PATH: fonts }, { FONTCONFIG_FILE: "fonts.conf", FONTCONFIG_PATH: fonts }, { FONTCONFIG_FILE: join(dir, "absent.conf"), FONTCONFIG_PATH: fonts }]) {
+    expect(written(env)).toContain(loads);
+    expect(written(env)).toContain("<const>hintslight</const>");
+  }
+  expect(readFileSync(conf, "utf8")).toBe("<fontconfig></fontconfig>");
+  for (const platform of ["darwin", "win32"]) expect(fontSettings(join(dir, "never-made"), { env: { FONTCONFIG_FILE: conf }, platform })).toEqual({});
 });
 
 test("failures and timeouts are reported", async () => {

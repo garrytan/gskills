@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { printPdf } from "../../../lib/browser.mjs";
-import { findChrome } from "../../../skills/page-layout/scripts/cdp.mjs";
+import { findChrome, launch } from "../../../skills/page-layout/scripts/cdp.mjs";
 import { snappedPages } from "../../../skills/page-layout/scripts/letterspacing.mjs";
 
 const root = join(import.meta.dir, "../../..");
@@ -38,28 +38,50 @@ test("an unreadable file is an error, never a pass", () => {
   expect(spawnSync(process.execPath, [script, join(root, "package.json")]).status).toBe(2);
 });
 
-// For a page's own fonts, chrome-headless-shell obeys --font-render-hinting. Full Chrome ignores it and follows the
-// computer's font settings, so this sets those too: the same page is printed once with the fault and once without, whichever of the two is installed.
-test.skipIf(!chrome || !poppler)("a page a real Chrome prints with even spacing passes; on Linux the same page with snapped letters fails", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "letterspacing-"));
+// Two kinds of computer settings cause the fault: ones that ask for full hinting, and ones that don't mention it. FAULTY starts Chrome with the first of them
+// and without the flag, as a script outside gskills could. PLAIN starts it with the computer's own settings.
+test.skipIf(!chrome || !poppler)("pages a real Chrome prints have even spacing whatever the computer's font settings, and lose no letters", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "letterspacing-")), before = process.env.FONTCONFIG_FILE;
+  const computer = (conf) => { if (conf) process.env.FONTCONFIG_FILE = conf; else delete process.env.FONTCONFIG_FILE; };
   try {
-    const html = join(dir, "p.html"), shell = /headless[-_]shell/.test(chrome);
-    const font = pathToFileURL(join(root, "skills/page-layout/assets/fonts/SourceSerif4-Regular.ttf")).href;
-    writeFileSync(html, '<!doctype html><style>@font-face{font-family:S;src:url("' + font + '")}@page{size:6in 9in}body{font:10.6pt/14.5pt S}</style><p>' + "You belong to this family, and you never get tired of questions, so build the thing. ".repeat(20) + "</p>");
-    const check = async (name, hinting, dropFlag) => {
-      const conf = join(dir, name + ".conf"), browser = join(dir, name + ".sh"), pdf = join(dir, name + ".pdf");
-      const set = '<edit name="hinting" mode="assign"><bool>true</bool></edit><edit name="hintstyle" mode="assign"><const>' + hinting + "</const></edit>";
-      writeFileSync(conf, '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><dir>/usr/share/fonts</dir><cachedir>' + dir + '/cache</cachedir><match target="pattern">' + set + '</match><match target="font">' + set + "</match></fontconfig>");
-      writeFileSync(browser, "#!/bin/sh\n" + (dropFlag ? 'for a; do shift; [ "$a" = --font-render-hinting=none ] || set -- "$@" "$a"; done\n' : "") + "FONTCONFIG_FILE='" + conf + "' exec '" + chrome + "' \"$@\"\n", { mode: 0o755 });
-      const r = await printPdf(html, pdf, { env: { ...process.env, GSKILLS_BROWSER: browser }, noSandbox: true, denyAll: true, timeoutMs: 30000 });
+    const file = (name, text, mode = 0o644) => { writeFileSync(join(dir, name), text, { mode }); return join(dir, name); };
+    const settings = (name, extra) => file(name + ".conf", '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><dir>/usr/share/fonts</dir><cachedir>' + dir + "/cache</cachedir>" + extra + "</fontconfig>");
+    const full = settings("full", '<match target="font"><edit name="hinting" mode="assign"><bool>true</bool></edit><edit name="hintstyle" mode="assign"><const>hintfull</const></edit></match>');
+    const none = settings("none", "");
+    const start = (line) => "#!/bin/sh\n" + line + "\nexec '" + chrome + "' \"$@\"\n";
+    const FAULTY = file("faulty.sh", start('for a; do shift; [ "$a" = --font-render-hinting=none ] || set -- "$@" "$a"; done\nexport FONTCONFIG_FILE=\'' + full + "'"), 0o755);
+    const PLAIN = file("plain.sh", start(before ? "export FONTCONFIG_FILE='" + before + "'" : "unset FONTCONFIG_FILE"), 0o755);
+
+    const face = '@font-face{font-family:S;src:url("' + pathToFileURL(join(root, "skills/page-layout/assets/fonts/SourceSerif4-Regular.ttf")).href + '")}';
+    const text = (font) => '<!doctype html><meta charset="utf-8"><style>' + face + "@page{size:6in 9in}body{font:10.6pt/14.5pt " + font + "}</style><p>" + "You belong to this family, and you never get tired of questions, so build the thing. ".repeat(20) + "</p>";
+    const own = file("own.html", text("S")), installed = file("installed.html", text("serif"));
+    const letters = file("letters.html", '<!doctype html><meta charset="utf-8"><p style="font:14pt serif">Harbor library, Ελληνικά, Русский, 図書館, 📚 🔔</p>');
+
+    const print = async (page, browser, conf) => {
+      computer(conf);
+      const pdf = join(dir, "lib.pdf");
+      const r = await printPdf(page, pdf, { env: { ...process.env, GSKILLS_BROWSER: browser }, noSandbox: true, denyAll: true, timeoutMs: 30000 });
       if (/did not finish/.test(r.error ?? "")) return null;
       expect(r).toMatchObject({ ok: true });
-      return spawnSync(process.execPath, [script, pdf], { timeout: 30000 }).status;
+      return pdf;
     };
-    const good = await check("good", shell ? "hintfull" : "hintslight", false);
-    const bad = good === null || process.platform !== "linux" ? null : await check("bad", "hintfull", true);
-    console.log("letterspacing: " + chrome + ": even page " + (good ?? "not printed") + ", snapped page " + (bad ?? "not printed") + " (0 passes, 1 is snapped)");
-    if (good !== null) expect(good).toBe(0);
-    if (bad !== null) expect(bad).toBe(1);
-  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); }
-}, 120000);
+    const printLayout = async (page, conf) => {
+      computer(conf);
+      const pdf = join(dir, "layout.pdf"), b = await launch({ noSandbox: true, deadline: 30000, env: { ...process.env, GSKILLS_BROWSER: chrome } });
+      try { await b.goto(pathToFileURL(page).href); writeFileSync(pdf, Buffer.from((await b.page("Page.printToPDF", { preferCSSPageSize: true })).data, "base64")); } finally { await b.close(); }
+      return pdf;
+    };
+    const status = (pdf) => spawnSync(process.execPath, [script, pdf], { timeout: 30000 }).status;
+
+    if (!(await print(own, chrome, full))) return console.log("letterspacing: not checked on real pages, because " + chrome + " cannot print here (set GSKILLS_BROWSER to another Chrome)");
+    for (const page of [own, installed]) {
+      for (const conf of [full, none]) expect([page, conf, status(await print(page, chrome, conf)), status(await printLayout(page, conf))]).toEqual([page, conf, 0, 0]);
+      if (process.platform === "linux") expect([page, status(await print(page, FAULTY))]).toEqual([page, 1]);
+    }
+    const read = (pdf) => [["pdftotext", pdf, "-"], ["pdffonts", pdf]].map(([cmd, ...args]) => spawnSync(cmd, args, { encoding: "utf8", timeout: 30000 }).stdout);
+    const [plain, ours] = [read(await print(letters, PLAIN, before)), read(await print(letters, chrome, before))];
+    expect(ours).toEqual(plain);
+    expect(ours[0]).toContain("Harbor library");
+    console.log("letterspacing: checked on real pages printed by " + chrome);
+  } finally { computer(before); rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); }
+}, 180000);
