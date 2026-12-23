@@ -95,7 +95,8 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
 2. **Check pin state before mutating Stage-1 sync:**
    Inspect `pin_state` via `gskills sync status` (the `pin:` field, or
    `data.pin_state` from `gskills sync status --json`) before running mutating
-   `gskills sync`. Pin protection in `gskills sync` only halts *scheduled* runs;
+   `gskills sync`. `data.updates_paused` says why automatic updates
+   are paused and which command ends that; pass both on to the user. Pin protection in `gskills sync` only halts *scheduled* runs;
    a bare interactive `gskills sync` without `--expect-commit` or
    `--expect-manifest` records `commit_pinned: false` on the new receipt, which
    silently converts a pinned home to floating so later scheduled ticks update
