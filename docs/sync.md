@@ -74,6 +74,21 @@ gskills sync schedule off
 
 Scheduled runs log paired `start` / `finish` JSONL events to `${GSKILLS_RUN_LOG_DIR:-~/.local/state/gskills/run-logs}/gskills-sync-<tag>/runs.jsonl` for `cron-doctor`.
 
+## When updates are paused
+
+Automatic updates leave an install as it is in these cases:
+
+| Why | What ends it |
+| --- | --- |
+| You installed or synced with `--expect-commit` or `--expect-manifest`, or went back to an older release. That pins the install. | `gskills sync config --channel stable`. A plain `gskills sync` that installs a newer release ends it too. |
+| You set `gskills sync config --mode check-only`. | `gskills sync config --mode deterministic` |
+| `~/.gskills/sync/disabled` exists. | Delete that file. |
+| `GSKILLS_AUTO_UPDATE=off` or `GSKILLS_UPDATE_CHECK=off` is set. | Unset it. |
+
+The installer, `gskills doctor`, `gskills sync`, `gskills sync --check` and `gskills sync status` say so, with the command that ends it (`updates_paused` in `--json`). When a scheduled check then finds a newer release, the next session start says it once too, in the tools where gskills has a session-start hook. OpenClaw has none.
+
+What a stopped update leaves behind, and the hold that `gskills rollback` set in `v1.1.0` and older, end with the next install.
+
 ## Local skill discovery & OpenClaw `--local-only`
 
 ```bash
@@ -93,7 +108,7 @@ gskills mine add /path/to/my-skill.md --local-only
 
 ## Session-start notices
 
-When `pending_queue` has unresolved clashes, failed syncs, or stale schedules, `hooks/gskills-hook.mjs` emits a single deduplicated `<gskills_sync>` notice on Claude Code, Codex, and Hermes (tracked in `private/session-notified.json` and cleared automatically once resolved).
+When `pending_queue` has unresolved clashes, or there are failed syncs, stale schedules, or a newer release that a pin or check-only mode holds back, `hooks/gskills-hook.mjs` emits a single deduplicated `<gskills_sync>` notice on Claude Code, Codex, and Hermes (tracked in `private/session-notified.json` and cleared automatically once resolved).
 
 ## Release train & safety controls
 
