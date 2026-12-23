@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
+
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
 
 - If you change skills or settings while an update is running, or after one stopped part way, gskills now copies them before it finishes that update, rolls it back or goes over them with `gskills rollback --force`. The copies go to a `gskills-kept-` folder in your home folder, and it prints where. If it can't make a copy, it stops before it replaces that file.

@@ -2,6 +2,27 @@
 
 gskills keeps a local version history of the skills you edit, the skills you add yourself, and the plain skill folders your agents write into Claude Code's or Codex's own skill folders. Everything lives in a local git repository at `~/.gskills/mine`, created the first time there is something to save. Your git author name, email, and personal home-folder paths never go into that repository, and nothing leaves this machine on its own.
 
+## Keep your skills in git, with a private remote
+
+We recommend keeping every skill you write or edit in git, with a copy in a private repository. `~/.gskills/mine` is already a git repository, but it lives only on this machine until you push it. gskills never creates a remote and never pushes, because skills can hold private text.
+
+Make an empty private repository, then add it and push:
+
+```bash
+git -C ~/.gskills/mine remote add origin <private repository URL>
+git -C ~/.gskills/mine push origin main
+```
+
+Adding a remote this way is safe: gskills leaves it alone and keeps saving to the local `main`. Run the push again whenever you want the copy brought up to date.
+
+- **A push sends everything on `main`,** including tracked folders and skills marked local-only or excluded, which only limit what gskills itself would share. Skills held back in `~/.gskills/held/` and versions kept with `gskills mine keep-local` aren't on `main`.
+- **Only push. Don't pull or merge into `~/.gskills/mine`.** To use the history on another machine, clone the private repository somewhere else.
+- **`gskills mine forget` can't remove what you pushed.** It deletes only versions that are still on this machine alone.
+
+If you already keep your skills in a repository of your own, leave them there and link it with `gskills mine link <folder>`.
+
+`gskills doctor` warns when autosave is off, when saved versions exist only on this machine, when a skill folder of yours is in neither git nor `gskills mine`, and when a file in one is a link to a file that isn't in git. It says how to fix each and changes nothing.
+
 ## What gskills tracks, and what it leaves alone
 
 gskills keeps history for two kinds of skills on this machine:
