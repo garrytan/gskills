@@ -602,7 +602,8 @@ describe('gskills lesson vet + source repo scan + additive provenance.v1', () =>
     expect([...s1.privateHosts].sort()).toEqual(['billing-core.internal', 'example.corp']);
     expect(findPrivateHosts(CLEAN_SKILL_MD, s1.privateHosts)).toEqual([]);
     expect(findPrivateHosts('Use example.corp here, not example.corporate or example.lan.', new Set(['example.corp']))).toHaveLength(1);
-    expect(findPrivateHosts('Use example.corporate, myexample.corp or example.lan.', new Set(['example.corp']))).toEqual([]);
+    expect(findPrivateHosts('Use example.corporate or example.lan.', new Set(['example.corp']))).toEqual([]);
+    expect(findPrivateHosts('Use mydb.lan.', new Set(['db.lan']))).toEqual([]);
 
     const d1 = computeCanonicalLessonDigest({ 'SKILL.md': CLEAN_SKILL_MD });
     const d2 = computeCanonicalLessonDigest({ 'SKILL.md': CLEAN_SKILL_MD, 'provenance.json': '{"schema_version":1}' });
