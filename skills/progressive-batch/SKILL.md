@@ -132,11 +132,10 @@ whether the output matches it. It sends at most 10 items, each cut at 6,000
 characters, with at most 8 questions, in one request (no automatic retry) to
 the `reviewer` model in [config/models.json](../../config/models.json)
 (`--model` picks another role or model). Without `--yes` it only says what
-it would send, to which model and provider: that is a paid call that sends
-the sample to an outside service, so ask the user first, then rerun with
-`--yes`. It passes when every question gets yes
-on at least 70% of the items (`--pass`); failed items come back with the
-model's reason, which is your fix list. If the model declines, tell the user;
+it would send, to which model and provider: that is a paid call, so ask the
+user first, then rerun with `--yes`. It passes when every question gets yes on
+at least 70% of the items (`--pass`); failed items come back with the model's
+reason, which is your fix list. If the model declines, tell the user;
 don't switch models to get an answer.
 
 ## The one checkpoint

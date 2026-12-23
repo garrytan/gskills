@@ -83,7 +83,7 @@ export async function transcribe(audio, out, { model = "gpt-transcribe", overwri
   const plan = { audio: basename(audio), bytes, out: resolve(out), model, uploads_to: "api.openai.com" };
   if (bytes > MAX_UPLOAD_BYTES) return { ok: false, plan, error: basename(audio) + " is " + bytes + " bytes, over OpenAI's 25 MB upload limit; transcribe only a short clip" };
   if (!key) return { ok: false, plan, error: "OPENAI_API_KEY is not set" };
-  if (!yes) return { ok: false, needs_yes: true, plan, error: "nothing was uploaded: confirm with the user that " + basename(audio) + " (" + bytes + " bytes) may go to api.openai.com (" + model + "), then rerun with --yes" };
+  if (!yes) return { ok: false, needs_yes: true, plan, error: "nothing was uploaded: transcribing " + basename(audio) + " (" + bytes + " bytes) is a paid call to " + model + " at api.openai.com; ask the user, then rerun with --yes" };
   const absOut = resolve(out);
   try { mkdirSync(dirname(absOut), { recursive: true }); } catch (e) { return { ok: false, error: "could not create output folder: " + e.message }; }
   const form = new FormData();

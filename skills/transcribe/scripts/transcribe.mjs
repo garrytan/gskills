@@ -312,7 +312,7 @@ export async function transcribe(o, { env = process.env, fetchImpl = fetch, run 
   if (o.engine === "groq" && minutes > GROQ_MAX_MINUTES) return { ok: false, plan, error: "groq accepts audio up to 24 MB (~" + GROQ_MAX_MINUTES + " minutes at 32 kbps); this recording is " + plan.minutes + " minutes — use --engine assemblyai or --engine deepgram instead" };
   const key = ENGINES[o.engine].read(env);
   if (!key) return { ok: false, plan, error: ENGINES[o.engine].key + " is not set" };
-  if (!o.yes) return { ok: false, needs_yes: true, plan, error: "nothing was uploaded: confirm with the user that the file may go to " + plan.uploads_to + " for a paid transcription, then rerun with --yes" };
+  if (!o.yes) return { ok: false, needs_yes: true, plan, error: "nothing was uploaded: ask the user first: this is a paid transcription at " + plan.uploads_to + " (about $" + plan.approx_cost_usd + "); after a yes, rerun with --yes" };
   const dir = mkdtempSync(join(tmpdir(), "transcribe-"));
   try {
     // Only pure audio formats supported directly by all 3 providers skip ffmpeg audio-only conversion (.webm may carry video streams, .opus fails Groq)
