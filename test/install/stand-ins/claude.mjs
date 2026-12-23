@@ -2,13 +2,16 @@
 // it installs, updates, and lists plugins of a local marketplace the way Claude Code
 // records them, with no network. FAKE_CLAUDE_FAIL=<plugin> makes installing
 // or updating that plugin fail. FAKE_CLAUDE_VERSION sets the version it
-// reports, FAKE_CLAUDE_REWRITE=drop-ask makes a plugin change drop
+// reports (below 2.1.292 it refuses "plugin install --marketplace", as Claude
+// Code does), FAKE_CLAUDE_REWRITE=drop-ask makes a plugin change drop
 // permissions.ask from settings.json, and FAKE_CLAUDE_PLUGIN_LIST overrides
 // "claude plugin list" output for doctor tests.
 import fs from 'node:fs';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
+const version = process.env.FAKE_CLAUDE_VERSION || '2.1.292';
+const takesMarketplace = version.localeCompare('2.1.292', 'en', { numeric: true }) >= 0;
 const root = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, '.claude');
 const plugins = path.join(root, 'plugins');
 const read = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
@@ -37,7 +40,8 @@ function install(plugin, dir) {
   write(path.join(root, 'settings.json'), settings);
 }
 
-if (args[0] === '--version') console.log((process.env.FAKE_CLAUDE_VERSION || '2.1.0') + ' (Claude Code)');
+if (args[0] === '--version') console.log(version + ' (Claude Code)');
+else if (args[0] === 'plugin' && args[1] === 'install' && args.includes('--marketplace') && !takesMarketplace) { process.stderr.write("error: unknown option '--marketplace'\n"); process.exit(1); }
 else if (args[0] === 'plugin' && args[1] === 'install') install(args[2], args[args.indexOf('--marketplace') + 1]);
 else if (args[0] === 'plugin' && args[1] === 'update') {
   const [plugin, market] = args[2].split('@');

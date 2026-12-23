@@ -2197,7 +2197,7 @@ describe('levels above 0 on OpenClaw', () => {
 
   test('--rule host, or a level OpenClaw can\'t take, is refused before the GBrain step, so nothing is installed', () => {
     const h = unverified(host('rule-before-gbrain', { gbrain: false, bunShim: true }));
-    const claudeBin = shimBin(path.join(h.root, 'claude-bin'), { claude: 'echo "2.1.0 (Claude Code)"' });
+    const claudeBin = shimBin(path.join(h.root, 'claude-bin'), { claude: 'echo "2.1.292 (Claude Code)"' });
     const env = { ...h.env, PATH: claudeBin + ':' + h.env.PATH };
     const e = jsonError(install(h.src, ['--harness', 'claude-code', '--yes', '--rule', 'host', '--json'], env));
     expect(e.code).toBe('GSKILLS_USAGE');
