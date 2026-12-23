@@ -61,7 +61,7 @@ export const SECONDS = {
   "test/install/session-save.test.mjs": 21,
   "test/install/resolver-only-claude-muse.test.mjs": 18,
   "test/install/safety-wiring.test.mjs": 17,
-  "test/install/sync-dispatch.test.mjs": 15,
+  "test/install/sync-context.test.mjs": 15,
   "test/install/skill-alias.test.mjs": 14,
   "test/install/gemini.test.mjs": 12,
   "test/install/muse.test.mjs": 12,
@@ -133,8 +133,8 @@ export const WITHOUT_GBRAIN = [
   "schedule",
   "skill-alias",
   "sync",
+  "sync-context",
   "sync-discovery",
-  "sync-dispatch",
 ].map((name) => TEST_DIR + "/" + name + ".test.mjs");
 
 export const GBRAIN = ["floor", "stable", "newest"];

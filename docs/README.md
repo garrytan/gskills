@@ -8,7 +8,7 @@ Short pages for someone using gskills with Claude Code, Codex, Hermes Agent, Gro
 - [Hermes Agent](hermes.md): native Hermes installer, profile targeting, GBrain split ownership, and managed `--config-plan`
 - [Install and upgrade](install.md): including how to install a named release and check for updates
 - [Remote GBrain MCP (`install_profile: "remote"`)](remote-gbrain.md): thin-client `gbrain connect` launcher binding, 1-RTT capability probing, grant-aware skill selection, and re-link recovery
-- [Automatic sync and OS scheduling](sync.md): `gskills sync`, origin precedence, recurring `launchd`/`systemd`/`cron` scheduling, Stage-2 `--context`/`--dispatch`, and local skill discovery
+- [Automatic sync and OS scheduling](sync.md): `gskills sync`, origin precedence, recurring `launchd`/`systemd`/`cron` scheduling, resolving clashes with `--context`, and local skill discovery
 - [What a release holds: the release manifest](release-manifest.md)
 - [Levels: how much the agent does on its own](levels.md)
 - [The guard: tools that ask before they send, spend, delete or publish](guard.md), and the [list of guarded tools](guarded-tools.md)
