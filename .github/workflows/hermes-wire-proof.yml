@@ -26,7 +26,7 @@ jobs:
   hermes-wire-proof:
     name: hermes wire proof (pinned v2026.9.24 + GBrain v0.60.849.0)
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubicloud-standard-2-ubuntu-2604
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
