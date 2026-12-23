@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { configSnapshot, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource, readJson, run, snapshot, testDir } from './helpers.mjs';
+import { configSnapshot, gskills, install, isolatedPath, jsonError, makeLinkedEnv as makeEnv, makeSource, readJson, run, shimBin, snapshot, testDir } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
 
@@ -234,3 +234,54 @@ describe('set changes keep their scope across later commands', () => {
   });
 });
 
+// A standalone install for Codex, which needs no GBrain and no real harness.
+function standalone(label) {
+  const root = testDir(label);
+  const env = makeEnv(root, { PATH: isolatedPath([shimBin(root, { codex: 'echo "codex-cli 0.145.0"' })]) });
+  const src = source(root, 'v1', { reading: ['fixture-extra-one'], travel: ['fixture-other-one'], more: ['fixture-extra-two', 'fixture-extra-three'] });
+  fs.writeFileSync(path.join(src, 'brain-modes.json'), JSON.stringify({ skills: Object.fromEntries(fs.readdirSync(path.join(src, 'skills')).map((n) => [n, { brain_mode: 'none' }])) }));
+  const r = install(src, ['--yes', '--standalone', '--no-schedule', '--harness', 'codex', '--set', 'default'], env);
+  expect(r.status, r.out).toBe(0);
+  const state = () => readJson(path.join(env.HOME, '.gskills', 'state.json'));
+  return { env, installed: () => visible('codex', env), sets: () => state().sets };
+}
+
+test('add and remove take several names, and a wrong one changes nothing', () => {
+  const { env, installed, sets } = standalone('sets-several');
+  expect(installed()).toEqual(V1);
+
+  for (const cmd of ['add', 'remove']) {
+    const before = snapshot(env.HOME, { skip: ['.cache'] });
+    const wrong = gskills([cmd, 'reading', 'no-such-set', 'travel', '--json'], env);
+    expect(wrong.status, wrong.out).toBe(2);
+    expect(jsonError(wrong).message).toContain('no set named "no-such-set".');
+    expect(jsonError(wrong).side_effects).toBe('none');
+    expect(snapshot(env.HOME, { skip: ['.cache'] })).toEqual(before);
+  }
+
+  const add = gskills(['add', 'reading', 'travel', 'fixture-extra-two'], env);
+  expect(add.status, add.out).toBe(0);
+  expect(sets()).toEqual(['default', 'reading', 'travel']);
+  expect(installed()).toEqual([...V1, 'fixture-extra-one', 'fixture-extra-two', 'fixture-other-one'].sort());
+
+  const remove = gskills(['remove', 'reading', 'travel'], env);
+  expect(remove.status, remove.out).toBe(0);
+  expect(sets()).toEqual(['default']);
+  expect(installed()).toEqual([...V1, 'fixture-extra-two'].sort());
+
+  const status = gskills(['status', 'reading', '--json'], env);
+  expect(status.status).toBe(2);
+  expect(jsonError(status).message).toBe('gskills status does not take reading.');
+  const follow = gskills(['follow', 'status', 'one', 'two', '--json'], env);
+  expect(follow.status).toBe(2);
+  expect(follow.out).toContain('takes one review id');
+});
+
+test('a reader that closes the pipe early gets no crash, and the command still finishes', () => {
+  const { env, installed } = standalone('closed-pipe');
+  const piped = (command) => run('sh', ['-c', '{ "$HOME/.bun/bin/gskills" ' + command + '; echo "exit $?" >&2; } | :'], env).stderr;
+  expect(piped('status')).toBe('exit 0\n');
+  expect(piped('doctor')).toBe('exit 0\n');
+  expect(piped('add travel')).toBe('exit 0\n');
+  expect(installed()).toContain('fixture-other-one');
+});
