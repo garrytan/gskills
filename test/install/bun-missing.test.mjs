@@ -93,6 +93,20 @@ describe('installing without Bun', () => {
     }
   });
 
+  test('an older Bun still installs, and the installer and doctor say to update it', () => {
+    const m = machine('older-bun');
+    fs.mkdirSync(path.dirname(m.homeBun), { recursive: true });
+    fs.writeFileSync(m.homeBun, '#!/bin/sh\nif [ "$*" = --version ]; then echo 1.2.18; else exec ' + JSON.stringify(bun()) + ' "$@"; fi\n', { mode: 0o755 });
+    const notice = 'Update Bun: gskills needs 1.2.19 or newer. Run `bun upgrade`.';
+    const r = nodeInstall(m, [...ARGS, '--harness', 'claude-code']);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain(notice);
+    expect(gskills(['doctor'], m.env).out).toContain(notice);
+    expect(JSON.parse(gskills(['doctor', '--json'], m.env).stdout).doctor.runtime.bun.notice).toBe(notice);
+    fs.writeFileSync(m.homeBun, fs.readFileSync(m.homeBun, 'utf8').replace('1.2.18', '1.2.19'));
+    expect(gskills(['doctor'], m.env).out).not.toContain('Update Bun');
+  });
+
   test('"./install.mjs" uses the Bun in a BUN_INSTALL that is a full path', () => {
     const m = machine('absolute-bun');
     const at = path.join(m.root, 'tool chain', 'bin', 'bun');
