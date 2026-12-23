@@ -6,7 +6,10 @@
 // DEFAULT_SECONDS until someone measures it.
 //
 //   node tools/ci/install-shards.mjs --of 8              plan and check every shard
-//   node tools/ci/install-shards.mjs --of 8 --shard 2    files for shard 2, one per line
+//   node tools/ci/install-shards.mjs --of 8 --shard 2 --gbrain floor
+//                                                         shard 2's files that use GBrain, one per line
+//   node tools/ci/install-shards.mjs --of 8 --shard 2 --gbrain stable --without-gbrain
+//                                                         shard 2's files that don't
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,6 +92,59 @@ export const SECONDS = {
   "test/install/rollback.test.mjs": 1,
 };
 
+// These files never use an installed GBrain, so they run once, with the stable shards and
+// with GBrain removed. One that starts using GBrain fails there; take it off the list then.
+export const WITHOUT_GBRAIN = [
+  "availability",
+  "bun-missing",
+  "catalog-rollback",
+  "claude-plugin-materialize",
+  "codex-migration-and-setup",
+  "compose-cli-closure",
+  "errors",
+  "evals-isolation",
+  "follow",
+  "follow-fetch",
+  "follow-updates",
+  "gemini",
+  "grok",
+  "grok-bot",
+  "guard-check-run",
+  "harnesses",
+  "hook",
+  "journal-state-machine",
+  "lesson-ops",
+  "lesson-vet",
+  "mine-host-cli",
+  "mine-host-restore",
+  "mine-lint",
+  "mine-local-reindex",
+  "muse",
+  "openclaw",
+  "openclaw-plugin-rollback",
+  "openclaw-resolver-plugin",
+  "outbound-firewall",
+  "pi",
+  "pin-lines",
+  "propose",
+  "reconcile-status",
+  "remote-profile-matrix",
+  "resolver-only-claude-muse",
+  "resolver-only-foundation",
+  "rollback",
+  "rollback-options",
+  "schedule",
+  "skill-alias",
+  "sync",
+  "sync-discovery",
+  "sync-dispatch",
+].map((name) => TEST_DIR + "/" + name + ".test.mjs");
+
+export const GBRAIN = ["floor", "stable", "newest"];
+
+// Every file for stable; only the files that use GBrain for the other versions.
+export const filesFor = (gbrain, files) => (gbrain === "stable" ? files : files.filter((f) => !WITHOUT_GBRAIN.includes(f)));
+
 export const TEST_FILE = /[._](test|spec)\.[cm]?[jt]sx?$/;
 
 export function discover(root = REPO) {
@@ -144,7 +200,12 @@ function main(argv) {
   };
   const count = Number(arg("--of"));
   const shard = arg("--shard") === undefined ? undefined : Number(arg("--shard"));
-  const files = discover();
+  const gbrain = arg("--gbrain") ?? "stable";
+  if (!GBRAIN.includes(gbrain)) {
+    console.error("install-shards: --gbrain must be one of " + GBRAIN.join(", ") + ", got " + gbrain);
+    process.exit(1);
+  }
+  const files = filesFor(gbrain, discover());
   const shards = partition(files, count);
   const problems = verify(files, shards);
   if (problems.length) {
@@ -160,7 +221,8 @@ function main(argv) {
     console.error("install-shards: --shard must be 1 to " + count + ", got " + arg("--shard"));
     process.exit(1);
   }
-  for (const f of shards[shard - 1].files) console.log("./" + f);
+  const without = argv.includes("--without-gbrain");
+  for (const f of shards[shard - 1].files) if (WITHOUT_GBRAIN.includes(f) === without) console.log("./" + f);
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
