@@ -181,15 +181,12 @@ While an install runs, `~/.gskills/install-unfinished.json` says which step it i
 | GSKILLS_SYNC_DIRTY_CHECKOUT | 6 | none | 0 |
 | GSKILLS_SYNC_RUNTIME_SWAP_FAILED | 1 | partial | 1 |
 | GSKILLS_SYNC_REEXEC_FAILED | 1 | unknown | 0 |
-| GSKILLS_SYNC_DISPATCH_FAILED | 1 | none | 1 |
-| GSKILLS_SYNC_DISPATCH_APPROVAL_STALL | 1 | none | 0 |
 | GSKILLS_SYNC_VERIFY_FAILED | 1 | partial | 1 |
 | GSKILLS_SYNC_SCHEDULE_FAILED | 1 | none | 2 |
 | GSKILLS_SYNC_SCHEDULE_REMOVE_FAILED | 1 | none | 2 |
 | GSKILLS_SYNC_OFFLINE | 8 | none | 2 |
 | GSKILLS_SYNC_APPLY_STALE | 7 | none | 0 |
 | GSKILLS_SYNC_FAILING | 1 | none | 1 |
-| GSKILLS_SYNC_NO_ADAPTER | 1 | none | 0 |
 | GSKILLS_SYNC_RUNTIME_UPGRADE_REQUIRED | 6 | none | 0 |
 | GSKILLS_MIGRATE_STALE | 7 | none | 0 |
 | GSKILLS_MIGRATE_FAILED | 1 | none | 1 |
@@ -789,14 +786,6 @@ Swapping the `~/.gskills/app` generation symlink failed. The prior generation di
 
 The verified child `install.mjs` spawned for a runtime upgrade exited non-zero. Inspect the stderr tail and trace file path printed in the error, check `gskills status`, then run `gskills sync` again: it finishes an install that stopped partway.
 
-## gskills_sync_dispatch_failed
-
-A Stage-2 merge dispatch adapter failed or timed out. Stage-1 updates stay intact, the disposable attempt folder is discarded, and the item's attempt counter increments (two failures flip it to `human_only`; `gskills sync retry <item_id>` resets attempts).
-
-## gskills_sync_dispatch_approval_stall
-
-A headless Stage-2 adapter blocked on an interactive approval prompt instead of running non-interactively. Stage-1 updates stay intact and the item is marked `human_only`. Inspect the prepared trees and resolve manually.
-
 ## gskills_sync_verify_failed
 
 Post-sync verification (`gskills doctor`, harness refresh, or composition closure) found unresolved errors. Fix the failing skill or harness named in the message, then run `gskills sync --verify`.
@@ -820,10 +809,6 @@ Uninstalling could not unload or remove the recurring OS scheduler entry, so `gs
 ## gskills_sync_failing
 
 Repeated scheduled sync failures or a missed-run gap exceeding twice the configured interval tripped failure reporting. Inspect `gskills sync status` and the paired run log to fix the underlying cause.
-
-## gskills_sync_no_adapter
-
-`gskills sync --dispatch` was requested without a verified headless adapter or explicit `--dispatch-cmd`. Configure an adapter, pass `--dispatch-cmd`, or resolve queued items manually.
 
 ## gskills_sync_runtime_upgrade_required
 

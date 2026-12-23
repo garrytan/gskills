@@ -53,13 +53,13 @@ describe('gskills-sync skill', () => {
     expect(catalogMd).toMatch(/\[gskills-sync\][^\n]*\|\s*self-host\s*\|/);
   });
 
-  test('covers required sync commands, safe dispatch escalation, and Step 2 CLI-absent fallbacks', () => {
+  test('covers required sync commands, clashes that wait for the user, and Step 2 CLI-absent fallbacks', () => {
     const md = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8');
     expect(md).toMatch(/^proactive:\s*on-request$/m);
     expect(md).toMatch(/^mutating:\s*true$/m);
     expect(md).not.toMatch(/^env:/m);
 
-    // Core CLI commands and safe escalation
+    // Core CLI commands
     for (const token of [
       'gskills sync',
       'gskills sync --check',
@@ -74,8 +74,6 @@ describe('gskills-sync skill', () => {
       'gskills origin reset',
       'gskills doctor',
       'gskills rollback',
-      'gskills sync --dispatch',
-      'GSKILLS_SYNC_CHILD=1',
       'local_only_redacted',
     ]) {
       expect(md, token).toContain(token);
@@ -102,17 +100,14 @@ describe('gskills-sync skill', () => {
     expect(md).toContain('It may hold an edit of yours');
     expect(md).toContain('commit_pinned: false');
     expect(md).toContain('dispatch_cmd');
-    expect(md).toContain('command -v bwrap');
-    expect(md).toContain('command -v sandbox-exec');
-    expect(md).toContain('/bin/sh -c');
-    expect(md).toMatch(/unsandboxed/i);
+    expect(md).toMatch(/never starts an agent to merge/);
+    expect(md).not.toContain('--dispatch-cmd');
+    expect(md).not.toContain('--auto-apply-merges');
 
     // Pass 2 cross-family hardening assertions (Astra + Opus)
     expect(md).toContain('Gate mutations on user intent before choosing a path');
     expect(md).toContain('pin_state');
-    expect(md).toContain('has_dispatch_cmd:Boolean(c.dispatch_cmd)');
     expect(md).toContain('--no-schedule');
-    expect(md).toContain('GSKILLS_SYNC_MAX_BUDGET_USD');
     expect(md).toContain("git -C \"$dir\" fetch --quiet && git -C \"$dir\" merge --ff-only --no-overwrite-ignore '@{u}'");
     expect(md).toContain('No immutable sync evidence found');
     expect(md).toContain('skipped_backoff');

@@ -58,7 +58,7 @@ export const SECONDS = {
   "test/install/session-save.test.mjs": 21,
   "test/install/resolver-only-claude-muse.test.mjs": 18,
   "test/install/safety-wiring.test.mjs": 17,
-  "test/install/sync-dispatch.test.mjs": 15,
+  "test/install/sync-context.test.mjs": 15,
   "test/install/skill-alias.test.mjs": 14,
   "test/install/gemini.test.mjs": 12,
   "test/install/muse.test.mjs": 12,

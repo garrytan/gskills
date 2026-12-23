@@ -7,9 +7,8 @@ description: |
   deterministic zero-LLM `gskills sync` first, inspects queued clashes with
   `gskills sync --context`, stages and applies merges with `gskills sync submit`
   and `gskills sync apply`, manages `gskills sync schedule`, `gskills origin`,
-  `gskills doctor`, `gskills rollback`, and proposal-only `gskills sync --dispatch`,
-  and falls back safely for `npx skills` or raw git checkouts when the CLI is
-  absent.
+  `gskills doctor`, and `gskills rollback`, and falls back safely for
+  `npx skills` or raw git checkouts when the CLI is absent.
 triggers:
   - "sync gskills"
   - "update gskills"
@@ -130,8 +129,7 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
      `doctor_repairable`, `compose_broken`, `shadow_drift`,
      `host_refresh_failed`, or `discovery_*`). Proceed to **Stage 2**.
    - `6`: human-only hold (`safety_blocked`, `dirty_checkout`,
-     `max_attempts_exceeded`, or `runtime_held`). Surface the exact fix and
-     stop for the user.
+     or `runtime_held`). Surface the exact fix and stop for the user.
    - `7`: stale apply (`GSKILLS_SYNC_APPLY_STALE`) because either staged
      metadata became stale or a live skill directory was edited after the
      original sync snapshot:
@@ -150,7 +148,7 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
      `gskills origin show` if a stale local clone path is configured.
    - `10`: update available during `gskills sync --check` (not `--dry-run`).
 
-## Stage 2: Inspect context, resolve or dispatch, submit, apply, and verify
+## Stage 2: Inspect context, resolve, submit, apply, and verify
 
 1. **Read the bounded, secret-redacted context packet (read-only):**
    ```bash
@@ -166,7 +164,7 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
      literals during screening. Never send them to an external LLM; resolve them
      locally with the user.
 
-2. **Resolve interactively by item `kind` (default in an active agent session):**
+2. **Resolve each item by its `kind`:**
    Branch on each queued item's `kind` reported by `gskills sync --context`:
    - **Merge items (`merge_clash`, `merge_base_unknown`):**
      - Inspect pre-materialized directories under
@@ -198,61 +196,15 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
      `gskills sync adopt-discovered <skill>`), then confirm with
      `gskills sync --verify`.
 
-3. **Safe escalation to proposal-only `gskills sync --dispatch`:**
-   Escalate to `gskills sync --dispatch` only when Stage 1 exited `4` with
-   merge-clash items and the user wants a proposal-only worker to resolve them.
-   **Never print raw `gskills sync config` or raw `gskills sync config --json`
-   into the transcript**—both emit `dispatch_cmd` verbatim, which can disclose
-   an inline API credential even if the user declines the custom worker. Filter
-   locally first so only safe config fields and a boolean `has_dispatch_cmd`
-   appear:
-   ```bash
-   gskills sync config --json | bun --no-env-file --config=/dev/null -e 'const c=JSON.parse(await Bun.stdin.text()).data.config; console.log(JSON.stringify({mode:c.mode,channel:c.channel,adapter:c.adapter??"auto",daily_cap_usd:c.daily_cap_usd,daily_cap_attempts:c.daily_cap_attempts,has_dispatch_cmd:Boolean(c.dispatch_cmd)}));'
-   gskills sync --dispatch --adapter claude [--json]
-   ```
-   - Built-in restricted-flag adapters cover `claude` (metered) and `codex`
-     (unmetered; refuses a hard daily USD cap unless `--allow-unmetered-budget`
-     is passed explicitly). Harnesses without a built-in restricted-flag adapter
-     (`hermes`, `grok`, `muse`, `openclaw`) use `gskills sync --context` or a
-     user-supplied `--dispatch-cmd <cmd>` (`--adapter custom`).
-   - **Never assume bare `--dispatch` or `--adapter auto` uses a sandboxed
-     built-in:** if `has_dispatch_cmd` is `true` in `sync/state.json`,
-     `--adapter auto` selects that custom shell command *ahead of* `claude` or
-     `codex`. Always run the filtered config preflight above and pass an
-     explicit built-in (`--adapter claude` or `--adapter codex`) unless the user
-     explicitly consents to the configured custom worker.
-   - **Verify OS sandbox availability before interactive built-in dispatch:**
-     Built-in adapters wrap execution in `bwrap` (Linux) or `sandbox-exec`
-     (macOS) when available, but only *scheduled* built-in runs refuse
-     automatically when neither binary exists—interactive dispatch falls back to
-     unsandboxed execution. Check `command -v bwrap` (Linux) or
-     `command -v sandbox-exec` (macOS) first; if neither is installed, stay on
-     the `gskills sync --context` -> `gskills sync submit` ->
-     `gskills sync apply <sync_id> --skill <name>` workflow instead.
-   - **Custom adapter caveat:** `--dispatch-cmd <cmd>` (`--adapter custom`)
-     executes directly through `/bin/sh -c` with **no** OS sandbox added by
-     `gskills`, and post-run snapshots only verify the queued live skill
-     directories (not unrelated files outside them). Escalate to a custom
-     adapter only with explicit user consent for a trusted worker that enforces
-     its own isolation and spending limit.
-   - **Budget and retry enforcement:** Eligible items are copied into a private
-     disposable attempt directory (`GSKILLS_SYNC_CHILD=1`) after whole-file
-     secret screening, under a 2-strike cap per item and `daily_cap_attempts`
-     across all adapters. Hard per-run/daily USD caps are enforced only for the
-     metered `claude` adapter (`--max-budget-usd`); a custom `dispatch_cmd`
-     receives the remaining budget via `GSKILLS_SYNC_MAX_BUDGET_USD` without
-     pre-reservation or a hard CLI kill switch (cost is accounted only from
-     worker output, so `gskills` enforces only the attempt count unless the
-     worker enforces its own limit), and `codex` is unmetered.
-   - Proposals are **staged without mutating live skills** by default; review
-     and accept each reviewed proposal with
-     `gskills sync apply <sync_id> --skill <name>`. Pass `--auto-apply-merges`
-     only when the user explicitly opts into unattended application.
+3. **Clashes wait for the user:** `gskills` never starts an agent to merge them.
+   `gskills sync --dispatch`, `gskills sync retry`, and the `staged-dispatch` and
+   `auto-dispatch` modes were removed. On an older CLI that still has them, run
+   `gskills sync config --mode deterministic` unless the user wants background
+   merges and their cost.
 
 4. **Verify and maintain queue state:**
    ```bash
    gskills sync --verify [--no-openclaw-index]   # verify skills, compose closure, plugins, index
-   gskills sync retry <skill>                    # reset 2-strike counter after fixing a blocked item
    gskills sync ack-shadow <skill> [--reset]     # acknowledge or clear an intentional host shadow
    gskills sync discover                         # read-only scan for adoptable local skills
    gskills sync adopt-discovered [<skill>|--all] # Layer-1-gated local adoption (never pushed)
@@ -288,9 +240,6 @@ gskills origin reset             # clear sync/state.json override (retains a non
 `${GSKILLS_RUN_LOG_DIR:-$HOME/.local/state/gskills/run-logs}/gskills-sync-<tag>/runs.jsonl`:
 
 ```bash
-# Inspect mode/adapter safely without printing any persisted dispatch_cmd value:
-gskills sync config --json | bun --no-env-file --config=/dev/null -e 'const c=JSON.parse(await Bun.stdin.text()).data.config; console.log(JSON.stringify({mode:c.mode,adapter:c.adapter??"auto",has_dispatch_cmd:Boolean(c.dispatch_cmd)}));'
-gskills sync config --mode deterministic          # recommended unless user authorizes background LLM dispatch
 gskills sync schedule status
 gskills sync schedule install --every 6h          # 1h, 2h, 4h, 6h, 12h, or 24h
 gskills sync schedule --backend print --every 6h  # read-only manual launchd/systemd/cron snippets
@@ -298,13 +247,6 @@ gskills sync schedule off                         # cleanly remove the OS trigge
 gskills sync schedule run [--quiet] [--no-jitter] # execute one scheduled tick immediately
 ```
 
-- **Check Stage-2 mode before enabling a schedule:** The default scheduled mode
-  is `staged-dispatch` (which can invoke a persisted custom `dispatch_cmd` via
-  unsandboxed `/bin/sh -c`, or else a detected built-in adapter, on exit `4`;
-  `auto-dispatch` also applies merges automatically). Unless the user explicitly
-  authorizes background LLM dispatch and spend, run
-  `gskills sync config --mode deterministic` before enabling the schedule so
-  scheduled ticks remain strictly zero-LLM.
 - `schedule status` reports the active OS backend (`launchd`, `systemd --user`
   with linger, or account-locked `crontab`), last-success staleness
   (`> 2x interval`), and the matching `cron-doctor` `jobs.json` entry. On
@@ -414,9 +356,10 @@ command -v bun >/dev/null 2>&1 || { echo "Install Bun first: curl -fsSL https://
 ```
 
 Before bootstrapping an existing home, inspect its current `install-receipt.json`
-and `sync/state.json` locally (filtering so any stored `dispatch_cmd` or raw
-origin credentials are never printed) for any custom origin or commit pin
-(`commit_pinned: true`, `expect_commit`, or `expect_manifest`):
+and `sync/state.json` locally (filtering so raw origin credentials, or a
+`dispatch_cmd` stored by an older version, are never printed) for any custom
+origin or commit pin (`commit_pinned: true`, `expect_commit`, or
+`expect_manifest`):
 
 - **Pinned or custom-origin home:** Pass `--origin <url>` and the pinned
   `--release <tag> --expect-commit <sha> [--expect-manifest <sha256>]` flags so
@@ -429,10 +372,9 @@ origin credentials are never printed) for any custom origin or commit pin
   and uses the default GitHub origin unless `--origin` is supplied).
 - **One-time bootstrap default (`--no-schedule`):** Pass `--no-schedule` for a
   one-time bootstrap or upgrade so `install.mjs` does not automatically
-  register a 6-hour OS sync schedule in default `staged-dispatch` mode on a
-  non-CI desktop. Configure recurring scheduling separately under **Recurring
-  schedule** only when the user asks for it (setting `--mode deterministic`
-  unless background LLM dispatch is explicitly authorized).
+  register a 6-hour OS sync schedule on a non-CI desktop. Configure recurring
+  scheduling separately under **Recurring schedule** only when the user asks for
+  it.
 - **Standard unpinned home (default origin):** Bootstrap or upgrade in a
   subshell so temporary-directory cleanup never overwrites the caller's `EXIT`
   trap, preserving sets, harnesses, and local skill edits:

@@ -222,9 +222,8 @@ function syncHomeCommand(home, sub) {
 }
 
 // O(1) read of $GSKILLS_HOME/sync/state.json for low-noise SessionStart / pre_llm_call
-// pending-queue and staleness pointers. Zero network, suppressed under GSKILLS_SYNC_CHILD=1.
+// pending-queue and staleness pointers. Zero network.
 function syncNoticeDetail(home, nowMs = Date.now()) {
-  if (process.env.GSKILLS_SYNC_CHILD === '1') return null;
   const stateFile = path.join(home, 'sync', 'state.json');
   let lst;
   try { lst = fs.lstatSync(stateFile, { throwIfNoEntry: false }); } catch { return null; }

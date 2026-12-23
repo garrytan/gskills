@@ -1,6 +1,6 @@
 # Automatic Sync & OS Scheduling (`gskills sync`)
 
-`gskills sync` keeps an installed gskills home up to date with minimal risk and zero LLM calls on routine updates.
+`gskills sync` keeps an installed gskills home up to date with minimal risk. It makes no LLM calls and never starts an agent.
 
 ## How the two-stage sync works
 
@@ -12,11 +12,12 @@
    - Auto-merges non-overlapping edits to user-customized skills via `merge-core.mjs` + deterministic Layer-1 safety checks, and stages pre-materialized conflict workdirs (`base/`, `yours/`, `theirs/`, `merged/`) under `~/.gskills/sync/work/<sync_id>/` when overlapping edits clash (exit `4`).
    - Auto-heals drifted OpenClaw host roots when safe (never rebinding an unrelated live OpenClaw setup) and discovers local unindexed, flat `.md`, symlinked, or non-single-line-YAML skills.
 
-2. **Stage 2 (bounded, proposal-only conflict resolution):**
+2. **Stage 2 (you or your agent resolve clashes):**
    - `gskills sync --context [--page N] [--max-skills N] [--json]`: strictly read-only, secret-redacted, nonce-delimited (`<= 16 KB`) context packet for any agent or human to inspect queued clashes and repair items.
-   - `gskills sync --dispatch [--adapter auto|claude|codex|hermes|custom] [--dispatch-cmd <cmd>] [--auto-apply-merges] [--json]`: runs a confined proposal-only adapter in a disposable OS-sandboxed attempt directory (only the screened private attempt directory is writable, sensitive credential directories such as `~/.ssh` / `~/.aws` / `~/.gnupg` are excluded while network stays open for the model API call, live skill snapshot verification, `GSKILLS_SYNC_CHILD=1`, 2-strike cap per item, daily attempt and USD caps).
-   - Scheduled runs default to `staged-dispatch` mode: routine updates make zero LLM calls, and overlapping clashes dispatch to a detected `claude` CLI within daily caps (`$1.50/day`, 3 attempts/day) to stage proposals for your review. To disable unattended Stage-2 dispatch completely, run `gskills sync config --mode deterministic`.
-   - Validated proposals are staged under `~/.gskills/sync/staged/<sync_id>/` with SHA-256 metadata (`.meta.json`) for 1-command acceptance via `gskills sync apply <sync_id>` (or submitted manually via `gskills sync submit <sync_id> --skill <name> --dir <merged_dir>`).
+   - A clash waits until you ask for it. The live skill keeps your edit, and the session-start notice names the command to run.
+   - `gskills sync submit <sync_id> --skill <name> --dir <merged_dir>` checks a merged folder and stages it under `~/.gskills/sync/staged/<sync_id>/` with SHA-256 metadata (`.meta.json`). `gskills sync apply <sync_id>` then installs it.
+
+Earlier versions could start Claude or another agent in the background to propose these merges. That was removed, along with `gskills sync --dispatch`, `gskills sync retry`, the `staged-dispatch` and `auto-dispatch` modes, and their settings. An installation set to one of those modes switches to `deterministic` on its next sync.
 
 ## Common commands
 
@@ -38,12 +39,11 @@ gskills origin reset
 # Inspect queued clashes (read-only, secret-redacted, <= 16 KB)
 gskills sync --context
 
-# Dispatch a confined proposal-only merge worker and apply validated merges
-gskills sync --dispatch
-gskills sync apply <sync_id>
+# Stage a merged folder, then install it
+gskills sync submit <sync_id> --skill <name> --dir <merged_dir>
+gskills sync apply <sync_id> --skill <name>
 
-# Reset attempt counters or acknowledge host-shadowed skills
-gskills sync retry <skill>
+# Acknowledge host-shadowed skills
 gskills sync ack-shadow <skill>
 
 # Re-verify installed skills, compose closure, plugins, and OpenClaw resolver index
@@ -93,7 +93,7 @@ gskills mine add /path/to/my-skill.md --local-only
 
 ## Session-start notices
 
-When `pending_queue` has unresolved clashes, failed syncs, or stale schedules, `hooks/gskills-hook.mjs` emits a single deduplicated `<gskills_sync>` notice on Claude Code, Codex, and Hermes (tracked in `private/session-notified.json` and cleared automatically once resolved). Notices are suppressed inside confined Stage-2 child runs (`GSKILLS_SYNC_CHILD=1`).
+When `pending_queue` has unresolved clashes, failed syncs, or stale schedules, `hooks/gskills-hook.mjs` emits a single deduplicated `<gskills_sync>` notice on Claude Code, Codex, and Hermes (tracked in `private/session-notified.json` and cleared automatically once resolved).
 
 ## Release train & safety controls
 
@@ -112,7 +112,7 @@ If you changed skills or settings while the update ran or after it stopped, gski
 - Exit `0`: clean / up to date / skipped due to lock or soak
 - Exit `2`: usage or conflicting flags
 - Exit `4`: agent-resolvable merge or repair items queued
-- Exit `6`: human-only item (`safety_blocked`, `dirty_checkout`, `max_attempts_exceeded`, `runtime_held`)
+- Exit `6`: human-only item (`safety_blocked`, `dirty_checkout`, `runtime_held`)
 - Exit `7`: stale apply (live skill or staged metadata changed concurrently)
 - Exit `8`: offline / unreachable origin
 - Exit `10`: update available (`--check` / `--dry-run`)

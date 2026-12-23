@@ -1225,7 +1225,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     const idleAfterDecline = gskillsJson(['sync'], env);
     expect(idleAfterDecline.status, idleAfterDecline.out).toBe(0);
     expect(readSyncState(paths, env).pending_queue.some((q) => q.skill === skillName && q.kind === 'merge_clash')).toBe(false);
-    // Converted max_attempts_exceeded merge items (with original_kind) also reconcile cleanly once no longer pending in mine.
+    // Merge items an older version converted to max_attempts_exceeded also reconcile cleanly once no longer pending in mine.
     updateSyncState(paths, env, (s) => {
       s.pending_queue.push({
         item_id: 'merge_clash:' + skillName,
@@ -1476,12 +1476,9 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(tamperApply.status).toBe(7);
     expect(tamperApply.err?.code).toBe('GSKILLS_SYNC_APPLY_STALE');
 
-    // 6. sync retry and sync ack-shadow respect sync.lock contention (GSKILLS_SYNC_LOCK_BUSY)!
+    // 6. sync ack-shadow respects sync.lock contention (GSKILLS_SYNC_LOCK_BUSY)!
     const heldLock = acquireSyncLock(paths, env, { mode: 'test-hold' });
     try {
-      const busyRetry = gskillsJson(['sync', 'retry', 'fixture-plain-helper'], env);
-      expect(busyRetry.status).toBe(1);
-      expect(busyRetry.err?.code).toBe('GSKILLS_SYNC_LOCK_BUSY');
       const busyAck = gskillsJson(['sync', 'ack-shadow', 'fixture-plain-helper'], env);
       expect(busyAck.status).toBe(1);
       expect(busyAck.err?.code).toBe('GSKILLS_SYNC_LOCK_BUSY');
