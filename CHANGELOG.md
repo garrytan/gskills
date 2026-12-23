@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New versions, and the `stable` version that updates follow, are now published only after a maintainer approves them. The daily release run only checks `main`.
+
 - Includes a security fix. Please update.
 
 - On Codex, approve gskills' two commands again in `/hooks` after you update. Until you do, Codex doesn't run them and gskills suggests no skills there.
