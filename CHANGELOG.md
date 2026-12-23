@@ -6,6 +6,8 @@
 - An install or update that stops part way is finished by running it again (`gskills sync`, or the same install command). It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
 - gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where.
 
+- On OpenClaw, gskills no longer takes its copy of a skill away from an agent that has no other. It used to move the copy to `set-aside/` when any agent, or only the shell you installed from, had a skill with that name. The next update brings back a skill that was moved for that reason.
+
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 
 - Skill suggestions now tell more shopping messages from real work. "Buy a used medium format camera" no longer brings up a camera design skill, and a price limit such as "under $5" no longer hides the skill for a circuit design request. When one message asks for both, only the work part picks the skill. Many shopping messages, especially ones that never mention buying or a price, still show a skill.

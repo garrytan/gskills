@@ -53,9 +53,10 @@ console.log(fs.readFileSync(file, 'utf8')); process.exit(0);
 
 // `openclaw skills list|info --json [--agent <id>]` for the stand-in. With
 // listing on it looks where OpenClaw would, highest first: the agent's
-// workspace skills/, the managed <state>/skills, bundled.json beside the state
-// folder, then each folder in skills.load.extraDirs. With listing off it lists
-// nothing.
+// workspace skills/, the personal <home>/.agents/skills unless a file named
+// no-personal says the gateway answers without it, the managed <state>/skills,
+// bundled.json beside the state folder, then each folder in
+// skills.load.extraDirs. With listing off it lists nothing.
 const SKILLS_SHIM = `import fs from 'node:fs';
 import path from 'node:path';
 const [root, state, listing, , verb, ...rest] = process.argv.slice(2);
@@ -63,6 +64,7 @@ const i = rest.indexOf('--agent');
 const agent = i >= 0 ? rest[i + 1] : null;
 const roots = [];
 if (agent) roots.push([path.join(root, 'ws-' + agent, 'skills'), 'openclaw-workspace']);
+if (!fs.existsSync(root + '/no-personal')) roots.push([path.join(process.env.HOME, '.agents', 'skills'), 'agents-skills-personal']);
 roots.push([path.join(state, 'skills'), 'openclaw-managed']);
 const extra = fs.existsSync(root + '/extra-dirs.json') ? JSON.parse(fs.readFileSync(root + '/extra-dirs.json', 'utf8')) : [];
 const found = new Map();
@@ -612,7 +614,7 @@ describe('registering the gskills folder with OpenClaw', () => {
     expect(r.status).toBe(0);
     expect(h.extra()).toEqual(['/opt/host-extra', skillsOf(h)]);
     expect(sets(h)).toEqual(['config set skills.load.extraDirs ' + JSON.stringify(['/opt/host-extra', skillsOf(h)]) + ' --strict-json --expect-current-json ' + JSON.stringify(['/opt/host-extra'])]);
-    expect(r.stdout).toContain('A skill name any agent already has, in any of its folders, was left out, so that agent keeps the host\'s own copy.');
+    expect(r.stdout).toContain('An agent that has its own copy of a skill keeps loading that one.');
     expect(r.stdout).not.toContain('does not register');
   });
 
@@ -887,8 +889,57 @@ describe('skills the OpenClaw host already has', () => {
     const r = install(h.src, ['--harness', 'openclaw'], h.env);
     expect(r.status).toBe(0);
     expect(h.ran('openclaw')).toContain('skills list --json --agent main');
-    expect(fs.existsSync(path.join(skillsOf(h), 'fixture-save-learnings'))).toBe(false);
-    expect(r.stdout).toContain('agent main (openclaw-workspace)');
+    expect(fs.existsSync(path.join(skillsOf(h), 'fixture-save-learnings', 'SKILL.md'))).toBe(true);
+    expect(r.stdout).toContain('OpenClaw keeps loading its own "fixture-save-learnings" for agent main (openclaw-workspace).');
+  });
+
+  const listed = (h, agent) => JSON.parse(run('openclaw', ['skills', 'list', '--json', '--agent', agent], h.env).stdout).skills;
+  const put = (dir, name) => {
+    fs.mkdirSync(path.join(dir, name), { recursive: true });
+    fs.writeFileSync(path.join(dir, name, 'SKILL.md'), '---\nname: ' + name + '\ndescription: The host\'s copy.\n---\nHost body.\n');
+  };
+
+  test('a copy in ~/.agents/skills, which a gateway may not load, never moves gskills\' copy aside', () => {
+    const h = clashHost('personal');
+    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
+    const ours = path.join(skillsOf(h), 'fixture-save-learnings', 'SKILL.md');
+    fs.writeFileSync(ours, fs.readFileSync(ours, 'utf8') + '\nMy edit.\n');
+    put(path.join(h.env.HOME, '.agents', 'skills'), 'fixture-save-learnings');
+    const r = install(h.src, ['--harness', 'openclaw'], h.env);
+    expect(r.status, r.out).toBe(0);
+    expect(r.stdout).toContain('OpenClaw keeps loading its own "fixture-save-learnings" for agent scout (agents-skills-personal), agent ledger (agents-skills-personal).');
+    expect(fs.readFileSync(ours, 'utf8')).toContain('My edit.');
+    expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'set-aside'))).toBe(false);
+    expect(listed(h, 'scout').filter((s) => s.name === 'fixture-save-learnings')).toEqual([{ name: 'fixture-save-learnings', source: 'agents-skills-personal' }]);
+    fs.writeFileSync(path.join(h.root, 'no-personal'), '');
+    expect(listed(h, 'scout').filter((s) => s.name === 'fixture-save-learnings')).toEqual([{ name: 'fixture-save-learnings', source: 'openclaw-extra' }]);
+  });
+
+  test('a copy an earlier version moved aside for one in ~/.agents/skills comes back on the next install, and the copy set aside stays', () => {
+    const h = clashHost('personal-back');
+    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
+    const aside = path.join(h.env.GSKILLS_HOME, 'set-aside', 'fixture-save-learnings');
+    fs.mkdirSync(path.dirname(aside), { recursive: true });
+    fs.renameSync(path.join(skillsOf(h), 'fixture-save-learnings'), aside);
+    put(path.join(h.env.HOME, '.agents', 'skills'), 'fixture-save-learnings');
+    const r = install(h.src, ['--harness', 'openclaw'], h.env);
+    expect(r.status, r.out).toBe(0);
+    expect(fs.existsSync(path.join(skillsOf(h), 'fixture-save-learnings', 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(aside, 'SKILL.md'))).toBe(true);
+  });
+
+  test('a copy only one agent has stays in place for the agents that would lose the skill, and moves aside once each of them has its own', () => {
+    const h = clashHost('one-agent');
+    fs.writeFileSync(path.join(h.root, 'agents-roster.json'), JSON.stringify([{ id: 'main', isDefault: true }, { id: 'scout' }, { id: 'ledger' }]));
+    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
+    put(path.join(h.root, 'ws-main', 'skills'), 'fixture-save-learnings');
+    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
+    expect(listed(h, 'main').find((s) => s.name === 'fixture-save-learnings').source).toBe('openclaw-workspace');
+    expect(listed(h, 'scout').find((s) => s.name === 'fixture-save-learnings').source).toBe('openclaw-extra');
+    put(path.join(h.root, 'ws-scout', 'skills'), 'fixture-save-learnings');
+    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
+    expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'set-aside', 'fixture-save-learnings', 'SKILL.md'))).toBe(true);
+    expect(listed(h, 'scout').find((s) => s.name === 'fixture-save-learnings').source).toBe('openclaw-workspace');
   });
 
   test('a dry run prints the same summary and writes nothing', () => {
