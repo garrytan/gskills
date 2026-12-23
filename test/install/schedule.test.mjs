@@ -404,7 +404,7 @@ describe('Uninstall, rollback, hooks, and Hermes hook allowlist mtime integratio
     expect(fs.existsSync(preserved)).toBe(true);
   });
 
-  test('hooks/gskills-hook.mjs emits deduplicated <gskills_sync> notice, suppresses under GSKILLS_SYNC_CHILD=1, and clears via clearKinds', () => {
+  test('hooks/gskills-hook.mjs emits deduplicated <gskills_sync> notice and clears via clearKinds', () => {
     const root = testDir('sched-hook');
     const env = makeStandaloneHarnessEnv(root);
     const src = makeStandaloneSource(root, 'skills-v1');
@@ -436,12 +436,7 @@ describe('Uninstall, rollback, hooks, and Hermes hook allowlist mtime integratio
     const afterClear = readLedger(paths.gskills);
     expect(afterClear.entries.some((e) => e.kind === 'sync')).toBe(false);
 
-    // 4. GSKILLS_SYNC_CHILD=1 suppresses <gskills_sync> notice completely (even with cleared ledger)!
-    const rChild = run(bun(), [hookScript, 'session-start', '--harness', 'codex'], { ...env, GSKILLS_SYNC_CHILD: '1' }, { input: JSON.stringify({ session_id: 's3' }) });
-    expect(rChild.status, rChild.out).toBe(0);
-    expect(rChild.stdout).not.toContain('<gskills_sync>');
-
-    // 5. Hermes pre-llm-call also emits <gskills_sync> cleanly and records under harness 'hermes'!
+    // 4. Hermes pre-llm-call also emits <gskills_sync> cleanly and records under harness 'hermes'!
     const stNow = readJsonUtil(paths.state);
     stNow.harnesses.hermes = { version: '1.0.0', home: path.join(paths.home, '.hermes') };
     fs.writeFileSync(paths.state, JSON.stringify(stNow, null, 2) + '\n');

@@ -222,9 +222,8 @@ function syncHomeCommand(home, sub) {
 }
 
 // O(1) read of $GSKILLS_HOME/sync/state.json for low-noise SessionStart / pre_llm_call
-// pending-queue and staleness pointers. Zero network, suppressed under GSKILLS_SYNC_CHILD=1.
+// pending-queue and staleness pointers. Zero network.
 function syncNoticeDetail(home, nowMs = Date.now()) {
-  if (process.env.GSKILLS_SYNC_CHILD === '1') return null;
   const stateFile = path.join(home, 'sync', 'state.json');
   let lst;
   try { lst = fs.lstatSync(stateFile, { throwIfNoEntry: false }); } catch { return null; }
@@ -296,7 +295,7 @@ function syncNoticeDetail(home, nowMs = Date.now()) {
       status: 'paused',
       count: 1,
       fingerprintPayload: ['paused', checkOnly],
-      line: 'A newer gskills release is out, but automatic updates are paused on this install. To install it: ' + syncHomeCommand(home, 'sync') + ' (this also ends a pin). To let gskills update by itself again: ' + syncHomeCommand(home, 'sync config' + (syncState.config?.track_channel_explicit ? '' : ' --channel ' + (syncState.config?.channel === 'main' ? 'main' : 'stable')) + (checkOnly ? ' --mode staged-dispatch' : '')) + '.',
+      line: 'A newer gskills release is out, but automatic updates are paused on this install. To install it: ' + syncHomeCommand(home, 'sync') + ' (this also ends a pin). To let gskills update by itself again: ' + syncHomeCommand(home, 'sync config' + (syncState.config?.track_channel_explicit ? '' : ' --channel ' + (syncState.config?.channel === 'main' ? 'main' : 'stable')) + (checkOnly ? ' --mode deterministic' : '')) + '.',
     };
   }
   return { status: 'clean', count: 0, line: null };

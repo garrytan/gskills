@@ -284,7 +284,7 @@ If an older install predates `gskills sync`, bootstrap it in place without losin
 if [ -d ~/gskills/.git ]; then git -C ~/gskills pull --ff-only; else git clone --sparse https://github.com/garrytan/gskills.git ~/gskills; fi && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
-See [Automatic sync and OS scheduling](sync.md) for full details on channels (`stable` vs `main`), Stage-2 `--context`/`--dispatch`, OpenClaw index controls, and local skill discovery.
+See [Automatic sync and OS scheduling](sync.md) for full details on channels (`stable` vs `main`), resolving clashes with `--context`, OpenClaw index controls, and local skill discovery.
 
 ## Upgrade GBrain
 
