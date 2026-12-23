@@ -494,6 +494,60 @@ describe('origin precedence, verified tree equality, fetchBranch, and bounded an
     }
   });
 
+  test('published benchmark results are checked against the manifest but never written to disk', () => {
+    const root = testDir('results-unwritten');
+    const RESULT = 'bench/results/run-1/scores.json';
+    const v1 = publish(root, 'v1.0.0', 'skills-v1', {
+      edit: (dir) => {
+        fs.mkdirSync(path.join(dir, 'bench', 'results', 'run-1'), { recursive: true });
+        fs.writeFileSync(path.join(dir, RESULT), '{"score": 1}\n');
+        fs.writeFileSync(path.join(dir, 'bench', 'results', 'run-1', 'rerun.sh'), '#!/bin/sh\necho ok\n', { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, 'bench', 'results-notes.md'), 'Not a result.\n');
+        fs.writeFileSync(path.join(dir, 'sets.json'), JSON.stringify({ schema_version: 1, sets: { default: { description: 'Default skills.', skills: [] } } }, null, 2) + '\n');
+      },
+    });
+    const listed = JSON.parse(git(v1.origin, 'cat-file', 'blob', 'manifest/v1.0.0'));
+    expect(listed.files.map((f) => f.path)).toContain(RESULT);
+
+    const publishManifest = (edit) => {
+      const m = structuredClone(listed);
+      edit(m);
+      const file = path.join(root, 'edited-manifest.json');
+      fs.writeFileSync(file, JSON.stringify(m, null, 2) + '\n');
+      git(v1.origin, 'tag', '-f', 'manifest/v1.0.0', git(v1.origin, 'hash-object', '-w', file));
+    };
+    const fetch = (extra = {}) => fetchVerifiedTree({ tag: 'v1.0.0', origin: v1.origin, env: process.env, ...extra });
+
+    publishManifest(() => {});
+    for (const got of [fetch(), fetchBranch({ branch: 'main', origin: v1.origin, expectCommit: v1.commit, env: process.env })]) {
+      try {
+        expect(fs.existsSync(path.join(got.dir, 'bench', 'results'))).toBe(false);
+        expect(fs.existsSync(path.join(got.dir, 'bench', 'results-notes.md'))).toBe(true);
+        expect(fs.existsSync(path.join(got.dir, 'skills'))).toBe(true);
+      } finally {
+        got.cleanup();
+      }
+    }
+
+    const entry = (m) => m.files.find((f) => f.path === RESULT);
+    const tampered = {
+      'a different digest': (m) => { entry(m).sha256 = '0'.repeat(64); },
+      'a different size': (m) => { entry(m).bytes += 1; },
+      'a different executable bit': (m) => { entry(m).executable = true; },
+      'a result the manifest does not list': (m) => { m.files = m.files.filter((f) => f.path !== RESULT); },
+      'a listed result the release does not hold': (m) => { m.files.push({ ...entry(m), path: 'bench/results/run-2/scores.json' }); },
+    };
+    for (const [name, edit] of Object.entries(tampered)) {
+      publishManifest(edit);
+      for (const allowIncompatible of [false, true]) {
+        let error = null;
+        try { fetch({ allowIncompatible }).cleanup(); } catch (e) { error = e; }
+        expect({ name, code: error?.code }).toEqual({ name, code: 'GSKILLS_RELEASE_DIGEST_MISMATCH' });
+        expect(error.message).toContain('bench/results/run-');
+      }
+    }
+  });
+
   test('fetchBranch safely materializes main via writeTree and validates structure; compareAncestry detects ancestor/descendant/same', () => {
     const root = testDir('fetch-branch-ancestry');
     const bad = publish(root, 'v0.9.9', 'skills-v1');

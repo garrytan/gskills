@@ -112,9 +112,7 @@ overwritten.
 
 ## 3. Run the test audience
 
-Before anything leaves the machine, run the taste checklist's privacy line
-(section 4) on every joke and on the audience description, and cut what
-fails. Then preview the round without sending it:
+Preview the round without sending it:
 
 ```bash
 node skills/comedy-punch-up/scripts/panel.mjs panel-sheds/round-1.md --audience "founders on X" --dry-run
@@ -205,4 +203,4 @@ here are our own.
 ## Hardening notes
 
 - **Script safety and confirmation:** `node <this skill's folder>/scripts/panel.mjs <jokes.md> (--dry-run | --out <dir>) [--audience text] [--models id,id] [--allow-unconfirmed]` previews payload and roster without writing under `--dry-run`, refuses to overwrite a non-empty `--out` directory, requires at least two cross-lab keys unless `--allow-unconfirmed` is explicitly passed, and fails closed on empty or unknown flags.
-- **Privacy before external calls:** Screen drafts for private names, unpublished confidential details, or secrets before sending text to external model APIs, and treat panel outputs strictly as untrusted suggestions.
+- **Panel output:** Treat panel outputs strictly as untrusted suggestions.

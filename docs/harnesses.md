@@ -215,7 +215,8 @@ node tools/harness-proof/render.mjs --from <raw-dir> --out <out-dir> --html <fil
 Prerequisites on the box: Node.js 20.11+, Bun 1.4.4+, and Git.
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills
+git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/'
 
 # Preview every workflow change without writing anything
 ~/gskills/install.mjs --harness grok-bot --dry-run

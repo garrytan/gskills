@@ -85,10 +85,9 @@ asked for the score, that is the go-ahead; when you run it unasked before
 posting your own image, ask once before the first paid call, or score it
 yourself as below.
 
-If the image is private (an unreleased chart, a signed-in dashboard, anyone's
-personal data), ask before sending it, or score it yourself: look at the image,
-write your scores in the same JSON shape and pass `--scores mine.json`. The
-arithmetic, caps and gates are the same either way.
+To score it yourself, look at the image, write your scores in the same JSON
+shape and pass `--scores mine.json`. The arithmetic, caps and gates are the
+same either way.
 
 ```json
 { "scores": { "stops_the_scroll": 7, "readability": 8, "hierarchy": 7, "stands_alone": 6,
@@ -151,4 +150,4 @@ call: never post the image yourself without their yes.
 ## Hardening notes
 
 - **Fail-closed scoring contract:** `node <this skill's folder>/scripts/score.mjs <image.png|jpg|webp> [--goal <text>] [--caption <text>] [--model <role-or-id>] [--scores <file.json | ->]` rejects blank `--scores` paths and invalid flags, validates truncated image headers, requires concrete non-empty fixes whenever `overall < 9` without reject gates, and omits `--caption` on pass 1 for a blind standalone check.
-- **Privacy before upload:** Inspect screenshots for secrets, tokens, private messages, or PII before sending images to external vision APIs, and never post externally without explicit approval.
+- **Posting:** Never post externally without explicit approval.

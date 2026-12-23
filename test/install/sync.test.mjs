@@ -1117,6 +1117,52 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(applyNoQueue.err.code).toBe('GSKILLS_SYNC_APPLY_STALE');
   });
 
+  test('the queue holds work on gskills\' own skills only: a person\'s own skill and an optional skill that isn\'t installed never enter it, and old items about them leave', () => {
+    const root = testDir('sync-queue-own');
+    const env = makeSelfContainedEnv(root);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const compose = (dir, target, mode) => fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: ' + path.basename(dir) + '\ndescription: Made up for this test.\ncomposes:\n  - skill: ' + target + '\n    mode: ' + mode + '\n---\nBody.\n');
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    const hub = path.join(paths.skills, 'my-reading-hub');
+    fs.mkdirSync(hub);
+    compose(hub, 'my-missing-chapter', 'required');
+    const old = (skill, more) => ({ item_id: 'old:' + skill + ':' + more.kind, skill, human_only: false, sync_id: 'sync-old', attempts: 0, ...more });
+    const items = () => [
+      old('my-reading-hub', { kind: 'compose_broken', code: 'GSKILLS_COMPOSE_MISSING' }),
+      old('my-reading-hub', { kind: 'max_attempts_exceeded', original_kind: 'compose_broken', code: 'GSKILLS_COMPOSE_MISSING', human_only: true, attempts: 2 }),
+      old('my-reading-hub', { kind: 'mine_refused', human_only: true }),
+      old('fixture-plain-helper', { kind: 'compose_broken', code: 'GSKILLS_COMPOSE_OPTIONAL_UNINSTALLED' }),
+    ];
+    const queued = () => readSyncState(paths, env).pending_queue.map((q) => q.skill + ' ' + q.kind);
+
+    updateSyncState(paths, env, (s) => { s.pending_queue = items(); return s; });
+    publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true, edit: (dir) => compose(path.join(dir, 'skills', 'fixture-plain-helper'), 'not-installed-here', 'optional') });
+    const updated = gskillsJson(['sync'], env);
+    expect(updated.status, updated.out).toBe(0);
+    expect(queued()).toEqual([]);
+
+    updateSyncState(paths, env, (s) => { s.pending_queue = items(); return s; });
+    const idle = gskillsJson(['sync'], env);
+    expect(idle.status, idle.out).toBe(0);
+    expect(idle.body.status).toBe('up_to_date');
+    expect(queued()).toEqual([]);
+
+    updateSyncState(paths, env, (s) => { s.pending_queue = items(); return s; });
+    compose(path.join(paths.skills, 'fixture-plain-helper'), 'not-installed-here', 'required');
+    const verify = gskillsJson(['sync', '--verify'], env);
+    expect(verify.status, verify.out).toBe(4);
+    const ours = ['fixture-plain-helper doctor_repairable', 'fixture-plain-helper compose_broken'];
+    expect(queued()).toEqual(ours);
+    expect(gskillsJson(['sync'], env).status).toBe(4);
+    expect(queued()).toEqual(ours);
+
+    const { doctor } = JSON.parse(gskills(['doctor', '--json'], env).stdout);
+    expect(doctor.compose.warnings.map((w) => w.skill)).toEqual(['fixture-plain-helper']);
+    expect(gskills(['mine', 'lint', 'my-reading-hub'], env).out).toContain('my-missing-chapter');
+  });
+
   test('final-pass hardening: clean_merge_waiting reconcile across idle/carry/mine-error, declined apply stale, OpenClaw digest sync, swap backup preservation, concurrent swap guard, and symlink-safe gskillsTreeDigest', () => {
     const root = testDir('sync-final-hardening');
     const env = makeSelfContainedEnv(root);

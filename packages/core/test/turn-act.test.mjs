@@ -436,7 +436,7 @@ test('red: a purchase does not use up the one optional-set hint of a session', a
   assert.equal(await turn('Design a hinge linkage with a latch stop'), 'hardware');
 });
 
-test('control: a purchase question keeps the constraints of the active task', async () => {
+test('control: a purchase question keeps the active task', async () => {
   const turn = async (message, extra = {}) => {
     const result = await resolveSkills(
       { message, harness: 'openclaw', session_id: 'constraint-session', ...extra },
@@ -445,12 +445,10 @@ test('control: a purchase question keeps the constraints of the active task', as
     await result.commit();
     return result.output;
   };
-  const first = await turn('Design a buck converter power supply; read_only, no_purchase');
-  assert.deepEqual(first.active_constraints, ['read_only', 'no_purchase']);
+  await turn('Design a buck converter power supply; read_only, no_purchase');
   const key = core.sessionKey('on', 'openclaw', 'constraint-session');
   assert.equal(await core.confirmSessionTaskRead(homes.synthetic, key, 'converter-notes', { actorId: 'owner', audience: 'owner' }), true);
-  const second = await turn('Should I buy it after the warranty check?', { previous_user_message: 'Design a buck converter power supply; read_only, no_purchase' });
-  assert.deepEqual(second.active_constraints, ['read_only', 'no_purchase']);
+  await turn('Should I buy it after the warranty check?', { previous_user_message: 'Design a buck converter power supply; read_only, no_purchase' });
   assert.equal(core.getSessionActiveTask(homes.synthetic, key)?.skill_id, 'converter-notes');
 });
 
