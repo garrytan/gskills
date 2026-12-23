@@ -2002,19 +2002,19 @@ function matchNonNegatedLifecycle(norm: string, re: RegExp, skipConstraintGuard?
 }
 
 function isHoldOffActionLimit(matched: string, after: string): boolean {
-  if (!/\bhold\s+off\b/i.test(matched)) return false;
-  const full = matched + after;
-  const hm = /\bhold\s+off\s+on\s+([a-z0-9_ -]{2,48})/i.exec(full);
+  if (!/\bhold\s+off\s*$/i.test(matched)) return false;
+  const hm = /^[ \t]+on[ \t]+([a-z0-9_ -]{2,48})/i.exec(after);
   if (!hm) return false;
-  return matchActionVerb((hm[1] ?? '').trim()) !== null;
+  const obj = (hm[1] ?? '').trim();
+  return matchActionVerb(obj) !== null && extractTurnConstraints(`hold off on ${obj}`).length > 0;
 }
 
 function isStopBeforeActionLimit(matched: string, after: string): boolean {
-  if (!/\bstop\b/i.test(matched)) return false;
-  const rest = after.trimStart();
-  const bm = /^(?:before|short\s+of)\s+([a-z0-9_ -]{2,48})/i.exec(rest);
+  if (!/\bstop\s*$/i.test(matched)) return false;
+  const bm = /^[ \t]+(before|short[ \t]+of)[ \t]+([a-z0-9_ -]{2,48})/i.exec(after);
   if (!bm) return false;
-  return matchActionVerb((bm[1] ?? '').trim()) !== null;
+  const obj = (bm[2] ?? '').trim();
+  return matchActionVerb(obj) !== null && extractTurnConstraints(`stop ${bm[1]} ${obj}`).length > 0;
 }
 
 /**

@@ -1382,7 +1382,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     }
 
-    const turnLift = appActive && key ? extractTurnConstraintLifts(input.message) : { liftAll: false, liftedTags: [] };
+    // In a shared non-owner ('others') session without a per-sender actorId, the resolver cannot tell
+    // whether the caller who says "lift all limits" or "new task" is the same person who set the limit.
+    // Fail closed: keep stored limits intact unless the caller is the owner or carries an actorId.
+    const unidentifiedOthers = Boolean(others && !currentActorHash);
+    const turnLift = appActive && key && !unidentifiedOthers
+      ? extractTurnConstraintLifts(input.message)
+      : { liftAll: false, liftedTags: [] };
     const hasTurnLift = turnLift.liftAll || turnLift.liftedTags.length > 0;
     const turnConstraints = appActive && key ? extractTurnConstraints(input.message) : [];
     const turnTopicHashes = appActive && key ? extractTopicHashes(input.message) : [];
@@ -1399,7 +1405,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const isAnaphoricFollowUp = appActive && key ? isContextualAnaphoricFollowUp(input.message) : false;
     const isAnaphoricContAttempt = appActive && key ? isAnaphoricContinuationAttempt(input.message) : false;
     const isTransientTurn = appActive && key ? isTransientInterruption(input.message) : false;
-    const isExplicitNewTask = Boolean(appActive && key && !anyForeignScope && isExplicitNewTaskIntent(input.message));
+    const isExplicitNewTask = Boolean(appActive && key && !anyForeignScope && !unidentifiedOthers && isExplicitNewTaskIntent(input.message));
     // A message that adds/lifts a limit or explicitly starts a separate task is NOT a pure transient aside.
     const isEffectiveTransientTurn = isTransientTurn && turnConstraints.length === 0 && !hasTurnLift && !isExplicitNewTask;
     const isScheduledResume = Boolean(appActive && key && input.scheduled_resume === true);
