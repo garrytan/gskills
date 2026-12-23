@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { listFiles, readText, format } from "./lib.mjs";
+import { advise, listFiles, readText, format } from "./lib.mjs";
 import {
   ALLOWLISTABLE_PROVENANCE_CODES,
   READ_ONLY_RECOVERY,
@@ -38,6 +38,17 @@ import * as jobs from "../jobs/rule.mjs";
 import * as issueForm from "../issue-form/rule.mjs";
 
 export const RULES = [contract, frontmatter, composes, provenance, mechCleanRoom, helperClosure, linkClosure, skillLocalRefs, gfmTables, envKeys, sensitiveData, ownerPhrasing, datedIncident, contentPolicy, installSets, brainModes, actionPins, catalog, guard, jobs, issueForm, contractLines, releaseManifest, harnessTernary, installProfile, pageTypes, evalAndResearchHygiene];
+
+/** The permanent harms a check may block for. A check that prevents none of them only warns. */
+export const HARMS = ["security", "leaked secrets or private data", "data loss or corruption", "unauthorized action or spending", "unsafe physical operation", "broken upgrade or recovery", "a wrong published number"];
+
+/** The checks that were here before a check had to name its harm. They keep blocking as they did; don't add to this list. */
+export const EARLIER_CHECKS = new Set(["contract", "frontmatter", "composes", "provenance", "mech-clean-room", "helper-closure", "link-closure", "skill-local-refs", "gfm-tables", "env-keys", "sensitive-data", "owner-phrasing", "dated-incident", "content-policy", "install-sets", "brain-modes", "action-pins", "catalog", "guard", "jobs", "issue-form", "contract-lines", "release-manifest", "harness-ternary", "install-profile", "page-types", "eval-and-research-hygiene"]);
+
+function mayBlock(rule) {
+  if (rule.prevents !== undefined && !HARMS.includes(rule.prevents)) throw new Error("check " + rule.id + " names an unknown harm " + JSON.stringify(rule.prevents) + "; use one of: " + HARMS.join(", "));
+  return EARLIER_CHECKS.has(rule.id) || rule.prevents !== undefined;
+}
 
 const USAGE = "usage: node tools/check/run.mjs [--root DIR] [--only rule,rule] [--warnings summary|all|off] [--release] [--require-gbrain] [--gbrain PATH] [--manifest FILE] [--list-keys] [--json] [--list-rules]";
 const VALID_WARNINGS = new Set(["summary", "all", "off"]);
@@ -172,10 +183,12 @@ export function check(root, options = {}) {
   const only = options.only ? new Set(options.only) : null;
   const allow = loadAllow(root);
   const findings = [];
-  for (const rule of RULES) {
+  for (const rule of options.rules ?? RULES) {
     if (only && !only.has(rule.id)) continue;
+    const blocks = mayBlock(rule);
     for (const f of rule.run(ctx)) {
-      if (!allow.some((a) => matchesAllowEntry(a, f, ctx))) findings.push(f);
+      if (!blocks) advise(ctx, f);
+      else if (!allow.some((a) => matchesAllowEntry(a, f, ctx))) findings.push(f);
     }
   }
 

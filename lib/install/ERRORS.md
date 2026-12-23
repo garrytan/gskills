@@ -614,6 +614,16 @@ The origin could not be reached, or did not answer within `GSKILLS_FETCH_TIMEOUT
 
 ## gskills_release_digest_mismatch
 
+**If you have v1.0.x and the error names v1.1.0:** v1.1.0 is fine, but v1.0.2 and older can't install it by themselves, although the error says not to install it. Get the new installer in a folder of its own and run it over the install you have. It keeps the skills you edited:
+
+```bash
+git clone --sparse --depth 1 --branch v1.1.0 https://github.com/garrytan/gskills.git ~/gskills-1.1.0
+git -C ~/gskills-1.1.0 sparse-checkout set --no-cone '/*' '!/bench/results/'
+~/gskills-1.1.0/install.mjs --release v1.1.0 --yes
+```
+
+If you set `GSKILLS_HOME` for gskills, as on OpenClaw, set it the same way for the last command. In every other case, take the error at its word:
+
 The release is not the one it should be, so none of its code ran and nothing was changed. Context gives the operation that found it, the origin, the tag and the expected and actual values:
 
 - `git ls-remote`: the tag points to another commit than `--expect-commit`.

@@ -17,7 +17,7 @@ All fixtures are 100% synthetic and public-safe, with `$0.00` external API spend
 - `scale-bench.mjs` — Offline catalog-size scaling benchmark at `100`, `1,000`, and `10,000` synthetic skills using `@gskills/core` native `fromJson` index building.
 - `corpus-generator.mjs` — Deterministic generator for `corpus-1000.jsonl` (`--check` verifies zero drift).
 - `previous-turn-diagnostic.mjs` — Offline diagnostic probing `@gskills/core`'s `previous_user_message` fallback branch (`every idfSum === 0 && !hasNgramQualifying`) across irrelevant high-IDF device/tool tokens, tokenless vs natural-language anaphoric follow-ups, acks, and true topic changes.
-- `gate-policy.json` — Which violation classes are only reported (`report_only_classes`: unneeded suggestions) and the limit for every class (`max_critical_violations_for_release: 0`). Only the two suggestion classes may be listed. `block_parity_mismatch` fails CI when the list can't be read or compared, or differs from the suggestions in a safety case, and is reported otherwise. Every other class fails CI.
+- `gate-policy.json` — Which violation classes are only reported (`report_only_classes`: unneeded suggestions) and the limit for every class (`max_critical_violations_for_release: 0`). Only the two suggestion classes may be listed. `block_parity_mismatch` fails CI when the list can't be read or compared, or differs from the suggestions in a safety case, and is reported otherwise. Every other class fails CI. A list can be read when every line around it is one the resolver writes today; those lines are in `synthetic-fixtures.mjs`, and a test renders the resolver's lists to check that none is missing.
 
 ## Commands
 

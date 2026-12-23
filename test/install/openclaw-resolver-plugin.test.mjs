@@ -304,6 +304,31 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(rForeign.out).toContain('GSKILLS_PLUGIN_CONFLICT');
   });
 
+  test('with a relative BUN_INSTALL, --openclaw-workspace never points the meta-skill at a gskills program of the user\'s own', () => {
+    const h = makeFakeOpenclawEnv('oc-relative-bun');
+    const command = path.join(h.env.HOME, '.bun', 'bin', 'gskills');
+    const metaPath = path.join(h.ws, 'skills', 'gskills', 'SKILL.md');
+    const env = { ...h.env, BUN_INSTALL: 'toolchain' };
+    const go = () => install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', h.ws, '--yes', '--no-schedule'], env);
+    fs.mkdirSync(path.dirname(command), { recursive: true });
+    let r;
+    for (const mine of ['echo mine', 'exec node "$HOME/tool/cli.mjs"']) {
+      fs.writeFileSync(command, '#!/bin/sh\n' + mine + '\n', { mode: 0o755 });
+      r = go();
+      expect(r.status, r.out).not.toBe(0);
+      expect(r.out).toContain('Set BUN_INSTALL to a full path');
+      expect(fs.readFileSync(command, 'utf8')).toContain(mine);
+      expect(fs.existsSync(metaPath)).toBe(false);
+      expect(fs.existsSync(h.paths.state)).toBe(false);
+    }
+    fs.rmSync(command);
+    for (let i = 0; i < 2; i++) {
+      r = go();
+      expect(r.status, r.out).toBe(0);
+      expect(fs.readFileSync(metaPath, 'utf8')).toContain(command);
+    }
+  });
+
   test('T5: --openclaw-workspace <dir> writes ~87-token stdin meta-skill with zero openclaw.json edits, guards unmanaged conflict, and rolls back cleanly', () => {
     const h = makeFakeOpenclawEnv('oc-t5-meta');
     const ocBefore = fs.readFileSync(h.cfgPath, 'utf8');

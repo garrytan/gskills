@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -27,6 +28,15 @@ function makeExe(filePath, content = '#!/bin/sh\nexit 0\n') {
 }
 
 describe('lib/gbrain-bin.mjs', () => {
+  test('a relative BUN_INSTALL never picks the gbrain in the current folder', () => {
+    const root = testDir('gbrain-relative-bun');
+    makeExe(path.join(root, 'elsewhere', 'toolchain', 'bin', 'gbrain'));
+    const own = makeExe(path.join(root, '.bun', 'bin', 'gbrain'));
+    const code = 'const { runGbrainCommand } = await import(' + JSON.stringify(path.resolve(import.meta.dir, '..', '..', 'lib', 'gbrain-bin.mjs')) + '); console.log(runGbrainCommand(["--version"], { state: null }).bin)';
+    const found = spawnSync(process.execPath, ['-e', code], { cwd: path.join(root, 'elsewhere'), env: { HOME: root, PATH: '/usr/bin:/bin', BUN_INSTALL: 'toolchain' }, encoding: 'utf8' });
+    expect(found.stdout.trim(), found.stderr).toBe(own);
+  });
+
   test('resolution precedence: --gbrain-bin > --gbrain-root > GBRAIN_BIN > state.gbrain_bin > GBRAIN_ROOT > PATH > bunBin', () => {
     const root = testDir('gbrain-bin-order');
     const flagBin = makeExe(path.join(root, 'flag-root', 'bin', 'gbrain'));
