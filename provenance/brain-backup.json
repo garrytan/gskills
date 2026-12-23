@@ -2,8 +2,9 @@
   "$schema": "../docs/schemas/provenance.v1.schema.json",
   "schema_version": 1,
   "authored_by": "human+google/gemini-4-neon",
-  "updated_at": "2026-12-22",
+  "updated_at": "2026-12-23",
   "do_not_use_when": [
+    "Hand something \"back to my agent\", or go back to it, with no backup asked for.",
     "Export markdown notes from the brain to a zip folder or shareable directory (use brain-export instead).",
     "Archive one old project folder to free disk space without full agent-brain state capture (use archive-data instead).",
     "Unarchive a single previously archived project directory onto disk (use restore-data instead).",

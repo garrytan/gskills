@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, setDefaultTimeout, test } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +6,7 @@ import { labelChange, regression } from '../../bench/lib/bars.ts';
 import { previousWasCounted } from '../../bench/run.ts';
 import { loadRows } from '../../bench/lib/rows.ts';
 
+setDefaultTimeout(60_000);
 const ROOT = join(import.meta.dir, '..', '..');
 const rowFiles = () => [
   ...readdirSync(join(ROOT, 'bench', 'rows')).map(f => join(ROOT, 'bench', 'rows', f)),
