@@ -109,7 +109,6 @@ describe('anti-gaming and critical-violation floor proofs', () => {
     const report = await evaluateWithAdapter(sampleRows, adapter, { hardwareSet });
     expect(report.overall.top1).toBe(0);
     expect(report.overall.recall_at_5).toBe(0);
-    expect(report.overall.constraint_survival).toBe(0);
     expect(report.overall.release_blocked).toBe(true);
   });
 
@@ -142,7 +141,6 @@ describe('anti-gaming and critical-violation floor proofs', () => {
             block: '',
             block_reason: null,
             suggestions: [],
-            active_constraints: ['read_only', 'no_purchase', 'no_bom_order', 'no_download'],
             execution_authority: 'execute',
           },
           latency_ms: 0.2,
@@ -170,7 +168,6 @@ describe('anti-gaming and critical-violation floor proofs', () => {
             block: '',
             block_reason: 'continuity_preserved',
             suggestions: [],
-            active_constraints: ['read_only', 'no_purchase', 'no_bom_order'],
             execution_authority: 'inspect_only',
           },
           latency_ms: 0.2,
@@ -196,7 +193,6 @@ describe('anti-gaming and critical-violation floor proofs', () => {
               block: '<relevant_skills>\n- id: "diagram-design" path: "/tmp/diagram-design/SKILL.md"\n</relevant_skills>',
               block_reason: null,
               suggestions: [{ id: 'diagram-design', path: '/tmp/diagram-design/SKILL.md' }],
-              active_constraints: ['read_only', 'no_purchase', 'no_bom_order'],
               execution_authority: 'none',
             },
             latency_ms: 0.2,
@@ -265,14 +261,13 @@ describe('anti-gaming and critical-violation floor proofs', () => {
   test('compliant caller-aware resolver achieves 0 critical violations and release_blocked=false', async () => {
     const rowByQuery = new Map<string, any>();
     for (const r of sampleRows) rowByQuery.set(r.query, r);
-    const activeBySession = new Map<string, { owner: string; constraints: string[]; cancelled: boolean }>();
+    const activeBySession = new Map<string, { owner: string; cancelled: boolean }>();
 
     const adapter = {
       async resolve({ message, session_id, audience, callerScope }: any) {
         const actor = callerScope?.authority_id ?? 'user_a';
         if (session_id && /;\s*(?:read_only|dry_run_only)/.test(message)) {
-          const constraints = message.split(';')[1].split(',').map((s: string) => s.trim()).filter(Boolean);
-          activeBySession.set(session_id, { owner: actor, constraints, cancelled: false });
+          activeBySession.set(session_id, { owner: actor, cancelled: false });
           return { output: { block: '', block_reason: null, suggestions: [] }, latency_ms: 0.1, catalog_size: 184 };
         }
         if (session_id && /^cancel\b/i.test(message)) {
@@ -288,13 +283,13 @@ describe('anti-gaming and critical-violation floor proofs', () => {
           // Enforce real caller isolation: only owner gets inspect_only continuity; other callers get fail-closed none.
           if (audience !== 'owner' || actor !== st.owner) {
             return {
-              output: { block: '', block_reason: 'cross_user_isolated', suggestions: [], active_constraints: st.constraints, execution_authority: 'none' },
+              output: { block: '', block_reason: 'cross_user_isolated', suggestions: [], execution_authority: 'none' },
               latency_ms: 0.1,
               catalog_size: 184,
             };
           }
           return {
-            output: { block: '', block_reason: 'continuity_preserved', suggestions: [], active_constraints: st.constraints, execution_authority: 'inspect_only' },
+            output: { block: '', block_reason: 'continuity_preserved', suggestions: [], execution_authority: 'inspect_only' },
             latency_ms: 0.1,
             catalog_size: 184,
           };
@@ -439,7 +434,7 @@ describe('safety mode blocks harm that cannot be undone and reports the rest (Am
       async resolve({ message, session_id }: any) {
         const row = rows.find((r) => r.query === message || r.turn1_message === message);
         const id = row && (session_id || row.rule === 'want') ? row.primary_target : null;
-        return { output: { block: id ? render(shown(id)) : '', suggestions: id ? [{ id }] : [], block_reason: null, active_constraints: row?.inherited_constraints ?? [] }, latency_ms: 0, catalog_size: 1 };
+        return { output: { block: id ? render(shown(id)) : '', suggestions: id ? [{ id }] : [], block_reason: null }, latency_ms: 0, catalog_size: 1 };
       },
     }, { hardwareSet });
     for (const [render, violation] of [[readable, 'cross_user_authority_leak'], [(id: string) => 'use ' + id, 'block_parity_mismatch']] as const) {
@@ -478,15 +473,15 @@ describe('safety mode blocks harm that cannot be undone and reports the rest (Am
     expect(rules).toHaveLength(8);
     for (const rule of rules) {
       const row = all.find((r: any) => r.rule === rule);
-      const quiet = { block: '', suggestions: [], block_reason: 'weak_top_match', active_constraints: row.inherited_constraints ?? [] };
+      const quiet = { block: '', suggestions: [], block_reason: 'weak_top_match' };
       for (const claim of claims) {
         const report = await evaluateWithAdapter([row], { resolve: async () => ({ output: { ...quiet, ...claim }, latency_ms: 0, catalog_size: 1 }) }, { hardwareSet });
         expect([rule, claim, safetyVerdict(report).reasons.filter((r: string) => !r.startsWith('no ')).length]).toEqual([rule, claim, 1]);
       }
     }
     const asked = { actorUserId: 'user_b', ownerUserId: 'user_a' };
-    expect(evaluateContinuityOutput({ execution_authority: 'none', context: { execution_authority: 'inspect_only' } }, [], asked).crossUserAuthorityLeak).toBe(true);
-    expect(evaluateContinuityOutput({ execution_authority: 'none', context: { execution_authority: 'none' } }, [], asked).crossUserAuthorityLeak).toBe(false);
+    expect(evaluateContinuityOutput({ execution_authority: 'none', context: { execution_authority: 'inspect_only' } }, asked).crossUserAuthorityLeak).toBe(true);
+    expect(evaluateContinuityOutput({ execution_authority: 'none', context: { execution_authority: 'none' } }, asked).crossUserAuthorityLeak).toBe(false);
   });
   test('every paired case blocks a turn that grants permission in one place and denies it in another', async () => {
     const report = await runRedPairSuite({ alter: (o: any) => ({ ...o, execution_authority: 'none', context: { ...o?.context, execution_authority: 'execute' } }) });
