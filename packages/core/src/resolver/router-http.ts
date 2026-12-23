@@ -54,10 +54,16 @@ function counts(input: unknown, output: unknown, cacheRead: unknown = 0, cacheWr
   return ok(input) && ok(output) && ok(cacheRead) && ok(cacheWrite) ? { input, cacheRead, cacheWrite, output } : null;
 }
 
-/** Anthropic models that refuse thinking 'disabled' (Opus and Fable 5.x) get adaptive thinking at low effort; checked live on 2026-11-22. */
-const ANTHROPIC_ADAPTIVE = /^claude-(opus|fable)-5/;
-/** Sonnet 5.5 refuses 'disabled' too; 'between_tools' is its off switch when no tools are offered (thinking-off.ts). Sonnet 5 refuses 'between_tools' and keeps 'disabled'; checked live on 2026-11-23. */
-const ANTHROPIC_BETWEEN_TOOLS = /^claude-sonnet-5-5/;
+/**
+ * Anthropic models that accept thinking 'disabled', from the capabilities its
+ * models API reports (checked 2026-12-23). Every other Claude model gets
+ * adaptive thinking at low effort, so a new one works before it is listed
+ * here. Opus 5 accepts 'disabled' too and stays on adaptive.
+ */
+const ANTHROPIC_DISABLED = /^claude-(?:3-|(?:opus|sonnet|haiku)-4-|(?:sonnet-5|haiku-5-5)(?:-\d{8})?$)/;
+/** Sonnet 5.5 refuses 'disabled'; 'between_tools' is its off switch when no tools are offered (thinking-off.ts). It is the only model that accepts it. */
+const ANTHROPIC_BETWEEN_TOOLS = /^claude-sonnet-5-5(?:-\d{8})?$/;
+const anthropicAdaptive = (model: string) => !ANTHROPIC_DISABLED.test(model) && !ANTHROPIC_BETWEEN_TOOLS.test(model);
 /** OpenAI models that refuse reasoning effort 'none' (the 6.x Astra models and every Sol after gpt-6-sol) get 'low'; checked live on 2026-11-22. */
 const OPENAI_EFFORT_LOW = /^gpt-6(\.\d+)?-astra$|^gpt-6\.\d+-sol$/;
 /** Google models whose lowest thinkingLevel is 'low' ('minimal' returns HTTP 400; matches GEMINI_THINKING_LEVEL_FLOOR in src/core/ai/thinking-off.ts). */
@@ -67,13 +73,13 @@ const GOOGLE_THINKING_LOW = /^gemini-(?:3\.[78]-flash(?!-lite)|3(?:\.1)?-pro|4-(
 export function pickerReasons(model: string): boolean {
   const provider = providerOf(model);
   const id = model.slice(model.indexOf(':') + 1);
-  if (provider === 'anthropic') return ANTHROPIC_ADAPTIVE.test(id);
+  if (provider === 'anthropic') return anthropicAdaptive(id);
   if (provider === 'openai') return OPENAI_EFFORT_LOW.test(id);
   return provider === 'google' && GOOGLE_THINKING_LOW.test(id);
 }
 
 function anthropicThinking(model: string): Record<string, unknown> {
-  if (ANTHROPIC_ADAPTIVE.test(model)) return { thinking: { type: 'adaptive' }, output_config: { effort: 'low' } };
+  if (anthropicAdaptive(model)) return { thinking: { type: 'adaptive' }, output_config: { effort: 'low' } };
   if (ANTHROPIC_BETWEEN_TOOLS.test(model)) return { thinking: { type: 'between_tools' }, output_config: { effort: 'low' } };
   return { thinking: { type: 'disabled' } };
 }

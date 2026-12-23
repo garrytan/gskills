@@ -162,6 +162,10 @@ export const ANTHROPIC_CACHE_READ_MULT_OVERRIDES: Record<string, number> = {
   // Sonnet 5.5 bills cache hits at 0.05x base input ($0.10/MTok on $2),
   // checked 2026-11-19 against the published Sonnet 5.5 price list (gbrain#9775).
   'anthropic:claude-sonnet-5-5': 0.05,
+  // Opus 5.6 and Sonnet 5.6 bill cache hits at 0.05x base input too,
+  // checked 2026-12-23 against platform.claude.com's pricing page.
+  'anthropic:claude-opus-5-6': 0.05,
+  'anthropic:claude-sonnet-5-6': 0.05,
 };
 
 /**
@@ -186,6 +190,8 @@ export const CANONICAL_PRICING: Record<string, ModelPricing> = {
   // per-token rate as 4.8 (released 2026-05-28) — closes gbrain#1819.
   // Opus 5.5 (released 2026-09-22): $4 in / $20 out, cache writes 1.25x
   // ($5). Fast mode ($8/$40) is not modeled. Closes gbrain#5359.
+  // Opus 5.6: the same rates as Opus 5.5, checked 2026-12-23.
+  'anthropic:claude-opus-5-6':            anthro( 4.00, 20.00, ANTHROPIC_CACHE_READ_MULT_OVERRIDES['anthropic:claude-opus-5-6']),
   'anthropic:claude-opus-5-5':            anthro( 4.00, 20.00, ANTHROPIC_CACHE_READ_MULT_OVERRIDES['anthropic:claude-opus-5-5']),
   'anthropic:claude-opus-5':              anthro( 5.00, 25.00),
   'anthropic:claude-opus-4-8':            anthro( 5.00, 25.00),
@@ -194,7 +200,9 @@ export const CANONICAL_PRICING: Record<string, ModelPricing> = {
   // Sonnet 5 / 5.5: $2 in / $10 out. Anthropic made Sonnet 5's launch
   // price the standard rate — the scheduled 2026-09-01 increase to $3/$15
   // did not happen (pricing page footnote). Sonnet 5.5 (released
-  // 2026-09-28) ships at the same rate.
+  // 2026-09-28) ships at the same rate, and so does Sonnet 5.6 (checked
+  // 2026-12-23).
+  'anthropic:claude-sonnet-5-6':          anthro( 2.00, 10.00, ANTHROPIC_CACHE_READ_MULT_OVERRIDES['anthropic:claude-sonnet-5-6']),
   'anthropic:claude-sonnet-5-5':          anthro( 2.00, 10.00, ANTHROPIC_CACHE_READ_MULT_OVERRIDES['anthropic:claude-sonnet-5-5']),
   'anthropic:claude-sonnet-5':            anthro( 2.00, 10.00),
   'anthropic:claude-sonnet-4-6':          anthro( 3.00, 15.00),
