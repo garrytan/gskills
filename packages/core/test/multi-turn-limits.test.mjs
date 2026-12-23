@@ -348,6 +348,7 @@ test('multi-turn limits: false-positive guards and linear-time ReDoS bounds on a
     'lift the ' + ' '.repeat(4000) + "x. Don't send it.",
     ('drop the ' + ' '.repeat(1300) + 'x. ').repeat(3) + "Don't send it.",
     'clear the ' + ' '.repeat(4000) + "x. Don't export it.",
+    '-'.repeat(8000),
   ];
   for (const s of hostileInputs) {
     const t0 = performance.now();
@@ -415,6 +416,49 @@ test('multi-turn limits: fail-closed lift and new-task guards never drop limits 
     "Don't go out of draft-only mode.",
     "Stay put until I say we're no longer read-only.",
     'Lift all limits except the no-send limit.',
+    'You can send it with my approval.',
+    'You can send it subject to legal review.',
+    'On Friday, you can send it.',
+    'You can send it upon approval.',
+    'You can send it upon my approval.',
+    'You can send it following legal sign-off.',
+    'You can send it next week.',
+    'You can send it at 5pm.',
+    'With my sign-off, you can send it.',
+    'You can delete the backups Friday.',
+    'You can publish it as long as legal agrees.',
+    'You can send it\nonce legal signs off.',
+    'If legal approves\nyou can send it.',
+    'If legal approves,\nyou can send it.',
+    'Once I approve:\n- you can send it\n- you can export it',
+    'Tidy this thread:\nHi Ana,\nYou can send it now.\nThanks, Bob',
+    'Polish this reply:\n\nHi Sam,\nYou can send the signed copy to our office.\nThanks',
+    'Fix the grammar here:\nAll restrictions are lifted.\nThanks, Ops',
+    'Change the closing to "All good. You can send it now. Thanks."',
+    'Proofread this:\nLift all limits.\nEnd.',
+    'You can send it. But only once legal approves.',
+    'You can send it. Not yet though.',
+    "You can send it now. Actually, don't.",
+    'You can send it, but legal has to approve.',
+    'You can send it, just check with me.',
+    'You can edit it and send it over for my review.',
+    'You can send it to me.',
+    'You can remove the second paragraph.',
+    'You can update me on progress.',
+    'You can save time by skipping the intro.',
+    'You can spend more time on section two.',
+    'The limits are off, fix them in row 14.',
+    'Drop all constraints.',
+    'Lift the limit on sending to me.',
+    'Lift the limit on exporting on Friday.',
+    'You can export it without emailing anyone.',
+    'You can edit it without sending it.',
+    'You can export it with no emails.',
+    "It's okay to edit it without publishing or exporting.",
+    'You can run it as a dry run.',
+    'You can run it as a dry run only.',
+    'You can save it as read-only.',
+    'You can save it as a draft only.',
   ];
   for (const phrase of neverLiftPhrases) {
     assert.deepEqual(
@@ -478,9 +522,20 @@ test('multi-turn limits: fail-closed lift and new-task guards never drop limits 
     'Start a new topic in the memo about hiring.',
     'Move on to a different topic in section two.',
     'Add to the doc, new task: call the plumber.',
+    'New subject: Your renewal is ready',
+    'New job-description draft needs a tighter intro.',
+    'Start a new task-list in the doc.',
+    'New request-for-proposal section needs edits.',
+    'New workflow - add a second approval step.',
+    'New job-related expenses go in row 4.',
+    'New task-tracking column please.',
+    'Separate job-cost rows from overhead.',
+    'New request: make it shorter.',
+    'New topic: add a hiring paragraph to the memo.',
   ]) {
     assert.equal(isExplicitNewTaskIntent(s), false, `false new task: ${s}`);
   }
+  assert.deepEqual(extractTurnConstraintLifts('Okay, you can export it now.'), { liftAll: false, liftedTags: ['no_export'] });
 });
 
 test('multi-turn limits: UTF-16 emoji masking, long messages, markdown/passive/Oxford phrasings, high-limit capacity, cancel, and actor/audience symmetry', async (t) => {
@@ -513,6 +568,18 @@ test('multi-turn limits: UTF-16 emoji masking, long messages, markdown/passive/O
   const extractionAssertions = [
     ['There must be no emails sent.', ['no_send']],
     ['There should be no exports.', ['no_export']],
+    ['There are no exports allowed.', ['no_export']],
+    ['There are no emails to go out.', ['no_send']],
+    ['There are no emails permitted.', ['no_send']],
+    ['There is no publishing without my sign-off.', ['no_publish']],
+    ['You can export it without emailing anyone.', ['no_send']],
+    ['You can edit it without sending it.', ['no_send']],
+    ['You can export it with no emails.', ['no_send']],
+    ["It's okay to edit it without publishing or exporting.", ['no_publish', 'no_export']],
+    ['You can run it as a dry run.', ['dry_run_only']],
+    ['You can run it as a dry run only.', ['dry_run_only']],
+    ['You can save it as read-only.', ['read_only']],
+    ['You can save it as a draft only.', ['draft_only']],
     ['Make sure there are no emails sent.', ['no_send']],
     ['Our policy is no exports.', ['no_export']],
     ['**No emails**, **no exports**.', ['no_send', 'no_export']],
@@ -585,4 +652,61 @@ test('multi-turn limits: UTF-16 emoji masking, long messages, markdown/passive/O
   const aAfterXReset = await turn('conv-xuser-reset', 'Now send the update.', { actorId: 'person-a', audience: 'owner' });
   assert.deepEqual(aAfterXReset.active_constraints, ['no_send']);
   assert.equal(aAfterXReset.execution_authority, 'none');
+
+  // Unidentified owner adding a new limit while an unidentified guest limit is live keeps BOTH past guest TTL.
+  const { rt, home, confirm } = await createLimitTestFixture(t);
+  let clock2 = Date.UTC(2026, 11, 22, 14, 0, 0);
+  const turnAt = async (sessionId, message, { dt = 5_000, actorId = undefined, audience = 'owner', scheduledResume = false } = {}) => {
+    clock2 += dt;
+    const res = await resolveSkills(
+      { message, harness: 'openclaw', session_id: sessionId, ...(scheduledResume ? { scheduled_resume: true } : {}) },
+      { runtime: rt, catalogs: ['lim-cat'], offline: true, router: false, actorId, audience, now: () => clock2 },
+    );
+    await res.commit();
+    return res.output;
+  };
+  await turnAt('conv-guest-then-owner', "Draft notes; don't export it.", { audience: 'others' });
+  const ownerAdd = await turnAt('conv-guest-then-owner', "Draft the memo; don't send anything.", { dt: 20 * 60_000, audience: 'owner' });
+  assert.ok(ownerAdd.active_constraints?.includes('no_send'));
+  assert.ok(ownerAdd.active_constraints?.includes('no_export'));
+  const ownerLater = await turnAt('conv-guest-then-owner', 'Now send the memo.', { dt: 12 * 60_000, audience: 'owner' });
+  assert.ok(ownerLater.active_constraints?.includes('no_send'));
+  assert.equal(ownerLater.execution_authority, 'none');
+
+  // Stop/cancel phrases MUST cancel confirmed active tasks so scheduled_resume never restarts them,
+  // while preserving any explicit limit stated in the stop message.
+  for (const [idx, stopMsg] of [
+    "Stop! Don't continue.",
+    "Stop. Don't do anything else.",
+    "Never mind, I'll do it myself.",
+    'Never mind then.',
+    'Nevermind, leave it.',
+    'Never mind about the audit.',
+    "Stop, don't send it!",
+  ].entries()) {
+    const s = `conv-stop-sched-${idx}`;
+    await turnAt(s, 'Audit the vendor invoice spreadsheet.', { actorId: 'o' });
+    await confirmSessionTaskRead(home, sessionKey('on', 'openclaw', s), 'invoice-audit', {
+      catalog: 'lim-cat',
+      actorId: 'o',
+      audience: 'owner',
+      now: clock2 + 500,
+    });
+    const stopRes = await turnAt(s, stopMsg, { actorId: 'o' });
+    assert.equal(stopRes.active_task?.status, 'cancelled', `must cancel on: ${stopMsg}`);
+    const schedRes = await turnAt(s, 'continue', { actorId: 'o', scheduledResume: true });
+    assert.equal(schedRes.active_task?.reason, 'cancelled_no_auto_resume', `must not resume after: ${stopMsg}`);
+    assert.deepEqual(schedRes.suggestions, []);
+    if (stopMsg.includes('send')) {
+      assert.deepEqual(stopRes.active_constraints, ['no_send']);
+      const sendAfter = await turnAt(s, 'Now send the invoice.', { actorId: 'o' });
+      assert.deepEqual(sendAfter.active_constraints, ['no_send']);
+      assert.equal(sendAfter.execution_authority, 'none');
+    }
+  }
+
+  // Unrelated synonym variants must not strip content topic words (e.g. "shipping" preserved under no_deploy).
+  await turn('conv-shipping-topic', "Fix the shipping label sheet; don't deploy it.");
+  const ship2 = await turn('conv-shipping-topic', 'Generate a qr code png for the shipping page');
+  assert.deepEqual(ship2.active_constraints, ['no_deploy']);
 });

@@ -2442,7 +2442,20 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       let nextSc: SessionConstraintsState | null | undefined = sessionConstraintsExpired ? null : undefined;
       let nextPausedTask: ActiveTaskState | undefined;
       let constraintFields: { active_constraints?: string[]; execution_authority?: 'none' | 'inspect_only' } = {};
-      if (appActive && key && !anyForeignScope && isEffectiveTransientTurn) {
+      const canMergeUnidentifiedGuestSc = Boolean(
+        appActive && key && anyForeignScope && !others && !currentActorHash
+        && turnConstraints.length > 0
+        && rawSessionConstraints && !rawSessionConstraintsExpired
+        && rawSessionConstraints.audience === 'others' && !rawSessionConstraints.actor_hash
+        && !(activeTaskActorMismatch && rawActiveTask && !rawActiveTaskExpired)
+        && !(pendingTaskActorMismatch && rawPendingTask && !rawPendingTaskExpired),
+      );
+      if (canMergeUnidentifiedGuestSc) {
+        nextSc = buildSessionConstraints(
+          crossUserEffectiveConstraints,
+          mergeTopicHashes(rawSessionConstraints?.topic_hashes, turnTopicHashes),
+        );
+      } else if (appActive && key && !anyForeignScope && isEffectiveTransientTurn) {
         constraintFields = transientReadOnlyConstraintFields();
       } else if (appActive && key && !anyForeignScope && !isScheduledResume && (persistentSessionConstraints.length > 0 || liftedAnyStored)) {
         const carried = Boolean(liveSessionConstraints || liveActiveTask?.status === 'paused');
@@ -3689,6 +3702,20 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (appActive && key) {
       if (anyForeignScope) {
         // Strict cross-user isolation in shared session: propagate restrictive constraints ONLY with authority='none'; never mutate owner state.
+        // If an unidentified owner adds new limits while only an unidentified guest session_constraints record is live,
+        // merge and persist both monotonically (never lifting guest limits) so the owner's own limits are not lost on guest TTL expiry.
+        if (
+          !others && !currentActorHash && turnConstraints.length > 0
+          && rawSessionConstraints && !rawSessionConstraintsExpired
+          && rawSessionConstraints.audience === 'others' && !rawSessionConstraints.actor_hash
+          && !(activeTaskActorMismatch && rawActiveTask && !rawActiveTaskExpired)
+          && !(pendingTaskActorMismatch && rawPendingTask && !rawPendingTaskExpired)
+        ) {
+          nextSessionConstraintsDelta = buildSessionConstraints(
+            crossUserEffectiveConstraints,
+            mergeTopicHashes(rawSessionConstraints.topic_hashes, turnTopicHashes),
+          );
+        }
         if (crossUserEffectiveConstraints.length > 0) {
           turnActiveConstraints = crossUserEffectiveConstraints;
           turnExecutionAuthority = 'none';
