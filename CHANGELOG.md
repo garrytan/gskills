@@ -2,7 +2,22 @@
 
 ## Unreleased
 
+- `gskills rollback`, `install.mjs --rollback` and `install.mjs --resume` are gone, and so are the copies of the old version that every install kept for them. Copies an older gskills saved stay on your machine.
+- To go back, run the installer of the release you had, from your home folder. For v1.1.0:
+
+  ```bash
+  git clone --sparse --depth 1 --branch v1.1.0 https://github.com/garrytan/gskills.git ~/gskills-back
+  git -C ~/gskills-back sparse-checkout set --no-cone '/*' '!/bench/results/'
+  ~/gskills-back/install.mjs --release v1.1.0 --expect-commit "$(git -C ~/gskills-back rev-parse HEAD)" --yes
+  ```
+
+  Your edits, your own skills and the skills you turned off stay. Scheduled syncs then only tell you about newer releases. Going back to v1.0.2 or older takes [one step more](docs/uninstall.md#go-back-to-an-earlier-release).
+- An install or update that stops part way is finished by running it again (`gskills sync`, or the same install command). It used to fail until you ran `install.mjs --resume` or `gskills rollback`. This also works when no newer release is out, and on an install pinned with `--expect-commit`. A scheduled sync that only checks for updates now says when an install is unfinished instead of "up to date".
+- gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where.
 - New versions, and the `stable` version that updates follow, are now published only after a maintainer approves them. The daily release run only checks `main`.
+- Asking "Back up my agent" now suggests the `brain-backup` skill. So do "back my agent up" and "can you back up my agent?".
+
+## 1.1.0 (2026-12-23)
 
 - Includes a security fix. Please update.
 

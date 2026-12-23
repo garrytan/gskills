@@ -49,7 +49,7 @@ For a private GitHub repository, add `--auth gh`. gskills asks the GitHub CLI fo
 
 ### When it fails
 
-[ERRORS.md](../lib/install/ERRORS.md) explains each code and lists the exit codes following uses. No fetch failure changes your installed skills or the install journal. A local folder that is a shallow clone (made with `--depth`) is refused with cause `shallow`, because its history stops short; run `git -C <folder> fetch --unshallow`, or follow the repository by its address.
+[ERRORS.md](../lib/install/ERRORS.md) explains each code and lists the exit codes following uses. No fetch failure changes your installed skills. A local folder that is a shallow clone (made with `--depth`) is refused with cause `shallow`, because its history stops short; run `git -C <folder> fetch --unshallow`, or follow the repository by its address.
 
 ## What a followed skill can and cannot do
 
@@ -141,8 +141,8 @@ For a private source (`--auth gh`) or one in a folder on your machine, your yes 
 ### Listing, stopping and undoing
 
 - `gskills follow list` shows each source with its commit, when you approved it, the check's version, its skills under each harness's name, and any copy you edited. `gskills status` and `gskills doctor` list followed skills apart from gskills' own, and flag a Codex name that something earlier in GBrain's list now shadows.
-- `gskills unfollow <source>` stops loading a source. Its cache stays for 30 days, so `gskills rollback` can bring it back; rollback undoes the latest follow or unfollow when that came after your last install.
-- Each follow, unfollow and rollback keeps a journal of its own under `~/.gskills/follow/journal/`, apart from the install journal. If one stops part way, for example because Claude Code didn't install the plugin, it fails with `GSKILLS_FOLLOW_INCOMPLETE` and its review id: `gskills follow status <review id>` shows which steps finished, `gskills follow --resume <review id>` finishes it, and `gskills follow --undo <review id>` puts back what was there before. Both refuse, changing nothing, once a later change of the same source has finished. An unfollow gets a review id of its own, so undoing a follow never undoes a later unfollow by mistake.
+- `gskills unfollow <source>` stops loading a source. Its cache stays for 30 days, so `gskills follow --undo <review id>`, with the id the unfollow printed, can bring it back.
+- Each follow and unfollow keeps a journal of its own under `~/.gskills/follow/journal/`. If one stops part way, for example because Claude Code didn't install the plugin, it fails with `GSKILLS_FOLLOW_INCOMPLETE` and its review id: `gskills follow status <review id>` shows which steps finished, `gskills follow --resume <review id>` finishes it, and `gskills follow --undo <review id>` puts back what was there before. Both refuse, changing nothing, once a later change of the same source has finished. An unfollow gets a review id of its own, so undoing a follow never undoes a later unfollow by mistake.
 - `gskills follow <new source> --replace-source <followed source>` moves to another source, for example when a repository moved, in one change with one review id: it keeps your `--only`, `--skip` and `--harness` choices and the plugin name unless you give new ones, and `--undo` puts the old source back.
 - If you edit a followed copy, gskills keeps it through follows of other sources, and saves it before anything replaces it (see [Your edits to a followed skill](#your-edits-to-a-followed-skill)). `gskills uninstall` takes out every followed plugin and folder and moves an edited copy to the folder of kept files.
 
@@ -174,7 +174,7 @@ gskills follow auto off | on
 
 gskills records what it wrote for each followed skill, in each of the three places a copy lives: Codex's folder (`~/.gskills/followed/skills/<name>`), the folder Claude Code loads (`~/.gskills/follow/claude-marketplace/plugins/<plugin>`), and Claude Code's cached copy of that plugin while it is the version gskills built. A copy whose files differ from that is your edit.
 
-Before any change replaces an edited copy (a new version, an unfollow, `--replace-source`, `--undo`, a rollback, or holding a source out of Codex), gskills saves the edit to the history of your skills in `~/.gskills/mine` as a followed-edit, on a ref of its own under `refs/gskills/local/`. It stays on this machine: it is never treated as a skill of your own, and never synced, shared, published or proposed. The command prints one line per saved copy with its commit, `git -C ~/.gskills/mine show --stat <commit>` to see it and a command that copies it back out. If the save fails, the change stops with `GSKILLS_FOLLOW_DRIFT`, naming each copy, and changes nothing.
+Before any change replaces an edited copy (a new version, an unfollow, `--replace-source`, `--undo`, or holding a source out of Codex), gskills saves the edit to the history of your skills in `~/.gskills/mine` as a followed-edit, on a ref of its own under `refs/gskills/local/`. It stays on this machine: it is never treated as a skill of your own, and never synced, shared, published or proposed. The command prints one line per saved copy with its commit, `git -C ~/.gskills/mine show --stat <commit>` to see it and a command that copies it back out. If the save fails, the change stops with `GSKILLS_FOLLOW_DRIFT`, naming each copy, and changes nothing.
 
 When a new version of a skill you edited waits, `gskills follow review` names each edited copy and asks `theirs` or `yours`. `theirs` saves your edit, then loads the new version, in one journaled change. `yours` keeps your edit and the version you approved, and gskills won't ask about that version again.
 

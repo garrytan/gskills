@@ -165,14 +165,20 @@ describe('migration of an existing install', () => {
     const state = path.join(gs(env), 'state.json');
     expect(readJson(state).skills[SKILL]).toMatchObject({ digest: digestOf(v2), base: digestOf(v1) });
 
+    // An older gskills recorded no base; its journal names a saved state.json that does.
     const older = readJson(state);
+    const saved = path.join(gs(env), 'journal', 'older-install', 'state.json');
+    fs.mkdirSync(path.dirname(saved), { recursive: true });
+    fs.writeFileSync(saved, JSON.stringify({ ...older, skills: { ...older.skills, [SKILL]: { digest: digestOf(v1) } } }));
     delete older.skills[SKILL].base;
     fs.writeFileSync(state, JSON.stringify(older));
+    const journal = path.join(gs(env), 'install-journal.json');
+    fs.writeFileSync(journal, JSON.stringify({ id: older.receipt_id, status: 'complete', touched: [{ path: state, backup: saved }] }));
     expect(gskills(['mine', 'save'], env).status).toBe(0);
     expect(records(env)[SKILL]).toMatchObject({ kind: 'edited', base_digest: digestOf(v1), base_from: 'journal' });
 
     fs.rmSync(path.join(gs(env), 'mine'), { recursive: true });
-    fs.rmSync(path.join(gs(env), 'install-journal.json'));
+    fs.rmSync(journal);
     expect(gskills(['mine', 'save'], env).status).toBe(0);
     expect(records(env)[SKILL]).toMatchObject({ kind: 'edited', base_unknown: true });
     expect(records(env)[SKILL].base_digest).toBeUndefined();
@@ -261,15 +267,6 @@ describe('review fixes', () => {
     expect(text(claudeCopy(env))).toContain('Claude Code edit.');
     expect(text(claudeCopy(env))).not.toContain('Codex edit.');
     expect(records(env)[SKILL].copies).not.toHaveProperty('claude-code');
-  });
-
-  test('gskills rollback saves an unsaved edit before it restores', () => {
-    const { env } = setup('mine-install-rollback-cli', 'codex');
-    fs.appendFileSync(codexCopy(env), EDIT);
-    const r = gskills(['rollback', '--force'], env);
-    expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain('Saved your own skills first: ' + SKILL);
-    expect(git(path.join(gs(env), 'mine'), 'show', 'main:skills/' + SKILL + '/SKILL.md')).toContain('My edit.');
   });
 
   test('save --from naming a copy the skill does not have is refused and saves nothing', () => {
@@ -363,8 +360,7 @@ describe('second-model review fixes', () => {
   test('saving first is skipped while an install has stopped part way', () => {
     const { env } = setup('mine-install-stopped', 'codex');
     const paths = gskillsPaths(env);
-    const journal = readJson(paths.journal);
-    fs.writeFileSync(paths.journal, JSON.stringify({ ...journal, status: 'failed' }));
+    fs.writeFileSync(paths.unfinished, JSON.stringify({ step: 'skills' }));
     fs.appendFileSync(codexCopy(env), EDIT);
     const lines = [];
     saveFirst(paths, env, readJson(paths.state), (s) => lines.push(s));
@@ -452,8 +448,8 @@ describe('what an install says after saving first', () => {
 
 // Upgrades merge a new release into saved edits, from the version each edit
 // started from: one question, --mine-merge auto, waiting merges that
-// gskills mine merge applies or declines, clashes that upstream-skill-sync
-// merges by hand, and rollbacks that put the edit back as a new version.
+// gskills mine merge applies or declines, and clashes that
+// upstream-skill-sync merges by hand.
 describe('upgrades merge into your saved edits', () => {
   const DESC = 'description: Format a table when asked.';
   const MY_DESC = 'description: Format a table when asked, in my own words.';
@@ -614,27 +610,21 @@ describe('upgrades merge into your saved edits', () => {
     expect(records(env)[SKILL].pending.state).toBe('clean');
   });
 
-  test('a resumed install does not merge the same skill again, and its rollback still puts back the version from before it', () => {
-    const { root, env, v2 } = setup('mine-merge-resume', 'codex');
+  test('an install run again after a stop does not merge the same skill again', () => {
+    const { root, env, v2 } = setup('mine-merge-again', 'codex');
     editDescription(env);
     expect(gskills(['mine', 'save'], env).status).toBe(0);
-    const before = text(codexCopy(env));
-    const history = git(repoOf(env), 'show', 'main:skills/' + SKILL + '/SKILL.md');
     const killer = path.join(root, 'kill-after-merge.mjs');
-    fs.writeFileSync(killer, "import fs from 'node:fs';\nconst rename = fs.renameSync;\nfs.renameSync = function (from, to, ...rest) {\n  const result = rename.call(this, from, to, ...rest);\n  if (String(to).endsWith('install-journal.json') && JSON.parse(fs.readFileSync(to, 'utf8')).mine?.merges?.some((m) => m.commit)) process.kill(process.pid, 'SIGKILL');\n  return result;\n};\n");
+    fs.writeFileSync(killer, "import fs from 'node:fs';\nconst rename = fs.renameSync;\nfs.renameSync = function (from, to, ...rest) {\n  const result = rename.call(this, from, to, ...rest);\n  if (String(to).endsWith('install-unfinished.json') && JSON.parse(fs.readFileSync(to, 'utf8')).merging && fs.readFileSync(" + JSON.stringify(codexCopy(env)) + ", 'utf8').includes('Version 2.')) process.kill(process.pid, 'SIGKILL');\n  return result;\n};\n");
     const killed = run(bun(), ['--preload', killer, path.join(v2, 'install.mjs'), '--harness', 'codex', '--mine-merge', 'auto'], env);
     expect(killed.status).not.toBe(0);
     expect(subject(env)).toContain('Merge gskills');
-    const resumed = install(v2, ['--resume'], env);
-    expect(resumed.status, resumed.out).toBe(0);
-    expect(resumed.out).not.toContain('Merging the new release into your edited skill "' + SKILL + '"');
+    const again = install(v2, ['--harness', 'codex', '--mine-merge', 'auto'], env);
+    expect(again.status, again.out).toBe(0);
+    expect(again.out).not.toContain('Merging the new release into your edited skill "' + SKILL + '"');
     expect(git(repoOf(env), 'log', '--format=%s', 'main', '--', 'skills/' + SKILL).split('\n').filter((s) => s.startsWith('Merge gskills')).length).toBe(1);
     expect(text(codexCopy(env))).toContain('Version 2.');
     expect(text(codexCopy(env))).toContain(MY_DESC);
-    const rb = gskills(['rollback'], env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(text(codexCopy(env))).toBe(before);
-    expect(git(repoOf(env), 'show', 'main:skills/' + SKILL + '/SKILL.md')).toBe(history);
   });
 
   test('taking the new release for a skill drops the update that waited for it', () => {
@@ -652,7 +642,7 @@ describe('upgrades merge into your saved edits', () => {
     expect(mineJson(env, 'merge').json.waiting).toEqual([]);
   });
 
-  test('--mine-merge auto merges during the upgrade, and a rollback puts the edit back as a new version unless a later save would be lost', () => {
+  test('--mine-merge auto merges during the upgrade, and gskills mine restore puts the edit back as a new version', () => {
     const { env, v2 } = setup('mine-merge-auto', 'codex');
     editDescription(env);
     expect(gskills(['mine', 'save'], env).status).toBe(0);
@@ -665,43 +655,11 @@ describe('upgrades merge into your saved edits', () => {
     expect(readJson(path.join(gs(env), 'state.json')).mine_merge).toBe('auto');
     const merged = git(repoOf(env), 'rev-parse', 'main');
 
-    const rb = gskills(['rollback'], env);
-    expect(rb.status, rb.out).toBe(0);
+    const mineOnly = versionsOf(env).find((v) => v.commit !== merged).commit;
+    const back = gskills(['mine', 'restore', SKILL, mineOnly], env);
+    expect(back.status, back.out).toBe(0);
     expect(text(codexCopy(env))).toBe(before);
-    expect(subject(env)).toContain('Roll back ' + SKILL);
     expect(git(repoOf(env), 'merge-base', '--is-ancestor', merged, 'main')).toBe('');
-    expect(git(repoOf(env), 'show', 'main:skills/' + SKILL + '/SKILL.md')).toBe(before.trim());
-    expect(records(env)[SKILL].base_from).not.toBe('merge');
-
-    expect(install(v2, ['--harness', 'codex', '--mine-merge', 'auto'], env).status).toBe(0);
-    fs.appendFileSync(codexCopy(env), '\nLater.\n');
-    expect(gskills(['mine', 'save'], env).status).toBe(0);
-    const blocked = gskills(['rollback', '--json'], env);
-    expect(blocked.status).toBe(1);
-    expect(jsonError(blocked).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(jsonError(blocked).message).toContain('saved after it');
-    expect(text(codexCopy(env))).toContain('Later.');
-    const forced = gskills(['rollback', '--force'], env);
-    expect(forced.status, forced.out).toBe(0);
-    expect(text(codexCopy(env))).toBe(before);
-    expect(git(repoOf(env), 'log', '--format=%s', 'main', '--', 'skills/' + SKILL)).toContain('Roll back');
-    expect(versionsOf(env).length).toBeGreaterThanOrEqual(5);
-  });
-
-  test('rollback --force puts the installed files back when the history of your own skills is gone', () => {
-    const { env, v2 } = setup('mine-merge-no-history', 'codex');
-    editDescription(env);
-    expect(gskills(['mine', 'save'], env).status).toBe(0);
-    const before = text(codexCopy(env));
-    expect(install(v2, ['--harness', 'codex', '--mine-merge', 'auto'], env).status).toBe(0);
-    fs.rmSync(repoOf(env), { recursive: true, force: true });
-    const blocked = gskills(['rollback', '--json'], env);
-    expect(blocked.status).toBe(1);
-    expect(jsonError(blocked).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(text(codexCopy(env))).toContain('Version 2.');
-    const forced = gskills(['rollback', '--force'], env);
-    expect(forced.status, forced.out).toBe(0);
-    expect(text(codexCopy(env))).toBe(before);
   });
 
   test('a declined update leaves the base where it was, so the next release merges from the version the edit started from', () => {
