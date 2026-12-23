@@ -342,6 +342,24 @@
     "reason": "synthetic local smoke-test placeholder string (test-only-local-secret) in HMAC verification example; a byte-identical copy of GBrain's skill maintained upstream"
   },
   {
+    "rule": "sensitive-data/secret",
+    "path": "packages/core/test/credentials.test.mjs",
+    "line_sha256": "1b80c297f3ea75d24b702c09aaf844138f3cb22a19f63738d6f276acc9f3806a",
+    "reason": "made-up key in a test that proves credentials are scrubbed from error messages"
+  },
+  {
+    "rule": "sensitive-data/secret",
+    "path": "test/lib/skill-cli.test.mjs",
+    "line_sha256": "d7da69ff803c5cff6f1337407525b5dadbb3b0469f4b58fafe12600b0700b178",
+    "reason": "made-up key in a test that proves secrets are removed from command output"
+  },
+  {
+    "rule": "sensitive-data/secret",
+    "path": "test/skills/landing-page-cro/landing-page-cro.test.mjs",
+    "line_sha256": "6e22e9a80f986410d15a6b1e96c7734fafa816b3b12d47b155e77d66ccd3d4d2",
+    "reason": "made-up token in a test that proves secrets are removed from web addresses"
+  },
+  {
     "rule": "provenance",
     "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
     "path": "skills/analysis-pdf-replication-appendix/SKILL.md",

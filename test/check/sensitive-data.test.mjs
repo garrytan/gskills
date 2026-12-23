@@ -115,3 +115,45 @@ test("a sensitive-data exception must name one kind, one file and one exact line
     { ...good, path: "docs/" },
   ]) expect(() => load(bad)).toThrow(/sensitive-data entries must specify/);
 });
+
+test("secrets with a prefixed name or no quotes are caught", () => {
+  const value = madeUp("missed form");
+  for (const line of [
+    "WEBHOOK_SECRET=\"" + value + "\"",
+    "DB_PASSWORD='" + value + "'",
+    "SECRET=" + value,
+    "export WEBHOOK_SECRET=" + value + " # local",
+    "{\"db_password\": \"" + value + "\"}",
+    "const first = { WEBHOOK_SECRET:\"" + value + "\"[0] };",
+    "DB_PASSWORD=\"" + value + "\"(note)",
+  ]) expect(run({ "docs/a.md": line + "\n" }, "sensitive-data").map((f) => f.rule)).toEqual(["sensitive-data/secret"]);
+});
+
+test("placeholders, plain words and code with those names still pass", () => {
+  const good = [
+    "WEBHOOK_SECRET=\"your-webhook-secret-goes-here-1\"",
+    "DB_PASSWORD=example-password-number-12345",
+    "SECRET=" + "x".repeat(24) + "1",
+    "WEBHOOK_SECRET=\"${WEBHOOK_SECRET_FROM_VAULT_1}\"",
+    "LANE_TOKEN = \"plain-words-joined-by-hyphens\"",
+    "const token=readTokenFromVault2024Entry(name);",
+    "DB_PASSWORD=$(read-password --entry database1)",
+    "tokenizer=\"" + madeUp("other name") + "\"",
+  ].join("\n") + "\n";
+  expect(run({ "docs/a.md": good }, "sensitive-data")).toEqual([]);
+});
+
+test("a UTF-16 text file is read like any other text file", () => {
+  const text = "Notes \u00e9\nWEBHOOK_SECRET=\"" + madeUp("utf-16") + "\"\nWrite to " + seed("jordan.lee", "@", "acme-widgets", ".zz") + "\n";
+  const little = Buffer.from(text, "utf16le");
+  const big = Buffer.from(text, "utf16le").swap16();
+  for (const body of [Buffer.concat([Buffer.from([0xff, 0xfe]), little]), Buffer.concat([Buffer.from([0xfe, 0xff]), big]), little, big]) {
+    expect(run({ "docs/a.txt": body }, "sensitive-data").map((f) => f.line + " " + f.rule)).toEqual(["2 sensitive-data/secret", "3 sensitive-data/email"]);
+  }
+});
+
+test("a long line of near misses is checked quickly", () => {
+  const start = performance.now();
+  expect(run({ "docs/a.md": "token=".repeat(200_000) + "\n" + "secret=" + "a".repeat(1_000_000) + "\n" }, "sensitive-data")).toEqual([]);
+  expect(performance.now() - start).toBeLessThan(5000);
+});
