@@ -400,6 +400,31 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(copy && fs.readFileSync(copy, 'utf8')).toBe(edited ? mine : undefined);
   });
 
+  test('links inside a skill are followed when it is copied into the workspace', () => {
+    const h = makeFakeOpenclawEnv('oc-linked-files');
+    const src = makeSource(h.root, 'skills-v1');
+    fs.writeFileSync(path.join(src, 'brain-modes.json'), JSON.stringify({ skills: Object.fromEntries(fs.readdirSync(path.join(src, 'skills')).map((name) => [name, { brain_mode: 'none' }])) }));
+    const args = ['--harness', 'openclaw', '--yes', '--no-schedule', '--openclaw-workspace', h.ws, '--no-resolver-only', '--keep-mine'];
+    expect(install(src, args, h.env).status).toBe(0);
+    const [name] = JSON.parse(fs.readFileSync(h.paths.state, 'utf8')).harnesses.openclaw.workspace_skills;
+    const skill = path.join(h.paths.skills, name);
+    fs.mkdirSync(path.join(skill, 'real'));
+    fs.writeFileSync(path.join(skill, 'real', 'run.mjs'), 'my script', { mode: 0o755 });
+    fs.symlinkSync('real', path.join(skill, 'scripts-link'));
+    fs.symlinkSync('real/run.mjs', path.join(skill, 'run-link.mjs'));
+    for (let i = 0; i < 2; i++) {
+      const r = install(src, args, h.env);
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).not.toContain('Kept locally modified');
+      for (const f of ['real/run.mjs', 'scripts-link/run.mjs', 'run-link.mjs']) {
+        const at = path.join(h.ws, 'skills', name, f);
+        expect(fs.lstatSync(path.join(h.ws, 'skills', name, f.split('/')[0])).isSymbolicLink()).toBe(false);
+        expect(fs.readFileSync(at, 'utf8')).toBe('my script');
+        expect(fs.statSync(at).mode & 0o777).toBe(0o755);
+      }
+    }
+  });
+
   test('an edited workspace helper or setting an older gskills recorded no digest of is copied before it is replaced', () => {
     const h = makeFakeOpenclawEnv('oc-edited-shared');
     const args = ['--harness', 'openclaw', '--yes', '--no-schedule', '--openclaw-workspace', h.ws, '--no-resolver-only'];

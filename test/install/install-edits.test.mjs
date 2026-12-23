@@ -357,6 +357,8 @@ describe('edited while an install runs, or after a kill', () => {
     ['the plugin folder', (m) => inHome(m, ...PLUGIN, 'mine.md')],
     ['the plugin settings folder', (m) => inHome(m, ...PLUGIN, '.claude-plugin', 'mine.md')],
     ['the marketplace folder', (m) => inHome(m, 'claude-marketplace', 'mine.md')],
+    ['a folder named Thumbs.db in the program folder', (m) => inHome(m, 'app', 'skills', 'fixture-plain-helper', 'Thumbs.db', 'mine.md')],
+    ['a folder named .DS_Store in the plugin folder', (m) => inHome(m, ...PLUGIN, '.DS_Store', 'mine.md')],
     ['a setting --take-upstream replaces', (m) => { fs.appendFileSync(path.join(m.src, 'config', 'models.json'), '\n'); m.args = [...m.args, '--take-upstream']; return inHome(m, 'config', 'models.json'); }],
     ...['hooks/gskills-hook.mjs', 'LICENSE', 'skills/fixture-plain-helper/evals/mine.md', 'skills/fixture-plain-helper/.git/index'].map((f) => [f + ' in the program folder an older gskills left no digest of', (m) => { forgetDigests(m); return inHome(m, 'app', f); }]),
   ])('what someone put in %s', (_, at) => {

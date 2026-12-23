@@ -279,6 +279,34 @@ describe('Stage-1 gskills sync: read-only checks, flag conflicts, legacy app mig
     expect(recovered.status, recovered.out).toBe(0);
     expect(JSON.parse(recovered.stdout).home).toBe(paths.gskills);
   });
+
+  test('files someone put in ~/.gskills/app are copied before a sync takes it out of use', () => {
+    const root = testDir('sync-gen-edits');
+    const env = makeSelfContainedEnv(root);
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(makeSource(root, 'skills-v1', { name: 'runner' }), ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    const kept = path.join(paths.gskills, 'kept-edits');
+    const sync = (tag) => {
+      publishRelease(root, tag, 'skills-v2', { origin: v1.origin, stable: true, edit: (dir) => fs.appendFileSync(path.join(dir, 'lib', 'install', 'util.mjs'), '\n// ' + tag + '\n') });
+      const r = gskills(['sync'], env);
+      expect(r.status, r.out).toBe(0);
+      pruneGenerations(paths, env, { keepExtra: 0 });
+      return r;
+    };
+    for (const [tag, text] of [['v1.1.0', 'my file in the first folder'], ['v1.2.0', 'my file in the next folder']]) {
+      const before = fs.existsSync(kept) ? fs.readdirSync(kept) : [];
+      fs.writeFileSync(path.join(paths.app, 'mine.md'), text);
+      const r = sync(tag);
+      const [copy, ...more] = fs.readdirSync(kept).filter((n) => !before.includes(n));
+      expect(more).toEqual([]);
+      expect(fs.readFileSync(path.join(kept, copy, 'copy', 'mine.md'), 'utf8')).toBe(text);
+      expect(r.out).toContain(copy);
+    }
+    const before = fs.readdirSync(kept);
+    sync('v1.3.0');
+    expect(fs.readdirSync(kept)).toEqual(before);
+  });
 });
 
 describe('Channels, guards, soak window, and frozen runtime installer_min gate', () => {
