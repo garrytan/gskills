@@ -617,8 +617,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(ver.status, ver.out).toBe(0);
     expect(ver.body.status).toBe('verified');
 
-    // Test retry, ack-shadow, schedule status, and sync status!
-    expect(gskillsJson(['sync', 'retry', clashSkill], env).status).toBe(0);
+    // Test ack-shadow, schedule status, and sync status!
     expect(gskillsJson(['sync', 'ack-shadow', clashSkill], env).status).toBe(0);
     expect(gskillsJson(['sync', 'ack-shadow', clashSkill, '--reset'], env).status).toBe(0);
     expect(gskillsJson(['sync', 'schedule', 'status'], env).status).toBe(0);

@@ -269,6 +269,7 @@ describe('a clash waits for the person: no background merge, sync --context, sub
 
     for (const args of [
       ['sync', '--dispatch'],
+      ['sync', 'retry', 'fixture-plain-helper'],
       ['sync', 'config', '--mode', 'staged-dispatch'],
       ['sync', 'config', '--mode', 'auto-dispatch'],
       ['sync', 'config', '--adapter', 'claude'],
