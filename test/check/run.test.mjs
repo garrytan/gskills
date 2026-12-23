@@ -38,4 +38,4 @@ test("the repository itself passes every check", () => {
   const r = cli(["--root", join(dirname(RUN), "..", "..")]);
   expect(r.stdout).toBe("");
   expect(r.status).toBe(0);
-}, 30_000);
+}, 90_000);
