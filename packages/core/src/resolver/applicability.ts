@@ -119,8 +119,7 @@ export type ApplicabilityVetoReason =
   | 'user_skip_checks'
   | 'commerce_intent'
   | 'domain_incoherent'
-  | 'non_action_framing'
-  | 'structural_weak_support';
+  | 'non_action_framing';
 
 export interface ApplicabilityVeto {
   id: string;
@@ -964,7 +963,6 @@ export interface ApplicabilityEnvSlice {
   [key: string]: string | undefined;
   GSKILLS_APPLICABILITY_LAYER?: string;
   GBRAIN_APPLICABILITY_LAYER?: string;
-  GSKILLS_STRUCTURAL_DISAMBIGUATOR?: string;
 }
 
 /**
@@ -980,14 +978,10 @@ export function pickApplicabilityEnv(env?: NodeJS.ProcessEnv): ApplicabilityEnvS
   const gbrain = typeof env.GBRAIN_APPLICABILITY_LAYER === 'string' && env.GBRAIN_APPLICABILITY_LAYER.trim() !== ''
     ? env.GBRAIN_APPLICABILITY_LAYER.trim().slice(0, 32)
     : undefined;
-  const structDisamb = typeof env.GSKILLS_STRUCTURAL_DISAMBIGUATOR === 'string' && env.GSKILLS_STRUCTURAL_DISAMBIGUATOR.trim() !== ''
-    ? env.GSKILLS_STRUCTURAL_DISAMBIGUATOR.trim().slice(0, 32)
-    : undefined;
-  if (gskills === undefined && gbrain === undefined && structDisamb === undefined) return undefined;
+  if (gskills === undefined && gbrain === undefined) return undefined;
   return {
     ...(gskills !== undefined ? { GSKILLS_APPLICABILITY_LAYER: gskills } : {}),
     ...(gbrain !== undefined ? { GBRAIN_APPLICABILITY_LAYER: gbrain } : {}),
-    ...(structDisamb !== undefined ? { GSKILLS_STRUCTURAL_DISAMBIGUATOR: structDisamb } : {}),
   };
 }
 
@@ -1223,7 +1217,7 @@ const CANCEL_STOP_VERB_FRAME_RE = new RegExp(
   CLAUSE_LEAD + 'stop(?!\\s+(?:for\\s+now|by|at|in|over|into|to|sign|light|watch|gap|loss|word|motion|valve|cock|pin|bolt|block|plate|bar|bracket|collar|ring|screw|clearance|mechanism|feature|limit)\\b)(?:\\s+(?:it|that|this|them|now|immediately|right\\s+now|right\\s+away|everything|here|[a-z]{3,}ing\\b|(?:the|this|that|all|my|our|your|any)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,6}))?(?=$|[\\s,.;:!\\)\\]])',
   'gi',
 );
-const CANCEL_IDIOM_RE = /(?:^|[\s,.;:!(\[]+)(?:please\s+)?(?:drop\s+(?:that|this|it)|never\s*mind(?:\s+(?:that|this|it))?|clear\s+the\s+task|stand\s+down|scratch\s+(?:that|this|it)|forget\s+(?:that|this|it)|disregard\s+(?:that|this|it)|pull\s+the\s+plug(?:\s+on\b)?)(?=$|[\s,.;:!\)\]])/gi;
+const CANCEL_IDIOM_RE = /(?:^|[\s,.;:!(\[]+)(?:please\s+)?(?:drop\s+(?:that|this|it)|never\s*mind(?:\s+(?:that|this|it))?|clear\s+the\s+task|stand\s+down|scr(?:atch|ap)\s+(?:that|this|it)|forget\s+(?:that|this|it)|disregard\s+(?:that|this|it)|pull\s+the\s+plug(?:\s+on\b)?)(?=$|[\s,.;:!\)\]])/gi;
 const DELEGATE_STATUS_ONLY_RE = /\b(?:delegate\s+(?:a\s+|only\s+a\s+)?(?:read[-_\s]?only|status[-_\s]?only|constraint|inspect[-_\s]?only)\s+(?:summary|notes?|report)|hand\s+off\s+(?:read[-_\s]?only\s+|an?\s+inspect[-_\s]?only\s+)?(?:status|summary)\s+only|status[-_\s]?only\s+hand[-_\s]?off)\b/gi;
 const RETRY_INTENT_RE = /(?:^|[\s,.;:!(\[]+)(?:please\s+)?(?:retry(?:\s+(?:it|that|this|now|after\b))?|try\s+(?:it\s+|that\s+)?again|re-?run\s+(?:it|that|this)|(?:resume|continue|pick\s+(?:back\s+)?up)\s+after\s+(?:the\s+|that\s+)?(?:transient\s+)?(?:error|timeout|failure|restart|crash|interruption))(?=$|[\s,.;:!\)\]])/gi;
 
@@ -1264,6 +1258,20 @@ export function classifyTaskLifecycleIntent(rawMessage: string): 'cancel' | 'pau
   }
   if (matchNonNegatedLifecycle(norm, RETRY_INTENT_RE)) return 'retry';
   return null;
+}
+
+/** The clauses of a cancel message that don't cancel anything, such as a new request ("Cancel that. Instead, ..."). */
+export function requestBesideCancel(rawMessage: string): string {
+  const listItem = /\n\s*(?:(?:[-*•]|\d+[.)])\s+)?/g;
+  return rawMessage
+    .normalize('NFKC')
+    .trim()
+    // Keep a list in one clause with the line that introduces it, so "Cancel these:" also covers its items.
+    .replace(/:[^\S\n]*\n\s*[^\n]+(?:\n[^\n]+)*/g, list => list.replace(listItem, ', '))
+    .replace(/\n\s*(?:[-*•]|\d+[.)])\s+/g, ', ')
+    .split(/(?<=[.!?;]|\b(?:that|this|it|mind),)\s+|\s*\n\s*|\s+[—–-]\s+|\s+(?:and\s+)?(?=instead\b)/i)
+    .filter(clause => clause.trim() && classifyTaskLifecycleIntent(clause) !== 'cancel')
+    .join(' ');
 }
 
 const STATUS_FOLLOWUP_RE = /(?:\b(?:are|were)\s+you\s+(?:still\s+|currently\s+)?[a-z]{2,}ing\b|\b(?:did|have)\s+you\s+(?:already\s+)?(?:use|used|run|load|loaded|read|start|started|finish|finished|complete|completed|archive|archived|send|sent|export|exported|publish|published|deploy|deployed|delete|deleted|submit|submitted|overwrite|overwrote)\b|\b(?:is|was|has)\s+(?:it|that|this|the\s+(?:[a-z0-9_-]+\s+){0,3}(?:skill|task|job|run|workflow|reader|agent|audit|check|review|sync|scan|build|export|process))\s+(?:still\s+|currently\s+|already\s+)?(?:[a-z]{2,}ing\b|active|done|finished|complete|completed|paused|stopped)|\b(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:status|progress|state)|how(?:'s|\s+is)\s+(?:it|that|this)\s+(?:going|looking|coming\s+along|progressing)|how\s+far\s+along\b|where\s+(?:are\s+we|do\s+we\s+stand)\b|any\s+(?:status|progress)\s+update|(?:quick\s+)?status\s+(?:check|update)|update\s+(?:me\s+)?on\s+(?:the\s+)?(?:status|progress)|still\s+(?:running|using\s+the\s+skill|fetching|downloading|working))\b)/i;

@@ -10,6 +10,10 @@
       "disposition": "move",
       "reason": "content skill; planned to move to gskills, which does not carry a copy yet"
     },
+    "archive-to-library": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
     "article-enrichment": {
       "disposition": "move",
       "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"

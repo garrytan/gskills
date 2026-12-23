@@ -9,7 +9,7 @@ import { parseSource } from '../../lib/follow/source.mjs';
 import { followPaths } from '../../lib/follow/follows.mjs';
 import { addNotices, sessionLookCachedDetail, today } from '../../lib/follow/updates.mjs';
 import { gskillsPaths, readJson, which, writeJson } from '../../lib/install/util.mjs';
-import { installHermes, rollbackHermesStructural } from '../../lib/install/hermes.mjs';
+import { installHermes } from '../../lib/install/hermes.mjs';
 import { Gbrain } from '../../lib/install/gbrain.mjs';
 import { editHermesConfigFile, inspectHermesAllowlist, inspectHermesConfig } from '../../lib/core/hooks.js';
 import { bun, gskills, install, jsonError, git, makeEnv, makeLinkedEnv, makeSource, publish, REPO, run, shimBin, testDir } from './helpers.mjs';
@@ -206,8 +206,8 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(al3.approvals.some((a) => a.event === 'post_tool_call')).toBe(true);
   });
 
-  test('structural rollback preserves later user edits and profile rebind cleans prior profile', () => {
-    const root = testDir('hermes-rollback-rebind');
+  test('uninstall preserves later user edits and profile rebind cleans prior profile', () => {
+    const root = testDir('hermes-uninstall-rebind');
     const env = hermesEnv(root);
     const src = makeHermesSource(root, 'skills-v1');
     const home1 = path.join(root, 'hermes-p1');
@@ -223,12 +223,11 @@ describe('Hermes Agent native Tier 1 installer', () => {
     // User adds a later setting after install
     fs.appendFileSync(path.join(home1, 'config.yaml'), 'user_added_later: keep_me\n', 'utf8');
 
-    // Structural rollback removes gskills entries while preserving user_added_later
-    const rb = gskills(['rollback'], env);
-    expect(rb.status).toBe(0);
-    const afterRb = fs.readFileSync(path.join(home1, 'config.yaml'), 'utf8');
-    expect(afterRb).toContain('user_added_later: keep_me');
-    expect(afterRb).not.toContain('pre-llm-call');
+    // Uninstall removes gskills entries while preserving user_added_later
+    expect(gskills(['uninstall', '--yes'], env).status).toBe(0);
+    const afterUn = fs.readFileSync(path.join(home1, 'config.yaml'), 'utf8');
+    expect(afterUn).toContain('user_added_later: keep_me');
+    expect(afterUn).not.toContain('pre-llm-call');
 
     // Reinstall on home1, then rebind to home2 -> home1 is cleanly detached
     expect(install(src, ['--harness', 'hermes', '--hermes-home', home1, '--yes'], env).status).toBe(0);
@@ -455,8 +454,8 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(cfgAfterUnfollow).not.toContain(expectedFollowDir);
   });
 
-  test('failed profile rebind + rollback preserves prior profile wiring and doctor stays green', () => {
-    const root = testDir('hermes-rebind-rollback');
+  test('a failed profile rebind preserves prior profile wiring, and an install without the rebind finishes it', () => {
+    const root = testDir('hermes-rebind-failed');
     const env = hermesEnv(root);
     const src = makeHermesSource(root, 'skills-v1');
     const defaultHome = path.join(env.HOME, '.hermes');
@@ -481,9 +480,9 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(afterFailCfg).toContain(path.join(env.HOME, '.gskills', 'skills'));
     expect(afterFailCfg).toContain('gskills-hook.mjs');
 
-    // Rollback restores state cleanly and doctor exits 0
-    const rb = install(src, ['--rollback', '--yes'], env);
-    expect(rb.status).toBe(0);
+    const again = install(src, ['--harness', 'hermes', '--yes'], env);
+    expect(again.status, again.out).toBe(0);
+    expect(fs.readFileSync(path.join(defaultHome, 'config.yaml'), 'utf8')).toBe(beforeCfg);
     const doc = gskills(['doctor', '--json'], env);
     expect(doc.status).toBe(0);
     expect(JSON.parse(doc.stdout).doctor.status).toBe('ok');
@@ -790,8 +789,8 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(JSON.parse(d3.stdout).doctor.hermes.status).toBe('mismatch');
   });
 
-  test('provisional hermes_tx supports rollback and resume after partial GBrain hook conflict', () => {
-    const root = testDir('hermes-partial-resume');
+  test('what a stopped install added is still its own when it is run again after a partial GBrain hook conflict', () => {
+    const root = testDir('hermes-partial-again');
     const env = hermesEnv(root, { linked: true });
     const src = makeHermesSource(root, 'skills-v1');
     const cfgPath = path.join(env.HOME, '.hermes', 'config.yaml');
@@ -804,17 +803,17 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(jsonError(failRes)?.code).toBe('GSKILLS_HERMES_GBRAIN_HOOK_CONFLICT');
     expect(fs.readFileSync(cfgPath, 'utf8')).toContain(path.join(env.HOME, '.gskills', 'skills'));
 
-    // Clear the conflicting custom hooks and --resume -> MUST retain external_dir_added ownership so uninstall cleans it!
+    // Clear the conflicting custom hooks and run it again -> MUST retain external_dir_added ownership so uninstall cleans it!
     fs.writeFileSync(cfgPath, 'skills:\n  external_dirs:\n    - ' + JSON.stringify(path.join(env.HOME, '.gskills', 'skills')) + '\n', 'utf8');
-    const resRes = install(src, ['--resume', '--yes'], env);
-    expect(resRes.status).toBe(0);
+    const again = install(src, ['--harness', 'hermes', '--yes'], env);
+    expect(again.status, again.out).toBe(0);
     expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).harnesses.hermes.owned.external_dir_added).toBe(true);
     expect(uninstallBin(src, ['--yes'], env).status).toBe(0);
     expect(fs.readFileSync(cfgPath, 'utf8')).not.toContain(path.join(env.HOME, '.gskills', 'skills'));
   });
 
-  test('upgrade rollback never reinstates a user-revoked hook and A->B rebind rollback restores A', () => {
-    const root = testDir('hermes-rollback-revocation-and-rebind');
+  test('an upgrade never reinstates a user-revoked hook, and an A->B rebind moves the wiring', () => {
+    const root = testDir('hermes-revocation-and-rebind');
     const env = hermesEnv(root);
     const src = makeHermesSource(root, 'skills-v1');
     const profileA = path.join(env.HOME, '.hermes');
@@ -826,29 +825,21 @@ describe('Hermes Agent native Tier 1 installer', () => {
 
     expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
 
-    // Revoke post_tool_call, upgrade, then rollback -> post_tool_call MUST remain revoked!
+    // Revoke post_tool_call, then upgrade -> post_tool_call MUST remain revoked!
     const alPathA = path.join(profileA, 'shell-hooks-allowlist.json');
     const al = readJson(alPathA);
     al.approvals = al.approvals.filter((a) => a.event !== 'post_tool_call');
     writeJson(alPathA, al);
     expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
-    expect(install(src, ['--rollback', '--yes'], env).status).toBe(0);
     expect(readJson(alPathA).approvals.some((a) => a.event === 'post_tool_call')).toBe(false);
     expect(readJson(alPathA).approvals.some((a) => a.event === 'pre_llm_call')).toBe(true);
-    const docAfterRb = gskills(['doctor', '--json'], env);
+    const docAfterUp = gskills(['doctor', '--json'], env);
     // pre_llm_call stays 'approved' (not stale_approval!); post_tool_call is unapproved because user revoked it before upgrade
-    expect(JSON.parse(docAfterRb.stdout).doctor.hermes.pre_llm_call_allowlist).toBe('approved');
+    expect(JSON.parse(docAfterUp.stdout).doctor.hermes.pre_llm_call_allowlist).toBe('approved');
 
-    // Rebind A -> B, then --rollback -> B cleaned AND A restored!
     expect(install(src, ['--harness', 'hermes', '--hermes-profile', 'work', '--yes'], env).status).toBe(0);
     expect(fs.readFileSync(path.join(profileA, 'config.yaml'), 'utf8')).not.toContain('gskills-hook.mjs');
     expect(fs.readFileSync(path.join(profileB, 'config.yaml'), 'utf8')).toContain('gskills-hook.mjs');
-
-    expect(install(src, ['--rollback', '--yes'], env).status).toBe(0);
-    expect(fs.readFileSync(path.join(profileB, 'config.yaml'), 'utf8')).not.toContain('gskills-hook.mjs');
-    expect(fs.readFileSync(path.join(profileA, 'config.yaml'), 'utf8')).toContain('gskills-hook.mjs');
-    expect(readJson(alPathA).approvals.some((a) => a.event === 'pre_llm_call')).toBe(true);
-    expect(readJson(alPathA).approvals.some((a) => a.event === 'post_tool_call')).toBe(false);
   });
 
   test('A(managed)->B->C multi-rebind preserves A deferred cleanup and --config-plan works on flow arrays & symlinks', () => {
@@ -1147,7 +1138,7 @@ describe('Hermes Agent native Tier 1 installer', () => {
     const killed = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: 'verify', GSKILLS_TEST_INTERRUPT_AT: 'start' });
     expect(killed.status, killed.out).not.toBe(0);
     const paths = gskillsPaths(env);
-    expect(readJson(paths.journal)).toMatchObject({ status: 'running', current_step: 'verify' });
+    expect(readJson(paths.unfinished).step).toBe('verify');
     const again = gskills(['sync'], env);
     expect([0, 4, 6], again.out).toContain(again.status);
     expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
@@ -1433,7 +1424,7 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(stDone.gbrain_pins?.['hermes-user']).toBeUndefined();
   });
 
-  test('Pass-3 polish: lift preserves unowned user approvals, gbrain-fallback journals hooks & preserves revocations, rebind tracks per-profile followed_dir, and marker-blocked rollback stays recoverable', () => {
+  test('Pass-3 polish: lift preserves unowned user approvals, gbrain-fallback reports hooks & preserves revocations, and rebind tracks per-profile followed_dir', () => {
     const root = testDir('hermes-pass3-edges');
     const env = hermesEnv(root, { linked: true });
     const paths = gskillsPaths(env);
@@ -1467,7 +1458,7 @@ describe('Hermes Agent native Tier 1 installer', () => {
     };
     // Transition standalone -> gbrain-split: lift MUST NOT revoke the unowned observed approval!
     const gb = new Gbrain(gbBin, env);
-    const linkedRes = installHermes(paths, {
+    installHermes(paths, {
       priorState: priorWithObserved,
       target,
       bun: bunBin,
@@ -1480,35 +1471,7 @@ describe('Hermes Agent native Tier 1 installer', () => {
     const alAfterLift = inspectHermesAllowlist(alFile);
     expect(alAfterLift.approvals.some((a) => a.command === preCmd)).toBe(true);
 
-    // 2. Standalone -> gbrain-split rollback while GBrain marker block exists MUST fail closed (preserving journal)
-    const txWithMarker = {
-      ...linkedRes.tx,
-      mode: 'upgrade',
-      hooks: preStandalone.record.owned.hooks,
-      after: { ...linkedRes.tx.after, gbrain_coexistence: 'gbrain-split' },
-    };
-    fs.writeFileSync(
-      cfgFile,
-      [
-        'skills:',
-        '  external_dirs:',
-        '    - ' + JSON.stringify(paths.skills),
-        '# gbrain:turn-rule:begin',
-        'hooks:',
-        '  pre_llm_call:',
-        '    - command: "GBRAIN_HOOK_LANE=skill-resolver gbrain skills hook user-prompt --harness hermes"',
-        '# gbrain:turn-rule:end',
-        '',
-      ].join('\n'),
-    );
-    expect(() => rollbackHermesStructural(paths, txWithMarker, { env, gb })).toThrow(/GBrain owns hooks|GSKILLS_HERMES_GBRAIN_HOOK_CONFLICT/);
-    // After user removes GBrain marker block, retrying rollback succeeds and restores standalone hooks!
-    fs.writeFileSync(cfgFile, 'skills:\n  external_dirs:\n    - ' + JSON.stringify(paths.skills) + '\n');
-    const rbOk = rollbackHermesStructural(paths, txWithMarker, { env, gb });
-    expect(rbOk.rolledBack).toBe(true);
-    expect(inspectHermesConfig(cfgFile, { hermesHome, env, appDir: paths.app }).hooks.some((h) => h.isGskills)).toBe(true);
-
-    // 3. Profile A -> Profile B rebind when Profile B ALREADY had followedDir pre-existing must NOT claim ownership on B
+    // 2. Profile A -> Profile B rebind when Profile B ALREADY had followedDir pre-existing must NOT claim ownership on B
     const followedDir = path.join(paths.gskills, 'hermes-followed', 'skills');
     fs.mkdirSync(followedDir, { recursive: true });
     const homeB = path.join(env.HOME, '.hermes-b');
@@ -1529,11 +1492,9 @@ describe('Hermes Agent native Tier 1 installer', () => {
     });
     expect(Boolean(rebindRes.record.owned.followed_dir_added)).toBe(false);
     expect(rebindRes.followedYamlDirAdded).toBe(false);
-    // Rolling back A->B rebind must preserve Profile B's pre-existing followedDir!
-    rollbackHermesStructural(paths, rebindRes.tx, { env });
     expect(fs.readFileSync(cfgB, 'utf8')).toContain(followedDir);
 
-    // 4. Legacy gbrain-fallback journals written hooks BEFORE allowlist lock acquisition and rolls back on allowlist failure
+    // 3. Legacy gbrain-fallback reports written hooks BEFORE allowlist lock acquisition and takes them out on allowlist failure
     const homeFb = path.join(env.HOME, '.hermes-fb');
     fs.mkdirSync(homeFb, { recursive: true });
     const cfgFb = path.join(homeFb, 'config.yaml');
@@ -1567,12 +1528,12 @@ describe('Hermes Agent native Tier 1 installer', () => {
         onTxUpdate: (tx) => txLog.push(structuredClone(tx)),
       }),
     ).toThrow(/allowlist|GSKILLS_HERMES_ALLOWLIST_REFUSED/i);
-    // Verify tx was journaled with fallback hooks BEFORE allowlist threw, AND hooks were rolled back from config.yaml
+    // Verify tx was reported with fallback hooks BEFORE allowlist threw, AND hooks were rolled back from config.yaml
     expect(txLog.some((tx) => tx.after?.gbrain_coexistence === 'gbrain-fallback' && (tx.after?.hooks?.length ?? 0) >= 2)).toBe(true);
     expect(inspectHermesConfig(cfgFb, { hermesHome: homeFb, env, appDir: paths.app }).hooks.length).toBe(0);
   });
 
-  test('Red-team fixes: skills.disabled filters resolver-only suggestions/pins/briefs, and followedDir restores on both inline and upgrade rollback', () => {
+  test('Red-team fixes: skills.disabled filters resolver-only suggestions/pins/briefs, and followedDir is put back when a transition fails', () => {
     const root = testDir('hermes-rt-fixes');
     const env = hermesEnv(root);
     const src = makeHermesSource(root, 'skills-v1');
@@ -1628,9 +1589,9 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(ctx).toContain('fixture-since-last-time');
 
     // 2. Native install with followed_dir transitioning to --resolver-only:
-    //    (a) Inline allowlist failure rollback restores BOTH paths.skills and followed_dir with side='none'
-    //    (b) Explicit upgrade rollback (rollbackHermesStructural) restores BOTH paths.skills and followed_dir
-    const root2 = testDir('hermes-rt-followed-rb');
+    //    (a) An allowlist failure puts back BOTH paths.skills and followed_dir with side='none'
+    //    (b) The transition takes BOTH out and says so
+    const root2 = testDir('hermes-rt-followed');
     const env2 = hermesEnv(root2);
     const paths2 = gskillsPaths(env2);
     fs.mkdirSync(paths2.skills, { recursive: true });
@@ -1680,7 +1641,7 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(fs.readFileSync(hCfg, 'utf8')).toContain(paths2.skills);
     expect(fs.readFileSync(hCfg, 'utf8')).toContain(followedDir);
 
-    // (b) Restore valid allowlist, complete transition to --resolver-only, then run explicit upgrade rollback
+    // (b) Restore valid allowlist, complete transition to --resolver-only
     fs.rmSync(hAl, { recursive: true, force: true });
     fs.writeFileSync(hAl, JSON.stringify({ approvals: init.record.owned.approvals }), 'utf8');
     let latestTx = null;
@@ -1701,30 +1662,6 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(fs.readFileSync(hCfg, 'utf8')).not.toContain(followedDir);
     expect(latestTx?.after?.followed_dir_removed).toBe(true);
     expect(latestTx?.after?.followed_dir_removed_value).toBe(followedDir);
-
-    const rb = rollbackHermesStructural(paths2, latestTx, { env: env2 });
-    expect(rb.rolledBack).toBe(true);
-    expect(fs.readFileSync(hCfg, 'utf8')).toContain(paths2.skills);
-    expect(fs.readFileSync(hCfg, 'utf8')).toContain(followedDir);
-
-    // Verify final returned res.tx ALSO retains followed_dir_removed delta (not just incremental onTxUpdate!)
-    const rFinal = installHermes(paths2, {
-      target,
-      bun: bunBin,
-      stateRoot: paths2.gskills,
-      standalone: true,
-      priorState: { harnesses: { hermes: priorRec } },
-      resolverOnly: true,
-      followedDir,
-      followedDirOwned: true,
-      env: env2,
-      hermesBin: hBin,
-    });
-    expect(rFinal.tx.after.followed_dir_removed).toBe(true);
-    expect(rFinal.tx.after.followed_dir_removed_value).toBe(followedDir);
-    const rbFinal = rollbackHermesStructural(paths2, rFinal.tx, { env: env2 });
-    expect(rbFinal.rolledBack).toBe(true);
-    expect(fs.readFileSync(hCfg, 'utf8')).toContain(followedDir);
 
     // 3. post-tool-call reads follow/records.json (not follows.json) to record followed-only Hermes skill activations
     const fp = followPaths(env);
@@ -1768,7 +1705,7 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(fs.readFileSync(cfgPath, 'utf8')).toContain(path.join(env.HOME, '.gskills', 'skills'));
   });
 
-  test('Voices fixes: unreadable config fails closed, shadowed_skills excluded in resolver-only, fast read_file exit, resume deltas/flags, and pending_detach kept when gbrain unavailable', () => {
+  test('Voices fixes: unreadable config fails closed, shadowed_skills excluded in resolver-only, fast read_file exit, deltas/flags of a stopped install, and pending_detach kept when gbrain unavailable', () => {
     const dir = testDir('hermes-voices-fixes');
     const env = hermesEnv(dir, { extraBins: { codex: 'echo codex 1.0.0' } });
     const src = makeHermesSource(dir, 'skills-v1');
@@ -1835,7 +1772,7 @@ describe('Hermes Agent native Tier 1 installer', () => {
     fs.unlinkSync(cfgPath);
     fs.copyFileSync(realCfg, cfgPath);
 
-    // A3 + O3: resuming after YAML removal preserves removedExtInThisRun / removedFollowedInThisRun for rollback
+    // A3 + O3: resuming after YAML removal preserves removedExtInThisRun / removedFollowedInThisRun
     const dir2 = testDir('hermes-voices-resume');
     const env2 = hermesEnv(dir2);
     const paths2 = gskillsPaths(env2);
@@ -1910,13 +1847,9 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(rResumed.tx.after.external_dir_removed_value).toBe(paths2.skills);
     expect(rResumed.tx.after.followed_dir_removed).toBe(true);
     expect(rResumed.tx.after.followed_dir_removed_value).toBe(followedDir2);
-    const rbResumed = rollbackHermesStructural(paths2, rResumed.tx, { env: env2 });
-    expect(rbResumed.rolledBack).toBe(true);
-    expect(fs.readFileSync(hCfg2, 'utf8')).toContain(paths2.skills);
-    expect(fs.readFileSync(hCfg2, 'utf8')).toContain(followedDir2);
 
-    // O5: --resume with explicit --resolver-only after interrupted --no-resolver-only overrides cleanly
-    const dir3 = testDir('hermes-voices-resume-flags');
+    // O5: explicit --resolver-only after an older gskills' interrupted --no-resolver-only overrides cleanly
+    const dir3 = testDir('hermes-voices-again-flags');
     const env3 = hermesEnv(dir3);
     fs.mkdirSync(path.join(env3.HOME, '.gskills'), { recursive: true });
     writeJson(gskillsPaths(env3).journal, {
@@ -1928,7 +1861,7 @@ describe('Hermes Agent native Tier 1 installer', () => {
       steps: [],
       touched: [],
     });
-    const rOv = install(src, ['--resume', '--harness', 'hermes', '--resolver-only', '--yes'], env3);
+    const rOv = install(src, ['--harness', 'hermes', '--resolver-only', '--yes'], env3);
     expect(rOv.status).toBe(0);
     expect(readJson(path.join(env3.HOME, '.gskills', 'state.json')).harnesses.hermes.resolver_only).toBe(true);
 

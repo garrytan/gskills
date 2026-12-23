@@ -33,7 +33,7 @@ Following other people's skills, and later sharing your own, use one set of exit
 
 `gskills mine lint` is read-only and uses `0` when clean or warnings-only (duplicate paragraphs or token budget warnings), `1` when any lint error is found (broken local links, path or symlink escapes, symlink/FIFO refusals, or `load-check` safety refusals), and `2` on usage errors (`GSKILLS_USAGE`).
 
-`gskills follow fetch` and `gskills follow review` use the same codes: fetch exits 0 when every source was checked, 4 when some couldn't be, and the code of the failure when none could; review exits 0 after your yes, 5 after a no and 6 when it needs a terminal. None of these failures touches the install journal, so their fixes never point at `install.mjs --resume` or `--rollback`; a follow that stops part way has a journal of its own (see gskills_follow_incomplete). [Following other people's skills](../../docs/following.md) explains following.
+`gskills follow fetch` and `gskills follow review` use the same codes: fetch exits 0 when every source was checked, 4 when some couldn't be, and the code of the failure when none could; review exits 0 after your yes, 5 after a no and 6 when it needs a terminal. None of these failures touches the install, so their fixes never point at `install.mjs`; a follow that stops part way has a journal of its own (see gskills_follow_incomplete). [Following other people's skills](../../docs/following.md) explains following.
 
 ## Exit codes for skill scripts
 
@@ -50,7 +50,7 @@ Skill CLI scripts built on [lib/skill-cli.mjs](../skill-cli.mjs) use one uniform
 
 Surface-specific carve-outs kept for backward compatibility: installer commands use exit `3` for partial/conflict states such as `GSKILLS_GUARD_PARTIAL` (`lib/install/errors.mjs`), `gskills follow` uses exit `4` for partial and `5` for refused (table above), and `browser-use/scripts/run-task.mjs` uses exit `4` when `--yes` confirmation is required.
 
-Every install writes a journal to `~/.gskills/install-journal.json` before it changes anything. `install.mjs --resume` finishes an install that stopped, and `install.mjs --rollback` (or `gskills rollback`) restores every file the install changed.
+While an install runs, `~/.gskills/install-unfinished.json` says which step it is at. If the install stops, that file stays, and `gskills doctor` says so. Run the same install command again (or `gskills sync`) to finish; running it twice is safe. To go back to an earlier release, install that release ([Going back](../../docs/uninstall.md)).
 
 | Code | Exit | Changes made | Safe retries |
 | --- | --- | --- | --- |
@@ -76,8 +76,6 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_UPGRADE_CONFLICT | 3 | none | 0 |
 | GSKILLS_PLUGIN_EDIT_CONFLICT | 3 | none | 0 |
 | GSKILLS_NOT_INSTALLED | 1 | none | 0 |
-| GSKILLS_ROLLBACK_BLOCKED | 1 | none | 0 |
-| GSKILLS_ROLLBACK_BUSY | 1 | none | 3 |
 | GSKILLS_RESOLVER_CONFIG_INVALID | 2 | none | 0 |
 | GSKILLS_USAGE | 2 | none | 0 |
 | GSKILLS_GUARD_BUSY | 1 | none | 3 |
@@ -235,7 +233,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 
 ## gskills_bun_missing
 
-Bun is not installed, or the copy that was found does not start. gskills and GBrain both run on Bun, and `install.mjs` looks for it on PATH and in `~/.bun/bin` before it changes anything. Fix: `curl -fsSL https://bun.sh/install | bash`, open a new terminal, and run the installer again. If an earlier install stopped part way with `GSKILLS_HOOKS_FAILED` because Bun was missing, `--resume` cannot finish it. Update your gskills checkout, run `node install.mjs --rollback`, install Bun, and run the installer again.
+Bun is not installed, or the copy that was found does not start. gskills and GBrain both run on Bun, and `install.mjs` looks for it on PATH and in `~/.bun/bin` before it changes anything. Fix: `curl -fsSL https://bun.sh/install | bash`, open a new terminal, and run the installer again. That also finishes an earlier install that stopped part way with `GSKILLS_HOOKS_FAILED` because Bun was missing.
 
 ## gskills_gbrain_missing
 
@@ -260,15 +258,15 @@ The live Codex skills directory, symlink targets, or gskills install state chang
 
 ## gskills_migrate_failed
 
-A Codex symlink migration stopped partway while moving symlinks or running the install step and rolled back automatically. Every moved symlink and prior gskills state file was restored to its previous working set with zero partial state. Inspect the underlying cause in the error message and retry after fixing it.
+A Codex symlink migration stopped partway while moving symlinks or running the install step. Every moved symlink is back where it was. If the install step had begun, gskills' own files may be half updated: fix the cause named in the error message, then run the same command again.
 
 ## gskills_openclaw_not_found
 
-Fix: run the installer as the user the OpenClaw gateway runs as, with its `openclaw` command on PATH and the same `OPENCLAW_STATE_DIR` (or `OPENCLAW_HOME`, `OPENCLAW_PROFILE`) the gateway uses. `--harness openclaw` stops here, changing nothing, when `openclaw --version` doesn't answer or when OpenClaw's state folder (`OPENCLAW_STATE_DIR`, else `~/.openclaw`) doesn't exist, because then this is not the gateway's OpenClaw setup. On an OpenClaw home, `gskills uninstall` and `gskills rollback --force` also stop here, changing nothing, when `openclaw config get agents --json` doesn't answer, because they need OpenClaw to say where its agents' workspaces are; a plain `gskills rollback` checks the folders recorded at install and the workspaces OpenClaw's config file names instead, and stops here too when that file isn't plain JSON.
+Fix: run the installer as the user the OpenClaw gateway runs as, with its `openclaw` command on PATH and the same `OPENCLAW_STATE_DIR` (or `OPENCLAW_HOME`, `OPENCLAW_PROFILE`) the gateway uses. `--harness openclaw` stops here, changing nothing, when `openclaw --version` doesn't answer or when OpenClaw's state folder (`OPENCLAW_STATE_DIR`, else `~/.openclaw`) doesn't exist, because then this is not the gateway's OpenClaw setup. On an OpenClaw home, `gskills uninstall` also stops here, changing nothing, when `openclaw config get agents --json` doesn't answer, because it needs OpenClaw to say where its agents' workspaces are.
 
 ## gskills_openclaw_plugin_install_failed
 
-Staging, linking, enabling, inspecting, or self-testing the `gskills-skill-resolver` OpenClaw plugin failed (including CLI timeout, non-zero exit, `plugins.load.paths` drift, self-test failure, or an unverifiable existing registration when OpenClaw config, plugin manifests, or CLI inspection cannot confirm ownership). Clean OpenClaw CLI `not_found` responses on leftover config entries are treated as absent rather than blocking preflight; CLI timeouts during ownership verification fail closed with `side: none` and `retries: 2`. On an install-step timeout, the side effect is marked `unknown` and you can re-run `install.mjs --resume` to reconcile or `install.mjs --rollback` to restore.
+Staging, linking, enabling, inspecting, or self-testing the `gskills-skill-resolver` OpenClaw plugin failed (including CLI timeout, non-zero exit, `plugins.load.paths` drift, self-test failure, or an unverifiable existing registration when OpenClaw config, plugin manifests, or CLI inspection cannot confirm ownership). Clean OpenClaw CLI `not_found` responses on leftover config entries are treated as absent rather than blocking preflight; CLI timeouts during ownership verification fail closed with `side: none` and `retries: 2`. On an install-step timeout, the side effect is marked `unknown` and run the same install command again to finish.
 
 ## gskills_openclaw_plugin_denied
 
@@ -292,15 +290,15 @@ Fix: run the command the error gives for each agent, as the gateway's user, then
 
 ## gskills_openclaw_config_write_failed
 
-Fix: `install.mjs --resume` after an install, or the same `gskills uninstall` or `gskills rollback` again. OpenClaw loads gskills from one entry in its `skills.load.extraDirs` setting, and gskills changes that setting only through OpenClaw's own `openclaw config` command, adding or removing its own folder and nothing else. Each `openclaw config set` it runs applies only if the list is still what gskills just read, so a change someone else made in between makes the command stop instead of overwriting it. When gskills' folder is the one entry left, a rollback or uninstall leaves the list empty instead of removing the setting, because OpenClaw removes a setting without that check. A rollback or uninstall needs `openclaw` to answer for this, so it stops here while OpenClaw is not on PATH. The error names the command that failed and what OpenClaw said. An install that stops here has already copied the skills (changes made: partial), and OpenClaw doesn't load them until `--resume` adds the folder. An uninstall or rollback that stops here has changed nothing. To see the change without making it, run the installer with `--config-plan`.
+Fix: the same install command, or the same `gskills uninstall`, again. OpenClaw loads gskills from one entry in its `skills.load.extraDirs` setting, and gskills changes that setting only through OpenClaw's own `openclaw config` command, adding or removing its own folder and nothing else. Each `openclaw config set` it runs applies only if the list is still what gskills just read, so a change someone else made in between makes the command stop instead of overwriting it. When gskills' folder is the one entry left, an uninstall leaves the list empty instead of removing the setting, because OpenClaw removes a setting without that check. An uninstall needs `openclaw` to answer for this, so it stops here while OpenClaw is not on PATH. The error names the command that failed and what OpenClaw said. An install that stops here has already copied the skills (changes made: partial), and OpenClaw doesn't load them until the next run adds the folder. An uninstall that stops here has changed nothing. To see the change without making it, run the installer with `--config-plan`.
 
 ## gskills_openclaw_index_pending
 
-Fix: `install.mjs --resume`, or run `gbrain setup openclaw --skills-index-only` yourself as the gateway's user, with its `GBRAIN_HOME`. When GBrain's OpenClaw skill resolver is installed, the install ends by asking GBrain to rebuild the resolver's index, so the resolver can suggest the skills OpenClaw now loads from gskills' folder. That rebuild failed; the error shows what GBrain said. A rollback or uninstall runs the same rebuild only when this shell's `GBRAIN_HOME` is the one the resolver reads, and otherwise prints the command to run with the resolver's `GBRAIN_HOME`. OpenClaw already loads the skills, and only the resolver's suggestions are behind. The installer never restarts the gateway and never turns the resolver on or off. `gskills status` says whether the index holds, by name, exactly the skills in gskills' folder; it does not compare their text. On a host with the resolver installed, gskills needs GBrain 0.60.774.0 or later, the first release whose resolver indexes `skills.load.extraDirs`; an older GBrain stops the install before it changes anything, with `GSKILLS_GBRAIN_TOO_OLD`.
+Fix: the same install command again, or run `gbrain setup openclaw --skills-index-only` yourself as the gateway's user, with its `GBRAIN_HOME`. When GBrain's OpenClaw skill resolver is installed, the install ends by asking GBrain to rebuild the resolver's index, so the resolver can suggest the skills OpenClaw now loads from gskills' folder. That rebuild failed; the error shows what GBrain said. An uninstall runs the same rebuild only when this shell's `GBRAIN_HOME` is the one the resolver reads, and otherwise prints the command to run with the resolver's `GBRAIN_HOME`. OpenClaw already loads the skills, and only the resolver's suggestions are behind. The installer never restarts the gateway and never turns the resolver on or off. `gskills status` says whether the index holds, by name, exactly the skills in gskills' folder; it does not compare their text. On a host with the resolver installed, gskills needs GBrain 0.60.774.0 or later, the first release whose resolver indexes `skills.load.extraDirs`; an older GBrain stops the install before it changes anything, with `GSKILLS_GBRAIN_TOO_OLD`.
 
 ## gskills_plugin_install_failed
 
-Claude Code, Grok Build, or Muse Code did not install, validate, update, or enable its local gskills plugin (`gsk@gsk-local` on Claude Code; local `gsk` plugin on Grok Build and Muse Code). Run the host CLI command shown in the fix line to see its own message, then `install.mjs --resume`.
+Claude Code, Grok Build, or Muse Code did not install, validate, update, or enable its local gskills plugin (`gsk@gsk-local` on Claude Code; local `gsk` plugin on Grok Build and Muse Code). Run the host CLI command shown in the fix line to see its own message, then run the same install command again.
 
 ## gskills_plugin_conflict
 
@@ -308,13 +306,13 @@ Grok Build or Muse Code already has a `gsk` plugin—or OpenClaw already has a `
 
 ## gskills_resolver_setup_failed
 
-`gbrain setup <harness> --skill-loading resolve` did not turn GBrain's skill resolver on. Run the same command with `--dry-run` to see GBrain's reason, fix it, then `install.mjs --resume`.
+`gbrain setup <harness> --skill-loading resolve` did not turn GBrain's skill resolver on. Run the same command with `--dry-run` to see GBrain's reason, fix it, then run the same install command again.
 
 ## gskills_pins_failed
 
 GBrain refused one of the level's pinned skills, usually because its catalog has not been built yet. Run `gskills level <n>` again after `gbrain setup <harness> --skill-loading resolve`.
 
-On OpenClaw the pins go into each agent's catalog with `gbrain skills pin add <skill> --catalog openclaw-<agent> --class owner` (with `--brief` for the session-start skills), after the install has refreshed GBrain's index, and a failure there can leave some agents pinned and others not. gskills records each pin as it lands, so `install.mjs --resume`, or the same `gskills level <n>` again, picks up where it stopped. A pin also stops at GBrain's limit of 64 per catalog: take out a pin you no longer need, then run it again.
+On OpenClaw the pins go into each agent's catalog with `gbrain skills pin add <skill> --catalog openclaw-<agent> --class owner` (with `--brief` for the session-start skills), after the install has refreshed GBrain's index, and a failure there can leave some agents pinned and others not. gskills records each pin as it lands, so the same install command, or the same `gskills level <n>`, run again, picks up where it stopped. A pin also stops at GBrain's limit of 64 per catalog: take out a pin you no longer need, then run it again.
 
 ## gskills_hermes_config_refused
 
@@ -350,7 +348,7 @@ Passive `gskills doctor` checks found an issue in the installed Hermes Agent con
 
 ## gskills_hooks_failed
 
-gskills could not add its own hooks: the harness's settings file is not valid JSON, or Codex already trusts a different hook at the same place. Fix the file named in the message, then `install.mjs --resume`.
+gskills could not add its own hooks: the harness's settings file is not valid JSON, or Codex already trusts a different hook at the same place. Fix the file named in the message, then run the same install command again.
 
 ## gskills_level_invalid
 
@@ -360,7 +358,7 @@ Levels are 0, 1, 2 and 3. Nothing was changed. On a harness where gskills hasn't
 
 ## gskills_partial_install
 
-An earlier install or rollback stopped before it finished, the install journal at `~/.gskills/install-journal.json` is unreadable or invalid, or an install check found a skill installed twice. For an interrupted install, run `install.mjs --resume` to finish it or `gskills rollback` (`install.mjs --rollback`) to undo it. For an interrupted rollback (`rollback_in_progress`), re-run `gskills rollback` (do not run `--resume`). When rollback reports manual host operations (`rollback_incomplete`), run the printed host commands and finish with repeatable `gskills rollback --host-steps-done <op-id>`. When the journal itself is corrupt or not a regular file (`untrusted`), inspect it or move it aside with `gskills rollback --quarantine-journal --yes` (permanently clearing undo history). Automatic session saves skip writes while the journal is unsettled, while explicit `gskills mine save` on OpenClaw still captures host-only skills (`side_effects: partial`) when the journal blocks installed-skill saves.
+The last install stopped before it finished (`~/.gskills/install-unfinished.json`, or an older gskills' `install-journal.json`, says at which step), a folder kept changing while the install tried to replace it, or an install check found a skill installed twice. Run the same install command again, or `gskills sync`: it starts over, keeps your edits and finishes. Until then `gskills uninstall` stops too, and `--force` uninstalls anyway. Automatic session saves wait for a finished install, while explicit `gskills mine save` on OpenClaw still captures host-only skills (`side_effects: partial`).
 
 ## gskills_upgrade_conflict
 
@@ -374,23 +372,9 @@ You edited the same skill in `~/.gskills/skills/<skill>` and in a plugin host's 
 
 There is no gskills install for this user yet. Run `install.mjs` from a gskills checkout. `gskills uninstall` gives it when the `gskills` command exists but its folder doesn't: if you set `GSKILLS_HOME` when you installed, set it again and rerun. `gskills add` and `gskills remove` give it when the chosen gskills home has no copy of gskills of its own: run `install.mjs` with that `GSKILLS_HOME` to repair it, then the same command again.
 
-## gskills_rollback_blocked
-
-Some files changed after gskills last wrote them, so restoring them would lose those changes. The message lists them, and nothing is restored. That covers a change made after an install finished, and a change made to a file gskills had already written in an install that then stopped part way. When one of the files is Claude Code's `settings.json` holding gskills' ask-first rules, the fix offers `gskills guard off` first: it takes out only gskills' rules and keeps everything else in the file. Otherwise `--force` restores the listed files anyway. A `gskills guard` write after an install moves the journal's record of that file along only when the file still held exactly what the install left, so a guard change of its own never blocks a rollback, and a guard change on top of your own edit never hides that edit from it.
-
-When the install merged a new release into skills you edited, a rollback puts each back as it was before the install, as a new version in your history in `~/.gskills/mine`, with the version its edit started from. If you saved a version of such a skill after the install, or changed its folder inside `~/.gskills/mine` by hand without committing, the rollback stops and names them (`<commit> <subject>`), since it would put the version from before the merge over them. `gskills rollback --force` rolls back anyway: the later versions stay in your history (`gskills mine log <skill>`), so nothing is lost. If that history is gone (or git is), the rollback stops too, and `--force` puts the installed files back and leaves the history as it is.
-
-On OpenClaw a rollback also stops, changing nothing, when OpenClaw's `skills.load.extraDirs` names gskills' folder in a way the install didn't write or print, so gskills can't tell who added that entry; the fix line gives the command that takes it out. When a rollback removes gskills' folder and the list still names it because the entry was there before the install, the rollback finishes and prints the command that takes that entry out. For linked-plugin rollback or detach, gskills verifies `gskills-skill-resolver` ownership across `plugins.installs`, `plugins.load.paths`, `extensions/`, and `openclaw plugins inspect`; when a separate plugin owns that id or ownership cannot be verified (for example, unreadable manifests or a CLI timeout, which is retryable with `retries: 2`), non-forced rollback stops without modifying or uninstalling it and never recommends uninstalling the separate plugin.
-
-For `skill-index/<catalog>` directories, rollback ignores ephemeral regular markers (`stat-check`, `stale.stamp`, `build.log`, and their temp files) and allows verified resolver-generated index rebuilds for the catalog's recorded `source.kind` while protecting `source.json` byte-for-byte. Tampered `source.json`, user-edited or unexpected files, symlinks, or invalid index artifacts still fail closed with `GSKILLS_ROLLBACK_BLOCKED`. Whenever any required backup is missing or unreadable, rollback fails closed without suggesting `--force`.
-
-## gskills_rollback_busy
-
-A skill-index catalog's `O_EXCL` build lease (`skill-index/<catalog>/lock`) stayed held by another process (or the catalog directory was concurrently removed/replaced) past rollback's bounded wait. Wait for the active catalog index build to finish and re-run `gskills rollback` (`retries: 3`). If the failure occurs before `P1`, nothing was changed (`side: none`); if it occurs mid-rollback at `P3`, earlier rollback steps stay recorded in the install journal (`side: partial`) and re-running `gskills rollback` (never `--resume`) finishes cleanly.
-
 ## gskills_usage
 
-An unknown option, command or set name, or a request the installer refuses before changing anything: removing the default set, or writing into a `~/.gskills/config` or `~/.gskills/skills` folder that is a symbolic link (a rollback could not put back what it replaced or removed there; make it a plain folder, or for settings point `GSKILLS_MODELS_FILE` at your own roster). On an OpenClaw home it is also the refusal when this shell's OpenClaw settings point at another OpenClaw setup than the one recorded at install, when a link on the recorded state folder now leads elsewhere, when the `diffs` folder in the gskills home is a symbolic link, or when the `gskills` command or a path a rollback would restore sits inside one of OpenClaw's folders. From `gskills guard` it is the refusal of a target gskills doesn't take, before anything is written: a server's tool (`mcp__<server>__<tool>` or `<server>/<tool>`), since on Claude Code one rule covers a tool name on every server; a Codex target (`codex:<server>/<tool>`) when gskills isn't installed for Codex, when `config.toml` defines no server by that name, or, for `allow` and `reset`, when gskills doesn't guard that tool on that server; a name that isn't an MCP tool name; and, for `allow` and `reset`, a tool gskills doesn't guard (`gskills guard` lists them; `gskills guard lock <tool>` adds one). It is also what you get when another gskills command that changes the install (an install, add, remove, rollback, level, guard or uninstall) is already running: one runs at a time, guarded by `~/.gskills/install.lock`. Wait for it to finish; if none is running, delete that file. `install.mjs --help`, `gskills help` and `gskills sets` list what exists.
+An unknown option, command or set name, or a request the installer refuses before changing anything: removing the default set, or writing into a `~/.gskills/config` or `~/.gskills/skills` folder that is a symbolic link (gskills does not write through links; make it a plain folder, or for settings point `GSKILLS_MODELS_FILE` at your own roster). On an OpenClaw home it is also the refusal when this shell's OpenClaw settings point at another OpenClaw setup than the one recorded at install, when a link on the recorded state folder now leads elsewhere, when the `diffs` folder in the gskills home is a symbolic link, or when the `gskills` command sits inside one of OpenClaw's folders. From `gskills guard` it is the refusal of a target gskills doesn't take, before anything is written: a server's tool (`mcp__<server>__<tool>` or `<server>/<tool>`), since on Claude Code one rule covers a tool name on every server; a Codex target (`codex:<server>/<tool>`) when gskills isn't installed for Codex, when `config.toml` defines no server by that name, or, for `allow` and `reset`, when gskills doesn't guard that tool on that server; a name that isn't an MCP tool name; and, for `allow` and `reset`, a tool gskills doesn't guard (`gskills guard` lists them; `gskills guard lock <tool>` adds one). It is also what you get when another gskills command that changes the install (an install, add, remove, level, guard or uninstall) is already running: one runs at a time, guarded by `~/.gskills/install.lock`. Wait for it to finish; if none is running, delete that file. `install.mjs --help`, `gskills help` and `gskills sets` list what exists.
 
 ## gskills_guard_busy
 
@@ -402,7 +386,7 @@ The resolver's applicability configuration in `~/.gskills/config.json` (or `GSKI
 
 ## gskills_guard_partial
 
-The level or the install you asked for is done, and the guard isn't fully written: the context names each harness and what happened there (`busy`, or `refused` for a settings file gskills won't write, such as a symbolic link, a file that isn't valid JSON or a `permissions.ask` that isn't a list). Fix what it names, then run `gskills guard sync`; `gskills guard sync --check` shows what it would change without writing. A rollback isn't needed and doesn't help here. From `gskills guard` itself, a refused file exits 1 with this code. For Codex the context gives the code of what happened there, one of the four below.
+The level or the install you asked for is done, and the guard isn't fully written: the context names each harness and what happened there (`busy`, or `refused` for a settings file gskills won't write, such as a symbolic link, a file that isn't valid JSON or a `permissions.ask` that isn't a list). Fix what it names, then run `gskills guard sync`; `gskills guard sync --check` shows what it would change without writing. From `gskills guard` itself, a refused file exits 1 with this code. For Codex the context gives the code of what happened there, one of the four below.
 
 ## gskills_guard_codex_refused
 
@@ -565,7 +549,7 @@ GBrain reads Codex skills from at most 32 folders (`skills.resolver.per_harness.
 
 ## gskills_follow_drift
 
-You edited a copy of a followed skill (in `~/.gskills/followed/skills/<name>`, `~/.gskills/follow/claude-marketplace/plugins/<plugin>` or Claude Code's cached copy of that plugin), the command would replace it (an unfollow, a new version, `--replace-source`, `--undo`, a rollback, or a follow change that takes a held-out source's copy out of Codex), and gskills could not save the edit to your history first. Normally it saves each edited copy as a followed-edit in `~/.gskills/mine`, kept on this machine only, and goes on; this code means that save failed, for example because `~/.gskills/mine` is a link or git is missing, so nothing was changed. The message names each edited copy, its place and why it wasn't saved, and lists any other edits that were saved. Copy your edit somewhere safe with the `cp -R` command in the fix, fix what stopped the save, then run the same command again.
+You edited a copy of a followed skill (in `~/.gskills/followed/skills/<name>`, `~/.gskills/follow/claude-marketplace/plugins/<plugin>` or Claude Code's cached copy of that plugin), the command would replace it (an unfollow, a new version, `--replace-source`, `--undo`, or a follow change that takes a held-out source's copy out of Codex), and gskills could not save the edit to your history first. Normally it saves each edited copy as a followed-edit in `~/.gskills/mine`, kept on this machine only, and goes on; this code means that save failed, for example because `~/.gskills/mine` is a link or git is missing, so nothing was changed. The message names each edited copy, its place and why it wasn't saved, and lists any other edits that were saved. Copy your edit somewhere safe with the `cp -R` command in the fix, fix what stopped the save, then run the same command again.
 
 ## gskills_follow_path_escape
 
@@ -577,7 +561,7 @@ Files a skill references outside its own folder are copied beside it, at the sam
 
 ## gskills_follow_incomplete
 
-A follow, unfollow, `--undo` or rollback of a followed source stopped part way: Claude Code didn't install the plugin, GBrain didn't rebuild its catalog, or the machine stopped. Each change keeps a journal of its own in `~/.gskills/follow/journal/<review id>.json` and never touches the install journal, so the installer's own resume and rollback don't apply. `gskills follow status <review id>` shows which steps finished, changing nothing. `gskills follow --resume <review id>` finishes the change, and `gskills follow --undo <review id>` puts back what was there before. Both are safe to run more than once, and both refuse once a later change of the same source has finished. gskills' own plugin and skills are not touched.
+A follow, unfollow or `--undo` of a followed source stopped part way: Claude Code didn't install the plugin, GBrain didn't rebuild its catalog, or the machine stopped. Each change keeps a journal of its own in `~/.gskills/follow/journal/<review id>.json` and is separate from the install. `gskills follow status <review id>` shows which steps finished, changing nothing. `gskills follow --resume <review id>` finishes the change, and `gskills follow --undo <review id>` puts back what was there before. Both are safe to run more than once, and both refuse once a later change of the same source has finished. gskills' own plugin and skills are not touched.
 
 ## gskills_follow_safety_blocked
 
@@ -593,7 +577,7 @@ After gskills itself was updated, it checked every followed skill again, offline
 
 ## gskills_unexpected
 
-The installer hit an error it does not have a name for. For commands that change the install, the trace file under `~/.gskills/traces/` has the scrubbed details, and `install.mjs --rollback` restores every file the journal recorded. Read-only commands (`gskills doctor`, `status`, `sets`, `updates`, `check`, `skills resolve`, `skills tree`, read-only `guard`/`mine`/`follow`/`origin` subcommands, and `--dry-run` previews) never write a trace file or change anything on disk: they report `Changes made: none`, print scrubbed inline details (without suggesting `--rollback` or `--resume`), and can be reported as a bug if they keep failing.
+The installer hit an error it does not have a name for. For commands that change the install, the trace file under `~/.gskills/traces/` has the scrubbed details, and running the same command again is safe. Read-only commands (`gskills doctor`, `status`, `sets`, `updates`, `check`, `skills resolve`, `skills tree`, read-only `guard`/`mine`/`follow`/`origin` subcommands, and `--dry-run` previews) never write a trace file or change anything on disk: they report `Changes made: none`, print scrubbed inline details and can be reported as a bug if they keep failing.
 
 ## gskills_release_manifest_mismatch
 
@@ -627,7 +611,7 @@ The release is not the one it should be, so none of its code ran and nothing was
 - `manifest commit` or `manifest tag`: the manifest names another commit or tag, which is what a tag moved after the release shows.
 - `release files`: a file in the commit differs from the manifest, or is missing from it.
 
-Do not install it. Check the release notes and the origin. On `--resume`, it means the release changed after the install began; `install.mjs --rollback` undoes the part that ran.
+Do not install it. Check the release notes and the origin.
 
 ## gskills_release_no_manifest
 
@@ -763,7 +747,7 @@ The selected skill catalog's `index.bin` failed binary integrity checks (bad mag
 
 ## gskills_mine_host_rolled_back
 
-The OpenClaw home was rolled back to a gskills release without OpenClaw host capture, so its saved launcher at `$GSKILLS_HOME/bin/gskills-mine-save` was replaced with a self-contained stub that stops scheduled saves loudly. Exits `1` and prints the crontab and systemd removal commands plus how to upgrade to a supported release.
+The OpenClaw home went back, with an older gskills, to a release without OpenClaw host capture, so its saved launcher at `$GSKILLS_HOME/bin/gskills-mine-save` was replaced with a self-contained stub that stops scheduled saves loudly. Exits `1` and prints the crontab and systemd removal commands plus how to upgrade to a supported release.
 
 ## gskills_mine_host_live_changed
 
@@ -775,7 +759,7 @@ The operator-run OpenClaw host put-back or undo script failed partway (for examp
 
 ## gskills_compose_not_found
 
-`gskills skills resolve` or `gskills skills tree` could not find the requested skill slug or skills folder. Nothing was changed (both commands are read-only and never touch the install journal). When the requested slug is a known skill in the catalog, the error names the active harness/catalog, install profile, and exact recovery command (`gskills skills on <slug>`, `gskills add <set> --yes`, `gskills link-brain --yes`, or `install.mjs --harness grok-bot --with-brain` on Grok Bot-only installs); for unknown slugs, run `gskills sets --skills` or pass `--dir <skills-folder>`.
+`gskills skills resolve` or `gskills skills tree` could not find the requested skill slug or skills folder. Nothing was changed (both commands are read-only). When the requested slug is a known skill in the catalog, the error names the active harness/catalog, install profile, and exact recovery command (`gskills skills on <slug>`, `gskills add <set> --yes`, `gskills link-brain --yes`, or `install.mjs --harness grok-bot --with-brain` on Grok Bot-only installs); for unknown slugs, run `gskills sets --skills` or pass `--dir <skills-folder>`.
 
 ## gskills_metadata_unreadable
 
@@ -783,7 +767,7 @@ A read-only availability, sets, or inspection command (`gskills sets`, `gskills 
 
 ## gskills_resolver_inspect_failed
 
-`gskills skills resolve` or `gskills skills tree` could not read the requested local catalog index or evaluate the offline query. Nothing was changed (both commands are read-only and never suggest rollback). Rebuild the catalog index with `gskills skills index build --catalog <name>` or pass `--dir <skills-folder>` to inspect local skills via a temporary local view.
+`gskills skills resolve` or `gskills skills tree` could not read the requested local catalog index or evaluate the offline query. Nothing was changed (both commands are read-only). Rebuild the catalog index with `gskills skills index build --catalog <name>` or pass `--dir <skills-folder>` to inspect local skills via a temporary local view.
 
 ## gskills_origin_stale
 
@@ -799,11 +783,11 @@ The prior installation came from a git checkout with uncommitted changes, so una
 
 ## gskills_sync_runtime_swap_failed
 
-Swapping the `~/.gskills/app` generation symlink failed. The prior generation directory remains intact under `~/.gskills/app-generations/`. Inspect `gskills status` or run `gskills rollback`.
+Swapping the `~/.gskills/app` generation symlink failed. The prior generation directory remains intact under `~/.gskills/app-generations/`. Inspect `gskills status`, then run the same command again.
 
 ## gskills_sync_reexec_failed
 
-The verified child `install.mjs` spawned for a runtime upgrade exited non-zero. Inspect the stderr tail and trace file path printed in the error, check `gskills status`, and run `gskills rollback` if the install stopped partway.
+The verified child `install.mjs` spawned for a runtime upgrade exited non-zero. Inspect the stderr tail and trace file path printed in the error, check `gskills status`, then run `gskills sync` again: it finishes an install that stopped partway.
 
 ## gskills_sync_dispatch_failed
 
@@ -940,7 +924,7 @@ A harness settings file (such as Gemini CLI's `settings.json`) could not be pars
 
 ## gskills_reconcile_stale
 
-The installed runtime (`~/.gskills/app`), release manifest, or install journal changed while `gskills reconcile status` was scanning, so the scan could not verify a consistent snapshot. **Fix:** wait for the concurrent install or update to finish, then re-run `gskills reconcile status`. **Recovery:** nothing was changed; this command only reads. **Retries:** safe to retry once unchanged (`retries_safe: 1`).
+The installed runtime (`~/.gskills/app`), release manifest, or the note of an unfinished install changed while `gskills reconcile status` was scanning, so the scan could not verify a consistent snapshot. **Fix:** wait for the concurrent install or update to finish, then re-run `gskills reconcile status`. **Recovery:** nothing was changed; this command only reads. **Retries:** safe to retry once unchanged (`retries_safe: 1`).
 
 ## gskills_reconcile_unexpected
 
@@ -948,7 +932,7 @@ The installed runtime (`~/.gskills/app`), release manifest, or install journal c
 
 ## gskills_propose_base_unverified
 
-`gskills propose` refused because the install failed 5-point coherence verification or verified upstream `app/skills/<slug>` did not match the sealed release manifest. **Fix:** follow the printed recovery command (for example `gskills rollback --dry-run`, `gskills doctor`, or re-running `install.mjs` from a checkout or release tarball), then re-run `gskills propose`. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+`gskills propose` refused because the install failed 5-point coherence verification or verified upstream `app/skills/<slug>` did not match the sealed release manifest. **Fix:** follow the printed recovery command (for example `gskills doctor` or re-running `install.mjs` from a checkout or release tarball), then re-run `gskills propose`. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
 
 ## gskills_propose_kept_local
 
@@ -1008,11 +992,11 @@ The installed runtime (`~/.gskills/app`), release manifest, or install journal c
 
 ## gskills_lesson_privacy_blocked
 
-`gskills lesson vet` refused because the outbound firewall, extracted `--repo` symbol scan, or `0600` redaction denylist matched source-repo identifiers, routes, tables, env vars, internal hosts, credentials, hidden/bidi Unicode, or sensitive filenames, or because a configured denylist file was symlinked, had permissions looser than `0600`, or could not be decoded as UTF-8. Matched values and sensitive filenames (`[redacted-file-#N]`) are never echoed. **Fix:** remove or generalize the flagged lines/filenames (or `chmod 600` the denylist file when prompted) and retry. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+`gskills lesson vet` refused because the outbound firewall, the `--repo` hostname check, or the `0600` redaction denylist matched a private network hostname from the source repository, a term on your list, credentials, hidden/bidi Unicode, or sensitive filenames, or because a configured denylist file was symlinked, had permissions looser than `0600`, or could not be decoded as UTF-8. Matched values and sensitive filenames (`[redacted-file-#N]`) are never echoed. **Fix:** remove or generalize the flagged lines/filenames (or `chmod 600` the denylist file when prompted) and retry. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
 
 ## gskills_lesson_denylist_missing
 
-`gskills lesson vet` refused because the mandatory `--repo <project-root>` source repository was omitted, missing, symlinked, empty, or unreadable, or because an explicitly passed `--denylist <file>` was missing. `gskills lesson vet` never fails open without source-repo symbol extraction. **Fix:** pass `--repo <project-root>` pointing at a readable non-symlink source repository (and verify any `--denylist` path exists as a regular `0600` file) and retry. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+`gskills lesson vet` refused because the mandatory `--repo <project-root>` source repository was omitted, missing, symlinked, empty, or unreadable, or because an explicitly passed `--denylist <file>` was missing. `gskills lesson vet` never runs without reading the source repository. It doesn't look for ordinary domains, or for project, table, route, function or environment variable names, so replace those yourself first. **Fix:** pass `--repo <project-root>` pointing at a readable non-symlink source repository (and verify any `--denylist` path exists as a regular `0600` file) and retry. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
 
 ## gskills_lesson_schema_invalid
 

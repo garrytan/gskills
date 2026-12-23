@@ -135,7 +135,6 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(applied.status).toBe('applied');
     expect(applied.adopted).toHaveLength(54);
     expect(fs.existsSync(path.join(applied.backup_dir, 'manifest.json'))).toBe(true);
-    expect(fs.existsSync(path.join(applied.backup_dir, 'prior-state', 'state.json'))).toBe(true);
     const backupManifest = readJson(path.join(applied.backup_dir, 'manifest.json'));
     expect(backupManifest.status).toBe('committed');
     expect(backupManifest.symlinks).toHaveLength(54);
@@ -332,13 +331,13 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(postEditByName.get(names[0]).reasons).toContain('managed_local_edit_against_recorded_base');
   });
 
-  test('5. failed mid-migration rolls back cleanly and leaves Codex using exact previous working set', async () => {
-    const { root, env, paths } = makeCodexMachine('mig-rollback');
+  test('5. a failed migration leaves Codex using its exact previous working set, and applying it again finishes', async () => {
+    const { root, env, paths } = makeCodexMachine('mig-failed');
     const names = standaloneSkillNames().slice(0, 12);
     const codexSkills = path.join(paths.codex, 'skills');
     const { records } = seedLegacyPackSymlinks(root, codexSkills, names, { variant: 'different' });
 
-    // Start from an existing partial install (75 managed, 12 skipped) so rollback must restore prior state too.
+    // Start from an existing partial install (75 managed, 12 skipped).
     expect(install(REPO, ['--yes', '--harness', 'codex', '--standalone'], env).status).toBe(0);
     const priorStateRaw = fs.readFileSync(paths.state, 'utf8');
     const priorReceiptRaw = fs.readFileSync(paths.receipt, 'utf8');
@@ -392,11 +391,16 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
       expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
       expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
     }
-    expect(fs.readFileSync(paths.state, 'utf8')).toBe(priorStateRaw);
-    expect(fs.readFileSync(paths.receipt, 'utf8')).toBe(priorReceiptRaw);
     expect(fs.existsSync(path.join(paths.gskills, 'migrations'))).toBe(false);
-    for (const n of names) {
-      expect(fs.existsSync(path.join(paths.skills, n))).toBe(false);
+    assertTargetsUntouched(records);
+
+    const again = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], env);
+    expect(again.status, again.out).toBe(0);
+    const applied = install(REPO, ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', parseLastJson(again.stdout).codex_migration.plan_token, '--standalone', '--yes'], env);
+    expect(applied.status, applied.out).toBe(0);
+    for (const r of records) {
+      expect(fs.existsSync(r.linkPath)).toBe(false);
+      expect(fs.existsSync(path.join(paths.skills, r.name, 'SKILL.md'))).toBe(true);
     }
     assertTargetsUntouched(records);
   });
@@ -786,7 +790,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(restoredStatus.status).toBe('ok');
   });
 
-  test('10. regression guards: --migrate-codex apply --dry-run is rejected, co-installed harnesses & printed apply command preserve all harnesses, and partial rollback keeps active journal', async () => {
+  test('10. regression guards: --migrate-codex apply --dry-run is rejected, co-installed harnesses & printed apply command preserve all harnesses, and a folder made in a moved link\'s place is kept', async () => {
     const { root, env, paths } = makeCodexMachine('mig-dryrun-coinstall', {
       extraShims: {
         claude: 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs')) + ' "$@"',
@@ -832,8 +836,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     }
     assertTargetsUntouched(records);
 
-    // Printed Apply command from preview MUST preserve co-installed harnesses (and sets/quoted paths),
-    // and post-migration state.json is stamped inside the install journal so gskills rollback never refuses.
+    // Printed Apply command from preview MUST preserve co-installed harnesses (and sets/quoted paths).
     const co2 = makeCodexMachine('mig-printed-apply', {
       extraShims: {
         claude: 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs')) + ' "$@"',
@@ -857,39 +860,6 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
       expect(fs.existsSync(path.join(co2.paths.codex, 'skills', n))).toBe(false);
     }
 
-    // Partial rollback guard: if journal rollback throws during mid-migration failure,
-    // keep the active install journal and state intact (side='partial') and still restore Codex symlinks.
-    const prb = makeCodexMachine('mig-partial-rb');
-    const names3 = standaloneSkillNames().slice(0, 3);
-    const prbLinks = seedLegacyPackSymlinks(prb.root, path.join(prb.paths.codex, 'skills'), names3, { variant: 'different' }).records;
-    const prbPrev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], prb.env);
-    expect(prbPrev.status, prbPrev.out).toBe(0);
-    const prbToken = parseLastJson(prbPrev.stdout).codex_migration.plan_token;
-    const prbRc = await installApi(
-      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', prbToken, '--standalone', '--yes', '--json'],
-      {
-        srcDir: REPO,
-        env: prb.env,
-        log: () => {},
-        migrateHooks: {
-          afterInstall: () => { throw new Error('injected post-install boom'); },
-          beforeRollback: () => { throw new Error('injected journal rollback failure'); },
-        },
-      },
-    );
-    expect(prbRc).toBe(1);
-    const migDirs = fs.readdirSync(path.join(prb.paths.gskills, 'migrations'));
-    expect(migDirs).toHaveLength(1);
-    const migManifest = readJson(path.join(prb.paths.gskills, 'migrations', migDirs[0], 'manifest.json'));
-    expect(migManifest.status).toBe('rollback_incomplete');
-    expect(migManifest.rollback_error).toContain('injected journal rollback failure');
-    expect(fs.existsSync(prb.paths.journal)).toBe(true);
-    expect(fs.existsSync(prb.paths.state)).toBe(true);
-    for (const r of prbLinks) {
-      expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
-      expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
-    }
-
     // Aliased harness skills folder (~/.claude/skills -> ~/.codex/skills) MUST flag every entry shared/ambiguous.
     const aliased = makeCodexMachine('mig-aliased-root');
     const aNames = standaloneSkillNames().slice(0, 2);
@@ -906,7 +876,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     }
     expect(aPlan.counts.selected_adopt).toBe(0);
 
-    // Rollback MUST refuse to delete a newly created real directory occupying a moved symlink's original path.
+    // A failed migration MUST NOT delete a newly created real directory occupying a moved symlink's original path.
     const conflictRb = makeCodexMachine('mig-rb-dir-conflict');
     const cNames = standaloneSkillNames().slice(0, 2);
     const cRecs = seedLegacyPackSymlinks(conflictRb.root, path.join(conflictRb.paths.codex, 'skills'), cNames, { variant: 'different' }).records;
@@ -935,35 +905,9 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(fs.readFileSync(userMarkerFile, 'utf8')).toBe('keep-me-safe');
   });
 
-  // ── 11. Post-commit rollback + interrupted recovery + unrelated file safety ──
-  test('11. gskills rollback restores migrated symlinks, recovers interrupted migrations, and preserves unrelated files on failure', async () => {
-    // 11A: Committed migration followed by install.mjs --rollback MUST restore original Codex symlinks.
-    const rbHome = makeCodexMachine('mig-post-commit-rollback');
-    const names = standaloneSkillNames().slice(0, 3);
-    const seeded = seedLegacyPackSymlinks(rbHome.root, path.join(rbHome.paths.codex, 'skills'), names, { variant: 'identical' });
-    const prev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], rbHome.env);
-    expect(prev.status, prev.out).toBe(0);
-    const token = parseLastJson(prev.stdout).codex_migration.plan_token;
-    const app = install(REPO, ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', token, '--standalone', '--yes', '--json'], rbHome.env);
-    expect(app.status, app.out).toBe(0);
-    for (const r of seeded.records) {
-      expect(fs.existsSync(r.linkPath)).toBe(false);
-      expect(fs.existsSync(path.join(rbHome.paths.skills, r.name, 'SKILL.md'))).toBe(true);
-    }
-    expect(fs.existsSync(path.join(rbHome.paths.gskills, 'codex-migration-active.json'))).toBe(false);
-    const jAfter = readJson(rbHome.paths.journal);
-    expect(jAfter.codex_migration?.adopted).toEqual([...names].sort());
-
-    const rb = gskills(['rollback', '--force'], rbHome.env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(rb.out).toContain('Restored 3 migrated Codex symlinks');
-    for (const r of seeded.records) {
-      expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
-      expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
-    }
-
-    // 11B: Interrupted migration before Journal.open (simulated SIGKILL via active pointer + moved links)
-    // MUST block a new install with GSKILLS_PARTIAL_INSTALL and recover cleanly via install.mjs --rollback.
+  // ── 11. Interrupted recovery + unrelated file safety ──
+  test('11. the next install puts back the links of an interrupted migration, and a failed one preserves unrelated files on failure', async () => {
+    // 11A: A migration killed after it moved the links and before its install started: the next install puts them back.
     const intr = makeCodexMachine('mig-interrupted-sigkill');
     const iNames = standaloneSkillNames().slice(0, 2);
     const iSeeded = seedLegacyPackSymlinks(intr.root, path.join(intr.paths.codex, 'skills'), iNames, { variant: 'identical' });
@@ -980,52 +924,16 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     fs.writeFileSync(fakeManifest, JSON.stringify({ schema_version: 1, id: fakeMigId, status: 'in_progress', symlinks: manifestEntries }, null, 2));
     fs.writeFileSync(path.join(intr.paths.gskills, 'codex-migration-active.json'), JSON.stringify({ schema_version: 1, migration_id: fakeMigId, backup_dir: fakeMigDir, manifest_path: fakeManifest }, null, 2));
 
-    const blocked = install(REPO, ['--harness', 'codex', '--standalone', '--yes', '--json'], intr.env);
-    expect(blocked.status).not.toBe(0);
-    expect(jsonError(blocked).code).toBe('GSKILLS_PARTIAL_INSTALL');
-
-    const recovered = install(REPO, ['--rollback'], intr.env);
+    const recovered = install(REPO, ['--harness', 'codex', '--standalone', '--yes'], intr.env);
     expect(recovered.status, recovered.out).toBe(0);
-    expect(recovered.out).toContain('Recovered interrupted Codex migration');
+    expect(recovered.out).toContain('Put back 2 Codex symlinks');
     expect(fs.existsSync(path.join(intr.paths.gskills, 'codex-migration-active.json'))).toBe(false);
     for (const r of iSeeded.records) {
       expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
       expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
     }
 
-    // Also verify `gskills rollback` itself recovers an interrupted migration without rolling back an earlier good install.
-    const intrCli = makeCodexMachine('mig-interrupted-cli-rb');
-    const icBase = install(REPO, ['--harness', 'codex', '--standalone', '--yes'], intrCli.env);
-    expect(icBase.status, icBase.out).toBe(0);
-    const icPriorJournalId = readJson(intrCli.paths.journal).id;
-    const icSkill = standaloneSkillNames()[0];
-    fs.rmSync(path.join(intrCli.paths.skills, icSkill), { recursive: true, force: true });
-    const icSeeded = seedLegacyPackSymlinks(intrCli.root, path.join(intrCli.paths.codex, 'skills'), [icSkill], { variant: 'identical' });
-    const icMigId = '2026-12-09T20-10-00-000Z-cafebabe';
-    const icMigDir = path.join(intrCli.paths.gskills, 'migrations', icMigId);
-    const icSymDir = path.join(icMigDir, 'symlinks');
-    fs.mkdirSync(icSymDir, { recursive: true });
-    const icBackup = path.join(icSymDir, icSkill);
-    fs.renameSync(icSeeded.records[0].linkPath, icBackup);
-    const icManifest = path.join(icMigDir, 'manifest.json');
-    fs.writeFileSync(icManifest, JSON.stringify({
-      schema_version: 1,
-      id: icMigId,
-      status: 'in_progress',
-      symlinks: [{ skill: icSkill, original_path: icSeeded.records[0].linkPath, backup_link_path: icBackup, link_target: icSeeded.records[0].targetDir }],
-    }, null, 2));
-    fs.writeFileSync(path.join(intrCli.paths.gskills, 'codex-migration-active.json'), JSON.stringify({ schema_version: 1, migration_id: icMigId, backup_dir: icMigDir, manifest_path: icManifest }, null, 2));
-
-    const icRec = gskills(['rollback'], intrCli.env);
-    expect(icRec.status, icRec.out).toBe(0);
-    expect(icRec.out).toContain('Recovered interrupted Codex migration');
-    expect(fs.lstatSync(icSeeded.records[0].linkPath).isSymbolicLink()).toBe(true);
-    expect(fs.readlinkSync(icSeeded.records[0].linkPath)).toBe(icSeeded.records[0].targetDir);
-    // Prior healthy install journal MUST remain 'complete' (not rolled back!).
-    expect(readJson(intrCli.paths.journal).id).toBe(icPriorJournalId);
-    expect(readJson(intrCli.paths.journal).status).toBe('complete');
-
-    // 11C: Failed migration rollback MUST NOT delete an unrelated file/folder created under ~/.gskills during the run.
+    // 11B: A failed migration MUST NOT delete an unrelated file/folder created under ~/.gskills during the run.
     const unr = makeCodexMachine('mig-preserve-unrelated');
     const uNames = standaloneSkillNames().slice(0, 2);
     const uSeeded = seedLegacyPackSymlinks(unr.root, path.join(unr.paths.codex, 'skills'), uNames, { variant: 'different' });
@@ -1057,8 +965,8 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     }
   });
 
-  // ── 12. Follow-override token consistency, empty Codex home, mutually exclusive flags & Apply command flags ──
-  test('12. follow-override preview/apply token matches, fresh Codex home works, --rollback conflict rejected, and Apply command preserves flags', () => {
+  // ── 12. Follow-override token consistency, empty Codex home & Apply command flags ──
+  test('12. follow-override preview/apply token matches, fresh Codex home works, and Apply command preserves flags', () => {
     // 12A: Followed-source override (skill set aside in follow/replaced) MUST match token between preview and apply.
     const fol = makeCodexMachine('mig-follow-override');
     const baseIns = install(REPO, ['--harness', 'codex', '--standalone', '--yes'], fol.env);
@@ -1109,17 +1017,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     const frApp = install(REPO, ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', frPlan.plan_token, '--standalone', '--yes', '--json'], fresh.env);
     expect(frApp.status, frApp.out).toBe(0);
 
-    // 12C: --migrate-codex preview --rollback and apply --rollback MUST fail with GSKILLS_USAGE before touching journal.
-    const rbConflict1 = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--rollback', '--json'], fresh.env);
-    expect(rbConflict1.status).not.toBe(0);
-    expect(jsonError(rbConflict1).code).toBe('GSKILLS_USAGE');
-    const rbConflict2 = install(REPO, ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', 'cmig_1234', '--rollback', '--json'], fresh.env);
-    expect(rbConflict2.status).not.toBe(0);
-    expect(jsonError(rbConflict2).code).toBe('GSKILLS_USAGE');
-    // Fresh install state MUST still be intact (not rolled back!).
-    expect(fs.existsSync(fresh.paths.state)).toBe(true);
-
-    // 12D: Printed Apply command MUST preserve behavior-changing flags (--no-schedule, --no-auto-update, --level).
+    // 12C: Printed Apply command MUST preserve behavior-changing flags (--no-schedule, --no-auto-update, --level).
     const flagHome = makeCodexMachine('mig-apply-flags');
     seedLegacyPackSymlinks(flagHome.root, path.join(flagHome.paths.codex, 'skills'), [allNames[0]], { variant: 'identical' });
     const flagPrev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--no-schedule', '--no-auto-update', '--level', '0'], flagHome.env);
@@ -1196,10 +1094,10 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(fs.readlinkSync(dSeeded.records[0].linkPath)).toBe(dSeeded.records[0].targetDir);
   });
 
-  // ── 14. --resume preserves explicit --standalone & OpenClaw refreshIndex uses fallback Bun env ──
-  test('14. --resume preserves --standalone against broken GBrain, and OpenClaw refreshIndex receives resolved fallback Bun env', () => {
-    // 14A: Unfinished journal from an explicit --standalone install MUST resume standalone even if a broken GBrain is configured.
-    const resHome = makeCodexMachine('mig-resume-standalone');
+  // ── 14. An explicit --standalone over an unfinished install & OpenClaw refreshIndex uses fallback Bun env ──
+  test('14. --standalone installs over an unfinished install with a broken GBrain, and OpenClaw refreshIndex receives resolved fallback Bun env', () => {
+    // 14A: The journal an older gskills left of a failed --standalone install does not stop a new one, even if a broken GBrain is configured.
+    const resHome = makeCodexMachine('mig-again-standalone');
     // Seed a configured GBrain at paths.gbrainDir whose wrapper fails hard if probed.
     const gbDir = resHome.paths.gbrainDir;
     fs.mkdirSync(gbDir, { recursive: true });
@@ -1223,8 +1121,8 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
       touched: [],
     }, null, 2));
 
-    const resumed = install(REPO, ['--resume', '--yes'], resHome.env);
-    expect(resumed.status, resumed.out).toBe(0);
+    const again = install(REPO, ['--harness', 'codex', '--standalone', '--yes'], resHome.env);
+    expect(again.status, again.out).toBe(0);
     const st = readJson(resHome.paths.state);
     expect(st.install_profile).toBe('standalone');
     expect(st.standalone_explicit).toBe(true);
@@ -1266,12 +1164,6 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     const ocEnv = { ...oc.env, PATH: badBunDir + ':' + oc.shim + ':/usr/bin:/bin', HOME: oc.root, GBRAIN_HOME: oc.root, OPENCLAW_STATE_DIR: ocState };
     const ocIns = install(REPO, ['--harness', 'openclaw', '--level', '0', '--yes'], ocEnv);
     expect(ocIns.status, ocIns.out).toBe(0);
-    expect(fs.existsSync(ocProbeLog)).toBe(true);
-    expect(fs.readFileSync(ocProbeLog, 'utf8').trim().startsWith(goodBunDir + ':')).toBe(true);
-    // Rollback of the OpenClaw install MUST also invoke gbrain refreshIndex with the working fallback Bun env.
-    fs.rmSync(ocProbeLog, { force: true });
-    const ocRb = install(REPO, ['--rollback', '--force'], ocEnv);
-    expect(ocRb.status, ocRb.out).toBe(0);
     expect(fs.existsSync(ocProbeLog)).toBe(true);
     expect(fs.readFileSync(ocProbeLog, 'utf8').trim().startsWith(goodBunDir + ':')).toBe(true);
   });

@@ -75,16 +75,34 @@ test('uninstall changes nothing while an install is unfinished, or when it canno
   const unasked = gskills(['uninstall', '--json'], env);
   expect(unasked.status).toBe(2);
   expect(jsonError(unasked).code).toBe('GSKILLS_USAGE');
-  const journal = path.join(env.HOME, '.gskills', 'install-journal.json');
-  fs.writeFileSync(journal, JSON.stringify({ ...readJson(journal), status: 'failed', failed_step: 'codex-hooks' }));
+  const unfinished = path.join(env.HOME, '.gskills', 'install-unfinished.json');
+  fs.writeFileSync(unfinished, JSON.stringify({ schema_version: 1, step: 'codex-hooks' }));
   const refused = gskills(['uninstall', '--yes', '--json'], env);
   expect(refused.status).toBe(1);
   expect(jsonError(refused)).toMatchObject({ code: 'GSKILLS_PARTIAL_INSTALL', side_effects: 'none' });
+  fs.rmSync(unfinished);
   expect(configSnapshot(env)).toEqual(before);
   fs.rmSync(path.join(env.HOME, '.gskills'), { recursive: true });
   const stray = cli(['uninstall', '--yes', '--json'], env);
   expect(jsonError(stray).code).toBe('GSKILLS_NOT_INSTALLED');
   expect(fs.existsSync(path.join(env.HOME, '.bun', 'bin', 'gskills'))).toBe(true);
+});
+
+test('uninstall --force over an install an older gskills left unfinished keeps the copies it saved', () => {
+  const root = testDir('un-old-journal');
+  const env = gbrainHome(root, 'codex');
+  const first = install(makeSource(root, 'skills-v1'), ['--yes', '--harness', 'codex'], env);
+  expect(first.status, first.out).toBe(0);
+  const home = path.join(env.HOME, '.gskills');
+  const saved = path.join(home, 'journal', 'old', 'backup', '0', 'SKILL.md');
+  fs.mkdirSync(path.dirname(saved), { recursive: true });
+  fs.writeFileSync(saved, 'my own skill');
+  fs.writeFileSync(path.join(home, 'install-journal.json'), JSON.stringify({ id: '9999', status: 'failed', touched: [{ path: 'x', backup: path.dirname(saved) }] }));
+  const r = gskills(['uninstall', '--yes', '--force'], env);
+  expect(r.status, r.out).toBe(0);
+  expect(fs.readFileSync(saved, 'utf8')).toBe('my own skill');
+  expect(r.out).toContain(path.join(home, 'journal'));
+  expect(fs.existsSync(path.join(home, 'install-journal.json'))).toBe(false);
 });
 
 test('removing gskills Codex hooks renumbers the trust entries of the hooks after them', () => {
