@@ -12,7 +12,7 @@ function tempDir(t, prefix) {
   return dir;
 }
 
-test('one or two words from a trigger or routing phrase suggest the skill; one word in a longer request or a follow-up does not', async (t) => {
+test('a request that is one word from a trigger or routing phrase suggests the skill; that word in a longer message or a follow-up does not', async (t) => {
   const dir = tempDir(t, 'core-short-requests-');
   const host = runtime(join(dir, 'state'));
   mkdirSync(host.paths.stateRoot, { recursive: true });
@@ -41,12 +41,13 @@ test('one or two words from a trigger or routing phrase suggest the skill; one w
   for (const [message, id] of [
     ['rain?', 'weather-check'],
     ['temperature', 'weather-check'],
-    ['need an umbrella', 'weather-check'],
+    ['the umbrella?', 'weather-check'],
     ['appointments?', 'daily-agenda'],
   ]) {
     assert.equal((await ask(message)).suggestions[0]?.id, id, message);
   }
   assert.deepEqual((await ask('summarize it now')).suggestions, [], 'a follow-up on the work at hand is not a new request');
+  assert.deepEqual((await ask('caught in the storm')).suggestions, [], 'an idiom is not a request');
   const longer = await ask('Fix the login parser bug caused by temperature rounding');
   assert.deepEqual(longer.suggestions, []);
   assert.equal(longer.block_reason, 'weak_top_match');

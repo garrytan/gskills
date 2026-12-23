@@ -28,8 +28,6 @@ export const V4_GATE_CATALOG_REF = 100;
 export const V4_GATE_LEN_SLOPE = 0.04;
 export const V4_GATE_LEN_REF = 5;
 export const V4_GATE_SINGLE_TERM_FLOOR = 0.9;
-/** Up to this many words, one word from a skill's own trigger or routing phrase does not need V4_GATE_SINGLE_TERM_FLOOR, unless the message points back ("check it"). */
-export const V4_GATE_SHORT_PHRASE_LEN = 2;
 export const V4_GATE_SINGLE_TERM_LONG_LEN = 5;
 export const V4_GATE_SINGLE_TERM_LONG_FLOOR = 1.4;
 export const V4_GATE_BODY_ONLY_FLOOR = 1.15;
