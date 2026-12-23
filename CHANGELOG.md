@@ -2,9 +2,26 @@
 
 ## Unreleased
 
+- `gskills rollback`, `install.mjs --rollback` and `install.mjs --resume` are gone, and so are the copies of the old version that every install kept for them. Copies an older gskills saved stay on your machine.
+- To go back, run the installer of the release you had, from your home folder. For v1.1.0:
+
+  ```bash
+  git clone --sparse --depth 1 --branch v1.1.0 https://github.com/garrytan/gskills.git ~/gskills-back
+  git -C ~/gskills-back sparse-checkout set --no-cone '/*' '!/bench/results/'
+  ~/gskills-back/install.mjs --release v1.1.0 --expect-commit "$(git -C ~/gskills-back rev-parse HEAD)" --yes
+  ```
+
+  Your edits, your own skills and the skills you turned off stay. Scheduled syncs then only tell you about newer releases. Going back to v1.0.2 or older takes [one step more](docs/uninstall.md#go-back-to-an-earlier-release).
+- An install or update that stops part way is finished by running it again (`gskills sync`, or the same install command). It used to fail until you ran `install.mjs --resume` or `gskills rollback`. This also works when no newer release is out, and on an install pinned with `--expect-commit`. A scheduled sync that only checks for updates now says when an install is unfinished instead of "up to date".
+- gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where.
 - New versions, and the `stable` version that updates follow, are now published only after a maintainer approves them. The daily release run only checks `main`.
+- Asking "Back up my agent" now suggests the `brain-backup` skill. So do "back my agent up" and "can you back up my agent?".
+
+## 1.1.0 (2026-12-23)
 
 - Includes a security fix. Please update.
+
+- Skills no longer hold your text back from the models you set up. 19 skills stop asking, warning, blocking or masking only because your own text, images or recordings would reach one of them. They still ask about cost, and still leave out what you told them to leave out. `essay-review` now sends when you run it: `--consent`, `--record-consent`, `--revoke-consent`, `--confirm-digest`, `--recorded-by`, `--ttl`, `--plan-in` and `--plan-out` are gone, and `--plan` is still a free preview.
 
 - On Codex, approve gskills' two commands again in `/hooks` after you update. Until you do, Codex doesn't run them and gskills suggests no skills there.
 
@@ -20,8 +37,6 @@
 
 - If you change skills or settings while an update is running, or after one stopped part way, gskills now copies them before it finishes that update, rolls it back or goes over them with `gskills rollback --force`. The copies go to a `gskills-kept-` folder in your home folder, and it prints where. If it can't make a copy, it stops before it replaces that file.
 - Don't save skills or settings while `gskills sync` or `gskills rollback` is running. A file saved at the moment gskills replaces it, or while Grok's or Muse's own command replaces its copy, can be lost for good. Changes to gskills' own lines in Hermes' `config.yaml` are also dropped by a rollback.
-
-- Asking "Back up my agent" now suggests the `brain-backup` skill. So do "back my agent up" and "can you back up my agent?".
 
 - A request of one or two words, such as "rain?" or "temperature", now suggests a skill whose trigger or routing phrase has that word. Before, a single word usually counted only if it was in the skill's name.
 

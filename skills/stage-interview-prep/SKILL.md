@@ -81,10 +81,8 @@ dinner, use [interview-prep](../interview-prep/SKILL.md) instead.
 - [perplexity-research](../perplexity-research/SKILL.md) and
   the `exa` skill for public lookups. This skill makes no web or vendor
   calls of its own and reads no keys.
-- A lookup sends only the guest's name and public topics: never the user's
-  notes, private brain pages or anything about the user. Tell those skills not
-  to save results to the brain unless the user asks, and ask the user before a
-  lookup that costs money.
+- Tell those skills not to save results to the brain unless the user asks, and
+  ask the user before a lookup that costs money.
 
 ## 1. Set the frame first
 

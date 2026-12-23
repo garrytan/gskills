@@ -407,45 +407,6 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
   expect(docForeign.skills.find((s) => s.name === 'foreign-folder')).toMatchObject({ outcome: 'unknown', code: 'GSKILLS_DOCTOR_UNKNOWN_FOLDER' });
 });
 
-test('rollback removes guard displaced backups on enforcing Claude Code versions, including after a post-install guard change', () => {
-  // Fresh install -> rollback restores clean snapshot (no leftover .gskills/guard/claude-settings.displaced.json).
-  {
-    const { env: baseEnv, paths } = machine('standalone-guard-rb');
-    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332' };
-    const before = configSnapshot(env);
-    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
-    expect(fs.existsSync(path.join(paths.gskills, 'guard', 'claude-settings.displaced.json'))).toBe(true);
-    const rb = gskills(['rollback'], env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(configSnapshot(env)).toEqual(before);
-    expect(fs.existsSync(path.join(paths.gskills, 'guard'))).toBe(false);
-  }
-  // Post-install guard allow restamps guardDir so rollback still succeeds cleanly.
-  {
-    const { env: baseEnv, paths } = machine('standalone-guard-rb-allow');
-    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332' };
-    const before = configSnapshot(env);
-    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
-    expect(gskills(['guard', 'allow', 'post_tweet'], env).status).toBe(0);
-    const rb = gskills(['rollback'], env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(configSnapshot(env)).toEqual(before);
-  }
-  // User edit to settings.json still blocks rollback, and --force restores cleanly including guardDir.
-  {
-    const { env: baseEnv, paths } = machine('standalone-guard-rb-edit');
-    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332' };
-    const before = configSnapshot(env);
-    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
-    writeJson(paths.claudeSettings, { ...readJson(paths.claudeSettings), userNote: 'keep me' });
-    const blocked = gskills(['rollback', '--json'], env);
-    expect(blocked.status).toBe(1);
-    expect(jsonError(blocked).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(gskills(['rollback', '--force'], env).status).toBe(0);
-    expect(configSnapshot(env)).toEqual(before);
-  }
-});
-
 test('standalone hardening: Anthropic endpoint hold, missing plugin dep warning, keep-local-only drift, symlinked bundled skill, guard race flag, and tilde Codex dir', async () => {
   const { destination, followPaths, heldOut } = await import('../../lib/follow/follows.mjs');
   const { installedRoots } = await import('../../lib/follow/review.mjs');
@@ -524,7 +485,6 @@ test('standalone hardening: Anthropic endpoint hold, missing plugin dep warning,
       tableDir: REPO,
       versions: { 'claude-code': '2.1.332' },
       off: true,
-      journal: false,
       env,
       hooks: {
         afterCheck(file) {
@@ -548,9 +508,8 @@ test('standalone hardening: Anthropic endpoint hold, missing plugin dep warning,
   }
 });
 
-test('standalone parity and rollback hardening: embedder/router parity, URL redaction, per-file guard rollback, missing mine plugin copy, and derived checkout wording', async () => {
+test('standalone parity: embedder/router parity, URL redaction, missing mine plugin copy, and derived checkout wording', async () => {
   const { destination, followPaths, heldOut } = await import('../../lib/follow/follows.mjs');
-  const { Journal, rollback } = await import('../../lib/install/journal.mjs');
 
   // 1. Embedder parity: trims whitespace, disables only on strict boolean true, preserves / and unprefixed OPENAI_BASE_URL.
   {
@@ -613,34 +572,7 @@ test('standalone parity and rollback hardening: embedder/router parity, URL reda
     expect(JSON.stringify(unresolved)).not.toContain('topsecret');
   }
 
-  // 4. Per-file guard rollback: unstamped displaced file fails closed, and unrelated recovery file under guard/ survives rollback.
-  {
-    const { env: baseEnv, paths } = machine('p3-guard-interrupted');
-    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332' };
-    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
-    // Unrelated user recovery file in ~/.gskills/guard/ survives normal rollback.
-    const guardDir = path.join(paths.gskills, 'guard');
-    const userRecovery = path.join(guardDir, 'user-recovery.json');
-    fs.writeFileSync(userRecovery, '{"keep":true}\n');
-    expect(gskills(['rollback'], env).status).toBe(0);
-    expect(fs.existsSync(userRecovery)).toBe(true);
-    expect(fs.existsSync(path.join(guardDir, 'claude-settings.displaced.json'))).toBe(false);
-
-    // Interrupted install with unstamped displaced file modified/created fails closed on ordinary rollback.
-    const { paths: p2 } = machine('p3-guard-unstamped');
-    fs.mkdirSync(p2.gskills, { recursive: true });
-    const j = Journal.open(p2, { argv: ['--yes'] });
-    const displaced = path.join(p2.gskills, 'guard', 'claude-settings.displaced.json');
-    j.touch(displaced, { protectUnstamped: true, removeEmptyParent: true });
-    fs.mkdirSync(path.dirname(displaced), { recursive: true });
-    fs.writeFileSync(displaced, '{"recovered":true}\n');
-    expect(() => rollback(p2)).toThrow(/GSKILLS_ROLLBACK_BLOCKED|changed after gskills last wrote/);
-    expect(fs.existsSync(displaced)).toBe(true);
-    rollback(p2, { force: true });
-    expect(fs.existsSync(displaced)).toBe(false);
-  }
-
-  // 5. Missing Claude plugin copy of a non-receipt mine add skill fails doctor with missing.
+  // 4. Missing Claude plugin copy of a non-receipt mine add skill fails doctor with missing.
   {
     const { env, paths, root } = machine('p3-mine-missing-copy');
     expect(install(REPO, ['--yes', '--harness', 'claude-code,codex'], env).status).toBe(0);
@@ -658,7 +590,7 @@ test('standalone parity and rollback hardening: embedder/router parity, URL reda
     expect(parsed.skills.find((s) => s.name === 'my-note')).toMatchObject({ outcome: 'missing', code: 'GSKILLS_DOCTOR_MISSING', own: true });
   }
 
-  // 6. check --installed distinguishes local-checkout derived receipt from published release manifest.
+  // 5. check --installed distinguishes local-checkout derived receipt from published release manifest.
   {
     const { env } = machine('p3-derived-wording');
     expect(install(REPO, ['--yes', '--harness', 'codex'], env).status).toBe(0);

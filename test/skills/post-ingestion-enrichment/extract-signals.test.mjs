@@ -243,7 +243,7 @@ test("a refused, cut-off or empty reply uses up one of the tries", async () => {
   }
 });
 
-test("loop2: parses block YAML aliases, excludes private concepts under --skip-private, uses article frontmatter date, and masks secrets in prompt", async () => {
+test("loop2: parses block YAML aliases, excludes private concepts under --skip-private, uses article frontmatter date, and sends the article text unmasked", async () => {
   const dir = brain();
   writeFileSync(join(dir, "concepts", "block-alias.md"), "---\ntitle: Block Alias\naliases:\n  - Multi Line Alias\n---\n# Block Alias\n");
   writeFileSync(join(dir, "concepts", "secret-concept.md"), "---\ntitle: Private Thesis\nvisibility: private\n---\n# Private Thesis\n");
@@ -256,7 +256,7 @@ test("loop2: parses block YAML aliases, excludes private concepts under --skip-p
   await quiet(() => main(["--brain", dir, "--all", "--skip-private", "--work", work], { ask: async (_r, p) => { seenPrompts.push(p); return { ok: true, text: reply }; }, now: new Date("2026-12-07T12:00:00Z") }));
   const allPrompts = seenPrompts.join("\n");
   expect(allPrompts).not.toContain("Private Thesis");
-  expect(allPrompts).toContain("[redacted-secret]");
+  expect(allPrompts).toContain("discussed sk-" + "A".repeat(24));
   expect(readFileSync(join(dir, "people", "jordan-lee.md"), "utf8")).toContain("**2019-03-04** | Discussed in [Old Essay]");
 });
 

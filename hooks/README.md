@@ -9,7 +9,7 @@ To keep recurring wakes quiet when nothing is new, **SessionStart** tracks recen
 
 Both print the `hookSpecificOutput.additionalContext` JSON that Claude Code and Codex read, always exit 0, and print nothing if anything is missing, so they never hold up a turn.
 
-The installer writes them into `~/.claude/settings.json` (marked `"_gskills": "gskills-hooks-v1"`) and `~/.codex/hooks.json`, and trusts the Codex entries in `~/.codex/config.toml` the way Codex requires. `gskills level <0-3>` changes which skills they show; `install.mjs --rollback` removes them. If an entry goes missing or stops working, `gskills status` and `gskills level` print a warning naming the harness; run `install.mjs` again from your gskills checkout to put the hooks back.
+The installer writes them into `~/.claude/settings.json` (marked `"_gskills": "gskills-hooks-v1"`) and `~/.codex/hooks.json`, and trusts the Codex entries in `~/.codex/config.toml` the way Codex requires. `gskills level <0-3>` changes which skills they show; `gskills uninstall` removes them. If an entry goes missing or stops working, `gskills status` and `gskills level` print a warning naming the harness; run `install.mjs` again from your gskills checkout to put the hooks back.
 
 | Level | Name | Pinned every turn | At session start |
 | --- | --- | --- | --- |

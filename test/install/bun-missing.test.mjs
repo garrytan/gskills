@@ -243,24 +243,21 @@ describe('a relative BUN_INSTALL, in a folder with its own toolchain/bin', () =>
 });
 
 describe('an install stopped because Bun was missing', () => {
-  test('--resume says to roll back, and a rollback and a new install finish it with the user\'s settings kept', () => {
+  test('running the installer again once Bun is there finishes it, with the user\'s settings kept', () => {
     const m = machine('stuck');
-    const original = fs.readFileSync(m.settings, 'utf8');
     addBun(m.homeBun);
     expect(stopInstall(m, ['--harness', 'claude-code']).status).toBeNull();
     fs.writeFileSync(m.settings, fs.readFileSync(m.settings, 'utf8').replaceAll("'" + m.homeBun + "' '--no-env-file' '--config=/dev/null'", "'bun'"));
-    const resumed = nodeInstall(m, ['--resume', '--json']);
-    expect(jsonError(resumed), resumed.out).toMatchObject({ code: 'GSKILLS_HOOKS_FAILED' });
-    expect(jsonError(resumed).fix).toContain('--rollback');
-
     fs.rmSync(m.homeBun);
-    const rolledBack = nodeInstall(m, ['--rollback', '--force']);
-    expect(rolledBack.status, rolledBack.out).toBe(0);
-    expect(fs.readFileSync(m.settings, 'utf8')).toBe(original);
+    const before = fs.readFileSync(m.settings, 'utf8');
+    expect(jsonError(nodeInstall(m, [...ARGS, '--harness', 'claude-code', '--json'])).code).toBe('GSKILLS_BUN_MISSING');
+    expect(fs.readFileSync(m.settings, 'utf8')).toBe(before);
     addBun(m.homeBun);
     const installed = nodeInstall(m, [...ARGS, '--harness', 'claude-code']);
     expect(installed.status, installed.out).toBe(0);
     expect(readJson(m.settings).theme).toBe('dark');
+    expect(fs.readFileSync(m.settings, 'utf8')).toContain('echo mine');
+    expect(fs.readFileSync(m.settings, 'utf8')).not.toContain("'bun'");
     expect(JSON.parse(gskills(['status', '--json'], m.env).stdout).harnesses['claude-code'].hooks).toBe('wired');
   });
 });

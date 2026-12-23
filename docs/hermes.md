@@ -5,7 +5,8 @@ gskills installs natively into [Hermes Agent](https://github.com/NousResearch/he
 ## Quick start
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills
+git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/'
 ~/gskills/install.mjs --harness hermes --yes
 ```
 
@@ -78,8 +79,7 @@ Hermes's built-in `skill_manage` tool can edit skills in `skills.external_dirs`.
 
 - **Flat convention file collision:** When `skills/conventions/regex-discipline.md` is present alongside `skills/regex-discipline/SKILL.md`, Hermes `v2026.9.24` still discovers all installed skills, while a bare `skill_view("regex-discipline")` call can resolve the flat convention file instead of the folder skill. Loading the skill by path resolves it cleanly.
 
-## Rollback and uninstall
+## Uninstall
 
-- **Rollback (`gskills rollback`):** Performs a structural, non-destructive rollback on `config.yaml` and `shell-hooks-allowlist.json`, preserving any later edits you made outside gskills' entries.
 - **Uninstall Hermes only:** `gskills uninstall --harness hermes --yes` removes gskills' `external_dirs`, hooks, allowlist approvals, and `hermes-user` index while leaving other installed harnesses (such as Claude Code or Codex) untouched.
 - **Full uninstall:** `gskills uninstall --yes` removes gskills across all installed harnesses. If Hermes's config is temporarily read-only or managed during uninstall, gskills records the remaining cleanup in `state.json` and tells you how to resume with `gskills uninstall --harness hermes --yes`.

@@ -66,7 +66,7 @@
       ]
     },
     "catch-up": {
-      "skill_md_sha256": "8857ca72f9516122285fa01148d3229967b3fe7a4c807b6467b1e63ee29f5399",
+      "skill_md_sha256": "45075a91fe35a1fbac98e81217730fbf801243d4aaf701f6a5b254914d7a4695",
       "material": [
         {
           "lines": "54-57",
@@ -173,7 +173,7 @@
       ]
     },
     "file-archive-ingestion": {
-      "skill_md_sha256": "4786f87219a51c4eaa91deb6a008f958f302a81da005a27b634004f4204e3925",
+      "skill_md_sha256": "c7c0e588b29174a6aaf3da70f5d36924f0f4a5e151f2d78392dfab9fff0d9a4c",
       "material": [
         {
           "line": 63,

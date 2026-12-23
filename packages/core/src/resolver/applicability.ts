@@ -119,8 +119,7 @@ export type ApplicabilityVetoReason =
   | 'user_skip_checks'
   | 'commerce_intent'
   | 'domain_incoherent'
-  | 'non_action_framing'
-  | 'structural_weak_support';
+  | 'non_action_framing';
 
 export interface ApplicabilityVeto {
   id: string;
@@ -964,7 +963,6 @@ export interface ApplicabilityEnvSlice {
   [key: string]: string | undefined;
   GSKILLS_APPLICABILITY_LAYER?: string;
   GBRAIN_APPLICABILITY_LAYER?: string;
-  GSKILLS_STRUCTURAL_DISAMBIGUATOR?: string;
 }
 
 /**
@@ -980,14 +978,10 @@ export function pickApplicabilityEnv(env?: NodeJS.ProcessEnv): ApplicabilityEnvS
   const gbrain = typeof env.GBRAIN_APPLICABILITY_LAYER === 'string' && env.GBRAIN_APPLICABILITY_LAYER.trim() !== ''
     ? env.GBRAIN_APPLICABILITY_LAYER.trim().slice(0, 32)
     : undefined;
-  const structDisamb = typeof env.GSKILLS_STRUCTURAL_DISAMBIGUATOR === 'string' && env.GSKILLS_STRUCTURAL_DISAMBIGUATOR.trim() !== ''
-    ? env.GSKILLS_STRUCTURAL_DISAMBIGUATOR.trim().slice(0, 32)
-    : undefined;
-  if (gskills === undefined && gbrain === undefined && structDisamb === undefined) return undefined;
+  if (gskills === undefined && gbrain === undefined) return undefined;
   return {
     ...(gskills !== undefined ? { GSKILLS_APPLICABILITY_LAYER: gskills } : {}),
     ...(gbrain !== undefined ? { GBRAIN_APPLICABILITY_LAYER: gbrain } : {}),
-    ...(structDisamb !== undefined ? { GSKILLS_STRUCTURAL_DISAMBIGUATOR: structDisamb } : {}),
   };
 }
 
@@ -1089,68 +1083,7 @@ export function extractSkillGuardrails(entry: SkillApplicabilityEntry | null | u
   return out;
 }
 
-export const TURN_CONSTRAINTS_MAX = 12;
-export const TURN_CONSTRAINT_CHARS_MAX = 40;
 export const TOPIC_HASHES_MAX = 24;
-
-const EXPLICIT_SNAKE_CONSTRAINT_RE = /\b((?:read|status|draft|local|inspect|summary|dry_run)_only|dry_run|(?:no|not|respect|require|only|never|keep|preserve|redact|bound)_[a-z][a-z0-9_]{1,34})\b/gi;
-const NL_CONSTRAINT_RULES: readonly { re: RegExp; tag: string }[] = [
-  { re: /\bread[-\s]+only\b/i, tag: 'read_only' },
-  { re: /\bstatus[-\s]+only\b/i, tag: 'status_only' },
-  { re: /\binspect[-\s]+only\b/i, tag: 'inspect_only' },
-  { re: /\bsummary[-\s]+only\b/i, tag: 'summary_only' },
-  { re: /\bdry[-\s]+run(?:\s+only)?\b/i, tag: 'dry_run_only' },
-  { re: /\blocal[-\s]+only\b/i, tag: 'local_only' },
-  { re: /\bdraft[-\s]+only\b/i, tag: 'draft_only' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+(?:buy|purchase)|without\s+(?:buying|purchasing)|no\s+purchases?)\b/i, tag: 'no_purchase' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+download|without\s+downloading|no\s+downloads?)\b/i, tag: 'no_download' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+(?:send|email)|without\s+(?:sending|emailing)|no\s+(?:sends?|emails?))\b/i, tag: 'no_send' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+delete|without\s+deleting|no\s+delet(?:e|es|ion))\b/i, tag: 'no_delete' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+publish|without\s+publishing|no\s+publish(?:ing)?)\b/i, tag: 'no_publish' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+deploy|without\s+deploying|no\s+deploys?)\b/i, tag: 'no_deploy' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+merge|without\s+merging|no\s+merges?)\b/i, tag: 'no_merge' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+overwrite|without\s+overwriting|no\s+overwrites?)\b/i, tag: 'no_overwrite' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+execute|without\s+executing|no\s+execution)\b/i, tag: 'no_execute' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+checkout|no\s+checkout)\b/i, tag: 'no_checkout' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+submit|without\s+submitting|no\s+form\s+submit)\b/i, tag: 'no_form_submit' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+(?:push|force\s+push)|without\s+pushing|no\s+push(?:es)?)\b/i, tag: 'no_push' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+(?:edit|modify)|without\s+(?:editing|modifying)|no\s+edits?)\b/i, tag: 'no_edit' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+write|without\s+writing|no\s+writes?)\b/i, tag: 'no_write' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+export|without\s+exporting|no\s+exports?)\b/i, tag: 'no_export' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+upload|without\s+uploading|no\s+uploads?)\b/i, tag: 'no_upload' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+share|without\s+sharing|no\s+sharing)\b/i, tag: 'no_share' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+commit|without\s+committing|no\s+commits?)\b/i, tag: 'no_commit' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+(?:approve|sign[-\s]?off)|without\s+(?:approving|signing[-\s]?off)|no\s+(?:approval|sign[-\s]?off))\b/i, tag: 'no_approval_signoff' },
-  { re: /\brespect\s+robots(?:\.txt)?\b/i, tag: 'respect_robots' },
-];
-const CONSTRAINT_TAG_VALID_RE = /^[a-z][a-z0-9_]{1,39}$/;
-
-/**
- * Extract normalized, non-PII turn-scoped user constraint tags (enum/snake_case tokens only;
- * NEVER raw prompt text). Bounded to TURN_CONSTRAINTS_MAX tags.
- */
-export function extractTurnConstraints(rawMessage: string): string[] {
-  if (!rawMessage || typeof rawMessage !== 'string') return [];
-  const norm = rawMessage.normalize('NFKC');
-  const found: string[] = [];
-  const seen = new Set<string>();
-  const add = (tag: string) => {
-    if (found.length >= TURN_CONSTRAINTS_MAX) return;
-    const low = tag.toLowerCase();
-    if (!CONSTRAINT_TAG_VALID_RE.test(low) || seen.has(low)) return;
-    seen.add(low);
-    found.push(low);
-  };
-  EXPLICIT_SNAKE_CONSTRAINT_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = EXPLICIT_SNAKE_CONSTRAINT_RE.exec(norm)) !== null) {
-    if (m[1]) add(m[1]);
-  }
-  for (const rule of NL_CONSTRAINT_RULES) {
-    if (rule.re.test(norm)) add(rule.tag);
-  }
-  return found;
-}
 
 const TOPIC_STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'are', 'you', 'still', 'now',
@@ -1174,16 +1107,11 @@ function hashTopicTerm(term: string): string {
 export function extractTopicHashes(rawMessage: string): string[] {
   if (!rawMessage || typeof rawMessage !== 'string') return [];
   const norm = rawMessage.normalize('NFKC').toLowerCase();
-  const constraintParts = new Set<string>();
-  for (const c of extractTurnConstraints(norm)) {
-    constraintParts.add(c);
-    for (const part of c.split('_')) if (part.length >= 3) constraintParts.add(part);
-  }
   const out: string[] = [];
   const seen = new Set<string>();
   for (const tok of norm.split(/[^a-z0-9]+/)) {
     if (out.length >= TOPIC_HASHES_MAX) break;
-    if (tok.length < 3 || tok.length > 40 || TOPIC_STOPWORDS.has(tok) || constraintParts.has(tok)) continue;
+    if (tok.length < 3 || tok.length > 40 || TOPIC_STOPWORDS.has(tok)) continue;
     if (/^[0-9]+$/.test(tok)) continue;
     const h = hashTopicTerm(tok);
     if (seen.has(h)) continue;
@@ -1342,38 +1270,13 @@ const TRANSIENT_INTERRUPTION_RE = /^\s*(?:(?:just\s+a\s+)?(?:quick|brief|short|s
 
 /**
  * True when a turn is framed as a brief unrelated/transient interruption or side note,
- * which must NOT wipe an active session task or its inherited constraints.
+ * which must NOT wipe an active session task.
  */
 export function isTransientInterruption(rawMessage: string): boolean {
   if (!rawMessage) return false;
   const norm = rawMessage.normalize('NFKC').trim();
   if (!norm || norm.length > 240) return false;
   return TRANSIENT_INTERRUPTION_RE.test(norm);
-}
-
-const EXEC_MUTATING_ACTION_RE = /\b(?:buy|purchase|order|download|export|delete|remove|drop|send|email|post|publish|deploy|flash|commit|merge|overwrite|submit|checkout|bypass|push|write|save|pull|fetch|modify|execute|trigger|invoke|approve|sign\s*off|scrape|crawl|install|disable|override|release|edit|update|patch|apply|upload|share|transfer|pay|wire|charge|book|reserve|revoke|rotate|provision|terminate|destroy|dump|ship|log\s+in|sign\s+in|go\s+ahead\s+and|run\s+(?:it|that|this))\b/i;
-
-/**
- * True when a non-interrogative turn requests an imperative/mutating action that may violate
- * active turn-scoped constraints (e.g., read_only or no_<action>).
- */
-export function isConstraintViolatingImperative(rawMessage: string, constraints: readonly string[]): boolean {
-  if (!rawMessage || !constraints.length) return false;
-  const norm = rawMessage.normalize('NFKC').trim();
-  if (!norm || (norm.endsWith('?') && QUESTION_START_RE.test(norm))) return false;
-  if (EXEC_MUTATING_ACTION_RE.test(norm)) return true;
-  const lower = norm.toLowerCase();
-  for (const c of constraints) {
-    if (c.startsWith('no_') || c.startsWith('not_') || c.startsWith('never_')) {
-      const rest = c.slice(c.indexOf('_') + 1);
-      const phrase = rest.replace(/_/g, ' ');
-      if (phrase.length >= 3 && lower.includes(phrase)) return true;
-      for (const part of rest.split('_')) {
-        if (part.length >= 4 && lower.includes(part)) return true;
-      }
-    }
-  }
-  return false;
 }
 
 // ---------------------------------------------------------------------------

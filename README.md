@@ -9,7 +9,7 @@ gskills gives AI coding and personal agents 183 tested `SKILL.md` workflows (PDF
 Clone and install into every supported harness found on `PATH`:
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 Without GBrain, this installs 113 default standalone skills (leaving 25 opt-in-only skills off unless selected) and builds a local offline index. The installer writes `gskills` to `~/.bun/bin` (add it to `PATH` if prompted) and registers a 6-hour background sync schedule unless you pass `--no-schedule` ([Automatic sync](docs/sync.md)). In Codex, approve new hooks via `/hooks` before starting a session. Pass `--harness <name>` to target one harness, `--set <name>` to narrow a standalone install, or `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` for a pinned release ([Install and upgrade](docs/install.md)).
@@ -52,7 +52,7 @@ In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.sv
 
 ## Levels, guardrails, and limits
 
-Default level is `2`. Change anytime with `gskills level <0-3>` (`gskills level 0` disables pinned habits and automatic guard locks; [Levels](docs/levels.md), [Guard](docs/guard.md)), or run `gskills uninstall --yes` to remove gskills across harnesses while keeping your edits ([Roll back or uninstall](docs/uninstall.md)).
+Default level is `2`. Change anytime with `gskills level <0-3>` (`gskills level 0` disables pinned habits and automatic guard locks; [Levels](docs/levels.md), [Guard](docs/guard.md)), or run `gskills uninstall --yes` to remove gskills across harnesses while keeping your edits ([Go back or uninstall](docs/uninstall.md)).
 
 | Level | Name | Behavior on a linked install (standalone keeps the three always-on pins; session briefs need GBrain) |
 |---|---|---|
@@ -108,7 +108,7 @@ With every set installed, requests for the optional sets' own skills got the rig
 
 This public repository starts at `v1.0.0` as a single clean export from a private development repository; pre-export hashes (`c3b76aa`, `b4da61e`, `4301af5`) in [bench/](bench/README.md) and [cases/](cases/README.md) are archived provenance labels rather than commits in this repository.
 
-- **Reproducible here:** `bun bench/recount.ts` reproduces every routing table above from [bench/results/](bench/results/), `node tools/cases/recount-phase1.mjs --check` verifies Phase 1 receipts in [cases/phase1-results/](cases/phase1-results/), and [bench/README.md](bench/README.md#run-it) explains running fresh measurements.
+- **Reproducible here:** `bun bench/recount.ts` reproduces every routing table above from [bench/results/](bench/results/) (the install command leaves that folder out; run `git sparse-checkout disable` first), `node tools/cases/recount-phase1.mjs --check` verifies Phase 1 receipts in [cases/phase1-results/](cases/phase1-results/), and [bench/README.md](bench/README.md#run-it) explains running fresh measurements.
 - **Not in this export:** pre-export commits, 60 pre-launch removed rows ([amendment 21](bench/PREREG.md#amendment-21-2026-11-28)), and sealed evaluation sets.
 - **Paid linked-GBrain picker checkpoint:** a separate archived checkpoint on linked GBrain `0.60.794.0` using the optional paid model picker passed both the 70% and 20% bars across all four setups ([checkpoint-794-picker](bench/results/checkpoint-794-picker/summary.md), [checkpoint-794-picker-all-sets](bench/results/checkpoint-794-picker-all-sets/summary.md), [amendment 22](bench/PREREG.md#amendment-22-2026-12-02)); that measured the paid linked picker, not the free offline standalone default.
 
@@ -122,7 +122,7 @@ This public repository starts at `v1.0.0` as a single clean export from a privat
 - [Proposing local skill improvements upstream](docs/proposing.md) (`gskills reconcile status`, zero-network privacy-firewalled `gskills propose`)
 - [Core resolver library (`@gskills/core`)](packages/core/README.md) and [Skill resolver](docs/skill-resolver.md)
 - [Levels](docs/levels.md), [Sets](docs/sets.md), [Guard](docs/guard.md), and [Connect your mail and calendar](docs/mail-and-calendar.md)
-- [Roll back or uninstall](docs/uninstall.md), [Troubleshooting](docs/troubleshooting.md), and [All docs](docs/README.md)
+- [Go back or uninstall](docs/uninstall.md), [Troubleshooting](docs/troubleshooting.md), and [All docs](docs/README.md)
 
 ## Project
 

@@ -451,13 +451,13 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
         nonSaving: false,
       },
       'brainstorm-lsd': {
-        raw4k: '8aa3ab435fe78d06569b99c43d2608810d975e17b8e50eed8e4d9b610c295030',
-        body4k: '898b6a831c1f088931554765f9d8659c51c94cca5bac639c5aa0b35a0408d7e7',
+        raw4k: 'aa92af5a1b8fea5ea83bce656f167041f0210c5f5a6240b809632782ddb6159a',
+        body4k: '8615fb3229f26c13963c0aea71c0242294b1511a5573338d7bdaf4003394c368',
         nonSaving: false,
       },
       'file-archive-ingestion': {
-        raw4k: 'ef386c3e9a8e898b59a452613b11847c3954a7924c1bd4d849aed4cdd99521ce',
-        body4k: '88c05f0958645976bb94f31076aec9923670d9792a8ce5c17ad631680ee1561d',
+        raw4k: 'cc125fdc9f6709147a68055dc2b5a970d0925bc679c3ae004bcef4cebe4d3787',
+        body4k: '5b4b54a2ffcf641fc59b2c9abe231b3d7ac155dd2dec871916020684e22ff1d3',
         nonSaving: false,
       },
       'lesson-extractor': {

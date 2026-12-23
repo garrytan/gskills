@@ -228,67 +228,25 @@ test('the drill: install a release, upgrade, restore the older one and keep an e
   expect(u).toMatchObject({ status: 'newer', installed: { tag: 'v1.0.0' }, stable: { tag: 'v2.0.0' }, upgrade: 'install.mjs --release v2.0.0 --origin ' + v1.origin + ' --expect-commit ' + v2.commit });
   expect(gskills(['updates'], env).stdout).toContain('The stable release is v2.0.0');
 
-  const back = gskills(['rollback'], env);
-  expect(back.status, back.out).toBe(0);
-  expect(readJson(paths.receipt).source.tag).toBe('v2.0.0');
-  expect(doctor(paths).status).toBe('ok');
-  expect(fs.readFileSync(edited, 'utf8')).toBe(mine);
   expect(updates({ ...env, GSKILLS_UPDATE_CHECK: 'off' }).u).toMatchObject({ status: 'disabled', stable: null });
 });
 
-describe('--resume finishes a release install from what its journal recorded', () => {
-  test('an interrupted release install resumes from the same verified release, and a resume that names another one is refused', () => {
-    const root = testDir('release-resume');
-    const env = makeEnv(root);
-    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
-    const v1 = publish(root, 'v1.0.0', 'skills-v1');
-    publish(root, 'v2.0.0', 'skills-v2');
-    const killed = run(bun(), ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(runner, 'install.mjs'), '--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], { ...env, GSKILLS_TEST_INTERRUPT_STEP: 'skills', GSKILLS_TEST_INTERRUPT_AT: 'touch' });
-    expect(killed.status).not.toBe(0);
-    const journal = readJson(path.join(home(env), 'install-journal.json'));
-    expect(journal.source).toMatchObject({ kind: 'release', tag: 'v1.0.0', origin: v1.origin, commit: v1.commit, manifest_sha256: v1.sha });
-
-    const other = install(runner, ['--resume', '--release', 'v2.0.0', '--json'], env);
-    expect(jsonError(other)).toMatchObject({ code: 'GSKILLS_PARTIAL_INSTALL', context: { recorded: 'v1.0.0 from ' + v1.origin } });
-    for (const pin of [['--expect-commit', 'b'.repeat(40)], ['--expect-manifest', 'c'.repeat(64)]]) {
-      const pinned = install(runner, ['--resume', '--release', 'v1.0.0', ...pin, '--json'], env);
-      expect(jsonError(pinned)).toMatchObject({ code: 'GSKILLS_PARTIAL_INSTALL', context: { recorded: 'v1.0.0 from ' + v1.origin } });
-    }
-    const elsewhere = makeSource(root, 'skills-v2', { name: 'elsewhere' });
-    const resumed = install(elsewhere, ['--resume'], env);
-    expect(resumed.status, resumed.out).toBe(0);
-    expect(resumed.stdout).toContain('Release v1.0.0 verified');
-    expect(readJson(gskillsPaths(env).receipt).source).toMatchObject({ kind: 'release', tag: 'v1.0.0', commit: v1.commit });
-    expect(Object.keys(readJson(gskillsPaths(env).state).skills)).not.toContain('fixture-new-in-v2');
+test('a release install that was killed is finished by running it again, or by installing another release', () => {
+  const root = testDir('release-again');
+  const env = makeEnv(root);
+  const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+  const v1 = publish(root, 'v1.0.0', 'skills-v1');
+  const v2 = publish(root, 'v2.0.0', 'skills-v2');
+  const args = (tag, v) => ['--release', tag, '--origin', v.origin, '--yes', '--harness', 'codex'];
+  const kill = (tag, v) => expect(run(bun(), ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(runner, 'install.mjs'), ...args(tag, v)], { ...env, GSKILLS_TEST_INTERRUPT_STEP: 'skills', GSKILLS_TEST_INTERRUPT_AT: 'touch' }).status).toBeNull();
+  for (const [stopped, tag, v] of [['v1.0.0', 'v1.0.0', v1], ['v2.0.0', 'v2.0.0', v2], ['v2.0.0', 'v1.0.0', v1]]) {
+    kill(stopped, stopped === 'v1.0.0' ? v1 : v2);
+    const r = install(runner, args(tag, v), env);
+    expect(r.status, r.out).toBe(0);
+    expect(readJson(gskillsPaths(env).receipt).source).toMatchObject({ kind: 'release', tag, commit: v.commit });
+    expect(Object.keys(readJson(gskillsPaths(env).state).skills).includes('fixture-new-in-v2')).toBe(tag === 'v2.0.0');
     expect(doctor(gskillsPaths(env)).status).toBe('ok');
-  });
-
-  test('a release whose tag moved after the install began is refused on resume', () => {
-    const root = testDir('release-resume-moved');
-    const env = makeEnv(root);
-    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
-    const v1 = publish(root, 'v1.0.0', 'skills-v1');
-    const killed = run(bun(), ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(runner, 'install.mjs'), '--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], { ...env, GSKILLS_TEST_INTERRUPT_STEP: 'skills', GSKILLS_TEST_INTERRUPT_AT: 'touch' });
-    expect(killed.status).not.toBe(0);
-    const moved = commitAll(v1.origin, 'moved');
-    git(v1.origin, 'tag', '-f', '-a', 'v1.0.0', '-m', 'moved');
-    const r = install(runner, ['--resume', '--json'], env);
-    expect(jsonError(r)).toMatchObject({ code: 'GSKILLS_RELEASE_DIGEST_MISMATCH', context: { expected: v1.commit, actual: moved } });
-    const back = install(runner, ['--rollback'], env);
-    expect(back.status, back.out).toBe(0);
-  });
-
-  test('an interrupted checkout install is not resumed from a different checkout', () => {
-    const root = testDir('resume-other-checkout');
-    const env = makeEnv(root);
-    const a = makeSource(root, 'skills-v1', { name: 'a' });
-    const b = makeSource(root, 'skills-v2', { name: 'b' });
-    const killed = run(bun(), ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(a, 'install.mjs'), '--yes', '--harness', 'codex'], { ...env, GSKILLS_TEST_INTERRUPT_STEP: 'skills', GSKILLS_TEST_INTERRUPT_AT: 'touch' });
-    expect(killed.status).not.toBe(0);
-    expect(jsonError(install(b, ['--resume', '--json'], env))).toMatchObject({ code: 'GSKILLS_PARTIAL_INSTALL', context: { recorded: a } });
-    expect(jsonError(install(a, ['--resume', '--release', 'v1.0.0', '--json'], env)).code).toBe('GSKILLS_PARTIAL_INSTALL');
-    expect(install(a, ['--resume'], env).status).toBe(0);
-  });
+  }
 });
 
 test('gskills updates reports an install from a checkout, an origin with no stable release, and a failed check', () => {
@@ -533,6 +491,60 @@ describe('origin precedence, verified tree equality, fetchBranch, and bounded an
       expect(allowed.manifest.installer_min).toBe(999);
     } finally {
       allowed.cleanup();
+    }
+  });
+
+  test('published benchmark results are checked against the manifest but never written to disk', () => {
+    const root = testDir('results-unwritten');
+    const RESULT = 'bench/results/run-1/scores.json';
+    const v1 = publish(root, 'v1.0.0', 'skills-v1', {
+      edit: (dir) => {
+        fs.mkdirSync(path.join(dir, 'bench', 'results', 'run-1'), { recursive: true });
+        fs.writeFileSync(path.join(dir, RESULT), '{"score": 1}\n');
+        fs.writeFileSync(path.join(dir, 'bench', 'results', 'run-1', 'rerun.sh'), '#!/bin/sh\necho ok\n', { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, 'bench', 'results-notes.md'), 'Not a result.\n');
+        fs.writeFileSync(path.join(dir, 'sets.json'), JSON.stringify({ schema_version: 1, sets: { default: { description: 'Default skills.', skills: [] } } }, null, 2) + '\n');
+      },
+    });
+    const listed = JSON.parse(git(v1.origin, 'cat-file', 'blob', 'manifest/v1.0.0'));
+    expect(listed.files.map((f) => f.path)).toContain(RESULT);
+
+    const publishManifest = (edit) => {
+      const m = structuredClone(listed);
+      edit(m);
+      const file = path.join(root, 'edited-manifest.json');
+      fs.writeFileSync(file, JSON.stringify(m, null, 2) + '\n');
+      git(v1.origin, 'tag', '-f', 'manifest/v1.0.0', git(v1.origin, 'hash-object', '-w', file));
+    };
+    const fetch = (extra = {}) => fetchVerifiedTree({ tag: 'v1.0.0', origin: v1.origin, env: process.env, ...extra });
+
+    publishManifest(() => {});
+    for (const got of [fetch(), fetchBranch({ branch: 'main', origin: v1.origin, expectCommit: v1.commit, env: process.env })]) {
+      try {
+        expect(fs.existsSync(path.join(got.dir, 'bench', 'results'))).toBe(false);
+        expect(fs.existsSync(path.join(got.dir, 'bench', 'results-notes.md'))).toBe(true);
+        expect(fs.existsSync(path.join(got.dir, 'skills'))).toBe(true);
+      } finally {
+        got.cleanup();
+      }
+    }
+
+    const entry = (m) => m.files.find((f) => f.path === RESULT);
+    const tampered = {
+      'a different digest': (m) => { entry(m).sha256 = '0'.repeat(64); },
+      'a different size': (m) => { entry(m).bytes += 1; },
+      'a different executable bit': (m) => { entry(m).executable = true; },
+      'a result the manifest does not list': (m) => { m.files = m.files.filter((f) => f.path !== RESULT); },
+      'a listed result the release does not hold': (m) => { m.files.push({ ...entry(m), path: 'bench/results/run-2/scores.json' }); },
+    };
+    for (const [name, edit] of Object.entries(tampered)) {
+      publishManifest(edit);
+      for (const allowIncompatible of [false, true]) {
+        let error = null;
+        try { fetch({ allowIncompatible }).cleanup(); } catch (e) { error = e; }
+        expect({ name, code: error?.code }).toEqual({ name, code: 'GSKILLS_RELEASE_DIGEST_MISMATCH' });
+        expect(error.message).toContain('bench/results/run-');
+      }
     }
   });
 

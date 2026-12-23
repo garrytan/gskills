@@ -13,13 +13,12 @@ import {
   resolveHarnessMode,
   resolverSourceFor,
 } from '../../lib/install/harnesses.mjs';
-import { Journal, rollback, rollbackOps } from '../../lib/install/journal.mjs';
 import { parseArgs } from '../../lib/install/main.mjs';
 import { doctorPluginHost, refreshPluginHosts, statusPluginHost } from '../../lib/install/plugin-host.mjs';
 import { doctor, inspectResolverOnlyHealth, readResolverLogStats24h } from '../../lib/install/receipt.mjs';
 import { ensureResolverBundle, pruneResolverBundles, resolverRuntime } from '../../lib/install/resolver.mjs';
 import { pruneGenerations } from '../../lib/install/sync-state.mjs';
-import { gskillsPaths, readJson, sha256, writeJson } from '../../lib/install/util.mjs';
+import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
 import { renderPinned, renderSessionStart } from '../../hooks/render.mjs';
 import { bun, gskills, install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
 
@@ -303,7 +302,7 @@ describe('T12: harness-isolated standaloneDirs prevents cross-harness private fo
   });
 });
 
-describe('Guardrail #4 & Journal CAS: content-addressed lib-bundles and compare-and-swap rollback', () => {
+describe('Guardrail #4: content-addressed lib-bundles', () => {
   test('ensureResolverBundle stages lib-bundles/<sha256>/, survives pruneGenerations, and pruneResolverBundles keeps staged + live gateway hashes across pending_restart', () => {
     const root = testDir('ro-g4-bundles');
     const env = makeEnv(root);
@@ -347,65 +346,6 @@ describe('Guardrail #4 & Journal CAS: content-addressed lib-bundles and compare-
     expect(fs.existsSync(path.join(paths.libBundles, b1.sha256))).toBe(true);
     expect(fs.existsSync(path.join(paths.libBundles, liveHash))).toBe(true);
     expect(fs.existsSync(path.join(paths.libBundles, staleHash))).toBe(false);
-  });
-
-  test('Journal compare-and-swap json_hooks rollback preserves concurrent foreign edits and pi_extension refuses overwriting user edits', () => {
-    const root = testDir('ro-journal-cas');
-    const env = makeEnv(root);
-    const paths = gskillsPaths(env);
-    fs.mkdirSync(paths.gskills, { recursive: true });
-    const fakeBinDir = path.join(root, 'fake-bin');
-    fs.mkdirSync(fakeBinDir, { recursive: true });
-    const fakeBun = path.join(fakeBinDir, 'bun');
-    fs.writeFileSync(fakeBun, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    const hookTarget = { home: paths.gskills, app: paths.app, bun: fakeBun };
-
-    // Case 1: json_hooks with a concurrent foreign edit after install -> rollback strips ONLY gskills hooks!
-    const gemFile = paths.geminiSettings;
-    fs.mkdirSync(path.dirname(gemFile), { recursive: true });
-    const beforeDoc = { theme: 'light' };
-    fs.writeFileSync(gemFile, JSON.stringify(beforeDoc, null, 2) + '\n');
-
-    const j = Journal.open(paths, { argv: ['--harness', 'gemini'] });
-    const opId = j.recordOp({
-      kind: 'json_hooks',
-      harness: 'gemini',
-      target: gemFile,
-      before: JSON.stringify(beforeDoc, null, 2) + '\n',
-      meta: { hook_target: hookTarget },
-    });
-    editGeminiHooks(gemFile, hookTarget, false);
-    const appliedDigest = sha256(fs.readFileSync(gemFile));
-    j.commitOp(opId, { applied: 'gemini-hooks', digest: appliedDigest });
-    j.finish();
-
-    // Concurrent user edit adds a custom setting AND a foreign hook
-    const concurrent = readJson(gemFile);
-    concurrent.user_added_key = 'keep-me';
-    concurrent.hooks.BeforeAgent.push({ hooks: [{ type: 'command', command: 'echo user-hook', timeout: 5000 }] });
-    writeJson(gemFile, concurrent);
-
-    const rb = rollback(paths);
-    expect(rb.ops[0].status).toBe('restored');
-    expect(rb.ops[0].surgical).toBe(true);
-    const afterRb = readJson(gemFile);
-    expect(afterRb.user_added_key).toBe('keep-me');
-    expect(afterRb.hooks.BeforeAgent[0].hooks[0].command).toBe('echo user-hook');
-    expect(JSON.stringify(afterRb)).not.toContain('gskills-hook.mjs');
-
-    // Case 2: pi_extension modified by user blocks rollback with GSKILLS_ROLLBACK_BLOCKED unless --force
-    const extFile = path.join(paths.piExtensionsDir, 'gskills-resolver', 'index.js');
-    fs.mkdirSync(path.dirname(extFile), { recursive: true });
-    const j2 = Journal.open(paths, { argv: ['--harness', 'pi'] });
-    const op2 = j2.recordOp({ kind: 'pi_extension', harness: 'pi', target: extFile, before: null });
-    fs.writeFileSync(extFile, '// generated\n');
-    j2.commitOp(op2, { applied: 'pi-ext', digest: sha256(fs.readFileSync(extFile)) });
-    j2.finish();
-    fs.writeFileSync(extFile, '// user edited\n');
-    expect(() => rollback(paths)).toThrow(/GSKILLS_ROLLBACK_BLOCKED|changed after gskills wrote it/);
-    expect(fs.readFileSync(extFile, 'utf8')).toBe('// user edited\n');
-    rollback(paths, { force: true });
-    expect(fs.existsSync(extFile)).toBe(false);
   });
 });
 
@@ -518,7 +458,7 @@ describe('Upgrade precedence, scoped --resolver-only flags, mode-gated plugin-ho
     expect(health.pi.status).toBe('ok');
   });
 
-  test('Pass 1 regressions: linked-profile Gemini activation root, pending json_hooks noop, pending_detach bundle retention, legacy OpenClaw refusal, and Pi digest-checked detach', async () => {
+  test('Pass 1 regressions: linked-profile Gemini activation root, pending_detach bundle retention, legacy OpenClaw refusal, and Pi digest-checked detach', async () => {
     const root = testDir('ro-p1-reg');
     const env = makeEnv(root);
     const paths = gskillsPaths(env);
@@ -555,18 +495,7 @@ describe('Upgrade precedence, scoped --resolver-only flags, mode-gated plugin-ho
     const actDoc = readJson(path.join(paths.gskills, 'skill-activated.json'), null);
     expect(Object.keys(actDoc?.skills ?? {})).toContain('qr-code');
 
-    // 2. Pending json_hooks op where file is still untouched at before_sha256 is a clean no-op
-    const hookFile = path.join(root, 'pre-existing-claude.json');
-    const initialDoc = { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo existing', _gskills: 'gskills-hooks-v1' }] }] } };
-    writeJson(hookFile, initialDoc);
-    const beforeRaw = fs.readFileSync(hookFile, 'utf8');
-    const j = Journal.open(paths, { argv: ['--harness', 'claude-code'] });
-    j.recordOp({ kind: 'json_hooks', target: hookFile, harness: 'claude-code', before: beforeRaw });
-    const rbRes = rollbackOps(j.data, paths);
-    expect(rbRes[0].noop).toBe(true);
-    expect(fs.readFileSync(hookFile, 'utf8')).toBe(beforeRaw);
-
-    // 3. pruneResolverBundles retains hashes referenced in pending_detach
+    // 2. pruneResolverBundles retains hashes referenced in pending_detach
     const appDir = path.join(root, 'fake-app');
     const coreDir = path.join(appDir, 'lib', 'core');
     fs.mkdirSync(coreDir, { recursive: true });
@@ -582,7 +511,7 @@ describe('Upgrade precedence, scoped --resolver-only flags, mode-gated plugin-ho
     expect(pruned.kept).toContain(b1.sha256);
     expect(pruned.removed).toContain(b2.sha256);
 
-    // 4. Legacy OpenClaw scoped --harness openclaw uninstall is refused cleanly
+    // 3. Legacy OpenClaw scoped --harness openclaw uninstall is refused cleanly
     const ocRoot = testDir('ro-oc-legacy-refuse');
     const ocEnv = { ...makeEnv(ocRoot), OPENCLAW_STATE_DIR: path.join(ocRoot, 'oc-state') };
     const ocPaths = gskillsPaths(ocEnv);
@@ -600,7 +529,7 @@ describe('Upgrade precedence, scoped --resolver-only flags, mode-gated plugin-ho
     expect(ocAfter.harnesses.openclaw).toBeDefined();
     expect(ocAfter.openclaw_pins).toEqual({ main: ['qr-code'] });
 
-    // 5. Pi detach preserves user-edited extension files and removes only unedited managed files
+    // 4. Pi detach preserves user-edited extension files and removes only unedited managed files
     const piRoot = testDir('ro-pi-detach');
     const piEnv = makeEnv(piRoot);
     const piPaths = gskillsPaths(piEnv);

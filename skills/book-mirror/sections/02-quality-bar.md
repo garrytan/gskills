@@ -74,7 +74,7 @@ Set `pdf` to `null` when no PDF was requested or rendered. Set `work_dir` to `nu
 - [ ] User-supplied book validated locally; actual edition, copyright, and read coverage recorded separately; source file kept private.
 - [ ] `$WORK/chapters/NNN.txt` extracted in reading order; extraction acceptance gate passed; `INDEX.md` written.
 - [ ] `$CONTEXT` combines baseline pack + per-chapter deep retrieval; sufficiency gate passed or thin-context mirror explicitly approved.
-- [ ] User approved the cost estimate, personal-data scope sent to the model provider, and paid fact-extraction notice (if first save in session); `gbrain book-mirror` exited 0 (or partial coverage explicitly labelled).
+- [ ] User approved the cost estimate and paid fact-extraction notice (if first save in session); `gbrain book-mirror` exited 0 (or partial coverage explicitly labelled).
 - [ ] `media/books/<slug>-personalized.md` written with `type: media`, `subtype: book`, `visibility: private`, `sensitivity: private`, and `validate: false` in frontmatter; layout check clean (zero bare markdown pipe tables).
 - [ ] Fact-check complete against retrieved sources and `USER.md`; back-links added on referenced pages; 1–5 atoms extracted (with `sensitivity: private` and `visibility: private` on any reader-derived atom) and back-linked both ways.
 - [ ] Repetition self-check clean (no theme anchors more than 3 chapters); optional cross-modal eval run when requested.
