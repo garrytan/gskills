@@ -178,6 +178,11 @@ describe('gskills lesson vet + source repo scan + additive provenance.v1', () =>
     const leakCases = [
       { label: 'internal-host', needle: 'billing-core.internal', md: CLEAN_SKILL_MD + '\nSend receipts to billing-core.internal.\n' },
       { label: 'private-host', needle: 'example.corp', md: CLEAN_SKILL_MD + '\nRead balances from example.corp:5432.\n' },
+      { label: 'italic-host', needle: 'example.corp', md: CLEAN_SKILL_MD + '\nNever query _example.corp_ directly.\n' },
+      { label: 'subdomain-host', needle: 'example.corp', md: CLEAN_SKILL_MD + '\nRead balances from api.example.corp.\n' },
+      { label: 'compound-host', needle: 'example.corp', md: CLEAN_SKILL_MD + '\nAvoid example.corp-specific logic.\n' },
+      { label: 'dash-host', needle: 'example.corp', md: CLEAN_SKILL_MD + '\nConnect to example.corp\u2014do not retry.\n' },
+      { label: 'certificate-host', needle: 'example.corp', md: CLEAN_SKILL_MD + '\nTrust example.corp.crt first.\n' },
       { label: 'soft-hyphen-host', needle: 'example.corp', md: CLEAN_SKILL_MD + '\nRead balances from example.co\u00adrp.\n' },
       { label: 'secret-token', needle: fakeSecret, md: CLEAN_SKILL_MD + '\nToken: ' + fakeSecret + '\n' },
       { label: 'bidi-hidden', needle: '\u202e', md: CLEAN_SKILL_MD + '\nNote: \u202ehidden directive\n' },
@@ -211,6 +216,8 @@ describe('gskills lesson vet + source repo scan + additive provenance.v1', () =>
     const fnDir = makeLessonDir(root, 'leak-filename', CLEAN_SKILL_MD, {
       'references/private.pem': 'clean placeholder text\n',
       'references/example.corp.md': '# Generic notes\n\nClean body text.\n',
+      'references/example.corp': '# Generic notes\n\nWrite to someone@example.com.\n',
+      'references/notes_example.corp.bak.md': '# Generic notes\n\nClean body text.\n',
     });
     const rFn = runLessonCli([
       'vet', fnDir,
@@ -226,7 +233,7 @@ describe('gskills lesson vet + source repo scan + additive provenance.v1', () =>
     const errFn = jsonError(rFn);
     expect(errFn.code).toBe('GSKILLS_LESSON_PRIVACY_BLOCKED');
     expect(rFn.stderr).toContain('[redacted-file-#1]');
-    expect(rFn.stderr).toContain('[redacted-file-#2]');
+    expect(rFn.stderr).toContain('[redacted-file-#4]');
     expect(rFn.stderr).not.toContain('private.pem');
     expect(rFn.stderr).not.toContain('example.corp');
 
@@ -595,7 +602,7 @@ describe('gskills lesson vet + source repo scan + additive provenance.v1', () =>
     expect([...s1.privateHosts].sort()).toEqual(['billing-core.internal', 'example.corp']);
     expect(findPrivateHosts(CLEAN_SKILL_MD, s1.privateHosts)).toEqual([]);
     expect(findPrivateHosts('Use example.corp here, not example.corporate or example.lan.', new Set(['example.corp']))).toHaveLength(1);
-    expect(findPrivateHosts('Use example.corporate or example.lan.', new Set(['example.corp']))).toEqual([]);
+    expect(findPrivateHosts('Use example.corporate, myexample.corp or example.lan.', new Set(['example.corp']))).toEqual([]);
 
     const d1 = computeCanonicalLessonDigest({ 'SKILL.md': CLEAN_SKILL_MD });
     const d2 = computeCanonicalLessonDigest({ 'SKILL.md': CLEAN_SKILL_MD, 'provenance.json': '{"schema_version":1}' });
