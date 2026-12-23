@@ -12,13 +12,15 @@ git -C ~/gskills-back sparse-checkout set --no-cone '/*' '!/bench/results/'
 
 This runs that release's own installer, so gskills' program goes back along with its skills and hooks. The skills you edited, your own skills and the ones you turned off stay as they are ([Install a named release](install.md#install-a-named-release)). If you set `--harness` or `GSKILLS_HOME` when you installed, give them to `install.mjs` again. Afterwards you can delete `~/gskills-back`.
 
+**Still on v1.1.0 or older?** Use these steps too, not `gskills rollback`. That command undoes only the last change, which can be a `gskills add` you ran after the update.
+
 **Going back to v1.0.2 or older?** Take gskills out of your tools first, naming each one you use it with:
 
 ```bash
 gskills uninstall --harness claude-code,codex,gemini --yes
 ```
 
-Those releases don't recognise the newer hook lines in your tools' settings. Without this step they add their own next to them, and leave the newer ones behind when you uninstall. This step keeps your skills and what you turned off.
+Then give `install.mjs` above the same `--harness` list. Skip this for OpenClaw, which doesn't need it. Those releases don't recognise the newer hook lines in your tools' settings: without this step they add their own next to them, and leave the newer ones behind when you uninstall. It keeps your skills and what you turned off. An edit that is only in the copy Claude Code loads goes to a `gskills-kept-` folder in your home, and it prints where; with autosave on, it's in your own copy of the skill too. v1.0.0 has no `gskills skills off`, so it puts the skills you turned off back.
 
 `--expect-commit` also keeps you there: the scheduled `gskills sync` then only says that a newer release is out. When you want updates again, run `gskills sync` yourself, or install a newer release.
 
