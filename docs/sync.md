@@ -27,7 +27,8 @@ gskills sync --check
 # Run deterministic Stage-1 sync now (manual runs bypass scheduled soak)
 gskills sync
 
-# Inspect current sync status, active generation, effective harness loads, and queued items
+# Inspect current sync status, active generation, effective harness loads, and queued items.
+# Says "unfinished", and exits 1, when the last install stopped partway
 gskills sync status
 
 # Inspect or change the active origin (without mutating install-receipt.json)
