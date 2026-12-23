@@ -10,6 +10,8 @@
 
 - The hint for an optional skill set shows the whole command, also when the path is long.
 
+- On OpenClaw, installs, updates and `gskills sync` are faster. gskills used to start the `openclaw` command again for each question, a few seconds each time, and often asked the same thing twice. Now it asks once, and asks several things at the same time.
+
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
