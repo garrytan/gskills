@@ -90,6 +90,7 @@ For major `README.md` overhauls or public launches, run a blind cold-developer r
   - Target `>= 7/10` on all four axes from both model families.
   - Cap each reviewer at **3 surgical rewrite recommendations** per pass.
   - Run at most **2 fix passes**; never silently alter verified counts, CLI flags, or command outputs while polishing prose.
+  - If anything is still open after the second pass, hand over the best version and list what is left. Take out any leaked secret or private path first. Do another pass whenever the user asks for one.
 
 ### Reusable Stage 2 cold-developer prompt
 
@@ -117,4 +118,4 @@ Return:
 Include both Stage 1 and Stage 2 receipts in the pull request description:
 
 - **Stage 1 (`readme-lint.mjs`):** exact invocation, before/after line and word counts, `0 errors / 0 warnings`.
-- **Stage 2 (Cold-developer 4-axis gate):** both reviewer model names, per-axis scores (`1-10`), `HARD_BLOCKS: none`, and a one-line summary of any surgical edits applied between Pass 1 and Pass 2.
+- **Stage 2 (Cold-developer 4-axis gate):** both reviewer model names, per-axis scores (`1-10`), `HARD_BLOCKS` (`none`, or what is left), and a one-line summary of any surgical edits applied between Pass 1 and Pass 2.

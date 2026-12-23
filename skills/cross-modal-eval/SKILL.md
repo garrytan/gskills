@@ -152,8 +152,8 @@ the user agrees. When the user asked for the eval, run it.
   mean did not fall and no dimension dropped more than 0.5, and `regression`
   otherwise, including when the two runs had a different task, panel,
   dimensions or bar and so cannot be compared.
-- At most three fix rounds. If it still doesn't pass, report what is left; do
-  not call it passed.
+- At most three fix rounds (more if the user asks). If it still fails, report
+  what is left; do not call it passed.
 
 ## 5. When a judge fails or declines
 

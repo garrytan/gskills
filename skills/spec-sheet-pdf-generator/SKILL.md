@@ -127,6 +127,8 @@ Before delivering the package, visually inspect the rendered output:
    `label_offset_mm` in the component JSON, re-run `lint` and `build`, and
    re-inspect the newly rendered page (up to 3 repair passes). Never deliver an
    uninspected output.
+4. If defects are left after the third pass, deliver the best version and say
+   which ones. Do another pass whenever the user asks for one.
 
 ## Hardening notes
 
