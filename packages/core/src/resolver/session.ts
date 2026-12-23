@@ -26,6 +26,7 @@ import { promises, readdirSync, readFileSync, statSync, unlinkSync } from 'node:
 const { mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } = promises;
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { TURN_CONSTRAINTS_MAX } from './applicability.js';
 import { ensureDir, writeFileDurable } from './fsutil.js';
 import { acquireLease, type Lease, releaseLease, releaseLeaseAsync, tryAcquireLeaseAsync } from './lock.js';
 import { logsDir, sessionsDir } from './paths.js';
@@ -213,7 +214,7 @@ function sanitizeConstraints(raw: unknown): string[] {
     raw
       .filter((x): x is string => typeof x === 'string' && /^[a-z][a-z0-9_]{1,39}$/.test(x.trim().toLowerCase()))
       .map(x => x.trim().toLowerCase()),
-  )].slice(0, 12);
+  )].slice(0, TURN_CONSTRAINTS_MAX);
 }
 
 function sanitizeTopicHashes(raw: unknown): string[] {
@@ -774,7 +775,7 @@ export async function confirmSessionTaskRead(
     const reqAudience = opts.audience;
 
     const actorMatches = (rec: { actor_hash?: string; audience?: 'owner' | 'others' }): boolean => {
-      if (rec.audience === 'owner' && reqAudience === 'others') return false;
+      if (rec.audience !== undefined && reqAudience !== undefined && rec.audience !== reqAudience) return false;
       if (rec.actor_hash !== undefined && reqActorHash !== rec.actor_hash) return false;
       if (rec.actor_hash === undefined && reqActorHash !== undefined) return false;
       return true;

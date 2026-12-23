@@ -1212,7 +1212,29 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     };
     const scope = input.shadow ? 'shadow' : 'on';
     const key = input.session_id ? sessionKey(scope, input.harness, input.session_id) : null;
-    const state: SessionState = key && !input.reset_session ? loadSession(home, key) : freshState();
+    const others = opts.audience === 'others';
+    // Bounded active-task continuity, turn-scoped constraints & fail-closed lifecycle checks
+    // (strictly bypassed when applicability_layer === 'off').
+    const effectiveActorId = opts.actorId ?? opts.callerScope?.authority_id ?? input.actor_id;
+    const currentActorHash = appActive ? actorDigest(effectiveActorId) : undefined;
+    const currentAudience: 'owner' | 'others' = others ? 'others' : 'owner';
+    const actorMatchesScope = (rec: { actor_hash?: string; audience?: 'owner' | 'others' } | undefined): boolean => {
+      if (!rec) return true;
+      if (rec.audience !== undefined && rec.audience !== currentAudience) return false;
+      if (rec.actor_hash !== undefined && currentActorHash !== rec.actor_hash) return false;
+      if (rec.actor_hash === undefined && currentActorHash !== undefined) return false;
+      return true;
+    };
+    const diskState: SessionState = key ? loadSession(home, key) : freshState();
+    const foreignLiveOnDisk = Boolean(
+      appActive && key && input.reset_session && (
+        (diskState.active_task && !actorMatchesScope(diskState.active_task) && now - diskState.active_task.updated_at <= diskState.active_task.ttl_ms)
+        || (diskState.pending_task && !actorMatchesScope(diskState.pending_task) && now - diskState.pending_task.updated_at <= diskState.pending_task.ttl_ms)
+        || (diskState.session_constraints && !actorMatchesScope(diskState.session_constraints) && now - diskState.session_constraints.updated_at <= diskState.session_constraints.ttl_ms)
+      ),
+    );
+    const effectiveReset = Boolean(input.reset_session && !foreignLiveOnDisk);
+    const state: SessionState = key && !effectiveReset ? diskState : freshState();
     const turnNo = state.turn + 1;
     const spentFrac = budget === 0 ? 1 : state.spent / budget;
     const kEff = spentFrac < 0.5 ? input.top_k : spentFrac < 0.8 ? Math.min(input.top_k, 3) : 1;
@@ -1254,8 +1276,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
               ...(active_task !== undefined ? { active_task } : {}),
               ...(pending_task !== undefined ? { pending_task } : {}),
               ...(session_constraints !== undefined ? { session_constraints } : {}),
-              ...(hasTaskMutation ? { expected_active_task_rev: input.reset_session ? 0 : (state.active_task_rev ?? 0) } : {}),
-              reset: input.reset_session,
+              ...(hasTaskMutation ? { expected_active_task_rev: effectiveReset ? 0 : (state.active_task_rev ?? 0) } : {}),
+              reset: effectiveReset,
               ...(cacheReceipt ? { picker_cache: cacheReceipt } : {}),
             },
           }
@@ -1267,19 +1289,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return { output: quiet, shadowOutput: { ...out, shadow: true }, ...(explain ? { explain } : {}), commit, pending };
     };
 
-    const others = opts.audience === 'others';
-    // Bounded active-task continuity, turn-scoped constraints & fail-closed lifecycle checks
-    // (strictly bypassed when applicability_layer === 'off').
-    const effectiveActorId = opts.actorId ?? opts.callerScope?.authority_id ?? input.actor_id;
-    const currentActorHash = appActive ? actorDigest(effectiveActorId) : undefined;
-    const currentAudience: 'owner' | 'others' = others ? 'others' : 'owner';
-    const actorMatchesScope = (rec: { actor_hash?: string; audience?: 'owner' | 'others' } | undefined): boolean => {
-      if (!rec) return true;
-      if (rec.audience === 'owner' && others) return false;
-      if (rec.actor_hash !== undefined && currentActorHash !== rec.actor_hash) return false;
-      if (rec.actor_hash === undefined && currentActorHash !== undefined) return false;
-      return true;
-    };
+
     const rawActiveTask: ActiveTaskState | undefined = appActive && key ? state.active_task : undefined;
     const activeTaskActorMismatch = Boolean(rawActiveTask && !actorMatchesScope(rawActiveTask));
     const rawActiveTaskExpired = Boolean(
@@ -1551,9 +1561,20 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           read_confirmed: Boolean(liveActiveTask?.read_confirmed),
           reason: 'cancelled',
         };
+        const cancelSc: SessionConstraintsState | null = turnConstraints.length > 0
+          ? buildSessionConstraints(turnConstraints, turnTopicHashes)
+          : null;
         return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep, execution_authority: 'none' },
-          { tokens: 0, suggested: [], resuggested: [], active_task: tombstone, pending_task: null, session_constraints: null },
+          {
+            ...base,
+            no_skill: true,
+            no_skill_reason: 'no_match',
+            block_reason: 'no_match',
+            active_task: rep,
+            execution_authority: 'none',
+            ...(turnConstraints.length > 0 ? { active_constraints: turnConstraints } : {}),
+          },
+          { tokens: 0, suggested: [], resuggested: [], active_task: tombstone, pending_task: null, session_constraints: cancelSc },
         );
       }
       if (taskLifecycleIntent === 'pause' && liveActiveTask) {

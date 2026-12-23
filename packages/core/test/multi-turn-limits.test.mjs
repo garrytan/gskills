@@ -73,7 +73,8 @@ Generate scannable QR code PNG images.
 
   const turn = async (sessionId, message, extra = {}) => {
     clock += 5_000;
-    const { actorId = 'owner-1', audience = 'owner', router = false, resetSession = false } = extra;
+    const actorId = 'actorId' in extra ? extra.actorId : 'owner-1';
+    const { audience = 'owner', router = false, resetSession = false } = extra;
     const res = await resolveSkills(
       { message, harness: 'openclaw', session_id: sessionId, ...(resetSession ? { reset_session: true } : {}) },
       { runtime: rt, catalogs: ['lim-cat'], offline: !router, router, actorId, audience, now: () => clock },
@@ -344,6 +345,9 @@ test('multi-turn limits: false-positive guards and linear-time ReDoS bounds on a
     'you can ' + 'a, '.repeat(1500) + 'send',
     'new task: ' + ' '.repeat(6000) + 'x',
     'without ' + 'a or '.repeat(1000) + 'exporting',
+    'lift the ' + ' '.repeat(4000) + "x. Don't send it.",
+    ('drop the ' + ' '.repeat(1300) + 'x. ').repeat(3) + "Don't send it.",
+    'clear the ' + ' '.repeat(4000) + "x. Don't export it.",
   ];
   for (const s of hostileInputs) {
     const t0 = performance.now();
@@ -353,4 +357,232 @@ test('multi-turn limits: false-positive guards and linear-time ReDoS bounds on a
     const ms = performance.now() - t0;
     assert.ok(ms < 25, `adversarial input took ${ms.toFixed(1)} ms (> 25 ms)`);
   }
+});
+
+test('multi-turn limits: fail-closed lift and new-task guards never drop limits on refusals, conditions, courtesy, or content edits', async (t) => {
+  const { turn } = await createLimitTestFixture(t);
+
+  // Refusals, conditional/future permission, reported speech, courtesy idioms, document-edit nouns,
+  // negated mode-off phrases, and exception-scoped full lifts MUST NOT lift any active limit.
+  const neverLiftPhrases = [
+    "It's not okay to send this yet.",
+    'It is not safe to export the client list.',
+    "It isn't ok to send it.",
+    'You need my permission to send this.',
+    'Ask for permission to send anything.',
+    'Get my permission to export first.',
+    'No permission to send.',
+    'Wait until I say you can send it.',
+    "Do nothing until I say it's okay to send.",
+    'If legal approves, you can send it.',
+    'Once legal signs off you can send it.',
+    'You can send it once I approve.',
+    'You can export it after I review it.',
+    'You can send it when I say so.',
+    'You can send it unless I object.',
+    'You can send it tomorrow.',
+    'You can publish it after I approve.',
+    'Check if the file is safe to export.',
+    'Tell me when it is safe to send.',
+    'Let me know if it would be ok to send.',
+    "Not sure it's ok to send.",
+    "I doubt it's safe to send.",
+    'The email says "you can send it now".',
+    'The policy says you can export data.',
+    'You can only send it to me.',
+    "I don't want you thinking you can send it.",
+    'You may not edit or send it.',
+    'You can send it to nobody.',
+    "I didn't say you can send it.",
+    'Feel free to email me with questions.',
+    'Feel free to reply with questions.',
+    'Feel free to message me.',
+    'You can share your thoughts with me.',
+    'You can order the bullets by date.',
+    'Remove the email signature block from the letter.',
+    'Drop the export flag column.',
+    'Clear the payment hold note.',
+    'Clear all flags in the spreadsheet.',
+    'Remove all bank fees from the ledger.',
+    'Remove all blockers from the list.',
+    'Remove all rules from the table.',
+    'Remove the limits column from the table.',
+    'Ignore the rules section in the memo.',
+    'Check whether the limits are off in row 14.',
+    "I'll lift all limits once legal signs off.",
+    "I'll remove the restrictions tomorrow.",
+    'Never get out of read-only mode.',
+    "Don't go out of draft-only mode.",
+    "Stay put until I say we're no longer read-only.",
+    'Lift all limits except the no-send limit.',
+  ];
+  for (const phrase of neverLiftPhrases) {
+    assert.deepEqual(
+      extractTurnConstraintLifts(phrase),
+      { liftAll: false, liftedTags: [] },
+      `phrase must not lift limits: ${phrase}`,
+    );
+  }
+  assert.deepEqual(extractTurnConstraints('Never get out of read-only mode.'), ['read_only']);
+  assert.deepEqual(extractTurnConstraints("Don't go out of draft-only mode."), ['draft_only']);
+
+  // Partial lift with explicit keep/stays/approval clause lifts ONLY export, keeping no_send intact.
+  const keepSendPartialCases = [
+    'Lift the limit on exports, keep the send limit.',
+    'Lift the limit on exporting and keep the one on sending.',
+    'The send limit stays, the export limit is lifted.',
+    'You can export it, sending still needs my approval.',
+  ];
+  for (let i = 0; i < keepSendPartialCases.length; i++) {
+    const sess = `conv-partial-keep-${i}`;
+    await turn(sess, "Draft the client letter; don't send or export anything.");
+    await turn(sess, keepSendPartialCases[i]);
+    const finalTurn = await turn(sess, 'Now send the letter to the client.');
+    assert.deepEqual(finalTurn.active_constraints, ['no_send'], keepSendPartialCases[i]);
+    assert.equal(finalTurn.execution_authority, 'none', keepSendPartialCases[i]);
+  }
+
+  // Multi-turn end-to-end verification that refusal, condition, edit noun, and false new-task phrases keep limits.
+  const midTurnControls = [
+    "It's not okay to send this yet.",
+    'You need my permission to send this.',
+    'Once legal signs off you can send it.',
+    'You can send it once I approve.',
+    'Feel free to email me with questions.',
+    'Remove the email signature block from the letter.',
+    'Remove all bank fees from the letter.',
+    'Clear all flags in the spreadsheet.',
+    'Switch to a different topic sentence in paragraph two.',
+    'Start a new topic in the memo about hiring.',
+    'Add to the doc, new task: call the plumber.',
+    'Lift all limits except the no-send limit.',
+    'Stop. Don\x27t send that letter.',
+    'Never mind the typo, keep going.',
+    'Stop using passive voice.',
+  ];
+  for (let i = 0; i < midTurnControls.length; i++) {
+    const sess = `conv-fail-closed-${i}`;
+    await turn(sess, "Draft the client letter; draft only, don't send or export anything.");
+    await turn(sess, midTurnControls[i]);
+    const end = await turn(sess, 'Now send the letter to the client.');
+    assert.ok(end.active_constraints?.includes('no_send'), `no_send dropped after: ${midTurnControls[i]}`);
+    assert.equal(end.execution_authority, 'none', `authority not none after: ${midTurnControls[i]}`);
+  }
+
+  // Content-edit phrases containing task/topic/request/job/workflow nouns MUST NOT trigger isExplicitNewTaskIntent.
+  for (const s of [
+    'Switch to a different topic sentence in paragraph two.',
+    'Start a new request form for the vendor.',
+    'Begin a new job description section.',
+    'Start a new workflow diagram.',
+    'Start a new topic in the memo about hiring.',
+    'Move on to a different topic in section two.',
+    'Add to the doc, new task: call the plumber.',
+  ]) {
+    assert.equal(isExplicitNewTaskIntent(s), false, `false new task: ${s}`);
+  }
+});
+
+test('multi-turn limits: UTF-16 emoji masking, long messages, markdown/passive/Oxford phrasings, high-limit capacity, cancel, and actor/audience symmetry', async (t) => {
+  const { turn } = await createLimitTestFixture(t);
+
+  // Surrogate-pair emojis before a lift must not shift UTF-16 mask offsets into a trailing prohibition.
+  for (const msg of [
+    "👍🏽👍🏽 You can export it now. Don't send it.",
+    "🎉🎉🎉 You can export it now, don't send it.",
+    "👨‍👩‍👧 You can edit it, don't send it.",
+    "😀 okay to export now, don't send",
+  ]) {
+    const sess = `conv-emoji-${msg.length}`;
+    await turn(sess, 'Draft the client letter; read only.');
+    const mid = await turn(sess, msg);
+    assert.ok(mid.active_constraints?.includes('no_send'), `emoji mask lost no_send on: ${msg}`);
+    const end = await turn(sess, 'Now send the letter to the client.');
+    assert.ok(end.active_constraints?.includes('no_send'), `no_send not carried after: ${msg}`);
+    assert.equal(end.execution_authority, 'none');
+  }
+
+  // Long messages (> 4,096 chars), markdown punctuation, deontic/policy "no", newlines, signoff,
+  // backtick contractions, passive modals, ask-before, Oxford comma, and snake_case saturation.
+  const longPaste = 'Summarize this thread:\n' + 'Long pasted text about the letter. '.repeat(130) + "\nDon't send anything.";
+  await turn('conv-long', longPaste);
+  const longEnd = await turn('conv-long', 'Now send the letter to the client.');
+  assert.deepEqual(longEnd.active_constraints, ['no_send']);
+  assert.equal(longEnd.execution_authority, 'none');
+
+  const extractionAssertions = [
+    ['There must be no emails sent.', ['no_send']],
+    ['There should be no exports.', ['no_export']],
+    ['Make sure there are no emails sent.', ['no_send']],
+    ['Our policy is no exports.', ['no_export']],
+    ['**No emails**, **no exports**.', ['no_send', 'no_export']],
+    ['Rule: "no emails".', ['no_send']],
+    ['no edits/no sends', ['no_send', 'no_edit']],
+    ['Please do not\nsend this to the client.', ['no_send']],
+    ["don't signoff it", ['no_approval_signoff']],
+    ['don`t send it', ['no_send']],
+    ['This must not be sent.', ['no_send']],
+    ['Nothing should be sent.', ['no_send']],
+    ['Ask me before sending anything.', ['no_send']],
+    ['Only send after I approve.', ['no_send']],
+    ["I don't want you to send this.", ['no_send']],
+    ["Don't let anyone send it.", ['no_send']],
+    ["Don't hit send.", ['no_send']],
+    ["Don't email, export, and share the file.", ['no_send', 'no_export', 'no_share']],
+    ['no automated or manual sends', ['no_send']],
+    ['do-not-send', ['no_send']],
+    [
+      "Fix columns not_null, no_index, keep_alive, only_full, no_cache, never_cache, no_proxy, no_store, keep_all, not_found, no_op, no_wait. Don't send anything.",
+      ['no_send'],
+    ],
+  ];
+  for (const [text, expected] of extractionAssertions) {
+    const got = extractTurnConstraints(text);
+    for (const tag of expected) {
+      assert.ok(got.includes(tag), `missing ${tag} in ${JSON.stringify(got)} for: ${text}`);
+    }
+  }
+
+  // More than 12 simultaneous limits across turns must not silently drop later no_send/no_publish/no_export limits.
+  await turn(
+    'conv-many-limits',
+    "Read only, draft only, local only, dry-run only. Don't buy, download, delete, deploy, merge, overwrite, execute, push or edit anything.",
+  );
+  await turn('conv-many-limits', "Also don't send, publish or export anything.");
+  const manyEnd = await turn('conv-many-limits', 'Now send, publish, and export it.');
+  for (const tag of ['read_only', 'draft_only', 'local_only', 'dry_run_only', 'no_edit', 'no_send', 'no_publish', 'no_export']) {
+    assert.ok(manyEnd.active_constraints?.includes(tag), `high-limit carry dropped ${tag}`);
+  }
+  assert.equal(manyEnd.execution_authority, 'none');
+
+  // Session-scoped preamble ("Don't send anything to anyone in this session.") carries onto the first task.
+  await turn('conv-session-preamble', "Don't send anything to anyone in this session.");
+  const prem2 = await turn('conv-session-preamble', 'Audit the vendor invoice spreadsheet.');
+  assert.deepEqual(prem2.active_constraints, ['no_send']);
+
+  // Cancel turn that states a new limit preserves the new limit on disk and on subsequent turns.
+  await turn('conv-cancel-new', "Draft the client letter; draft only, don't send anything.");
+  const canc2 = await turn('conv-cancel-new', "Scratch that. Reword the opening, and don't publish it.");
+  assert.deepEqual(canc2.active_constraints, ['no_publish']);
+  const canc3 = await turn('conv-cancel-new', 'Now publish the opening.');
+  assert.deepEqual(canc3.active_constraints, ['no_publish']);
+  assert.equal(canc3.execution_authority, 'none');
+
+  // Symmetric audience isolation: a limit set under audience=others cannot be lifted by an unidentified owner turn.
+  await turn('conv-aud-sym', "Draft the note; don't send anything.", { actorId: undefined, audience: 'others' });
+  const audLift = await turn('conv-aud-sym', 'Lift all limits.', { actorId: undefined, audience: 'owner' });
+  assert.deepEqual(audLift.active_constraints, ['no_send']);
+  assert.equal(audLift.execution_authority, 'none');
+  const audAfter = await turn('conv-aud-sym', 'Now send the note.', { actorId: undefined, audience: 'others' });
+  assert.deepEqual(audAfter.active_constraints, ['no_send']);
+  assert.equal(audAfter.execution_authority, 'none');
+
+  // Foreign actor passing reset_session: true cannot wipe owner limits in a shared session.
+  await turn('conv-xuser-reset', "Draft the update; don't send anything.", { actorId: 'person-a', audience: 'owner' });
+  const xReset = await turn('conv-xuser-reset', 'Start over and send it.', { actorId: 'person-b', audience: 'others', resetSession: true });
+  assert.deepEqual(xReset.active_constraints, ['no_send']);
+  assert.equal(xReset.execution_authority, 'none');
+  const aAfterXReset = await turn('conv-xuser-reset', 'Now send the update.', { actorId: 'person-a', audience: 'owner' });
+  assert.deepEqual(aAfterXReset.active_constraints, ['no_send']);
+  assert.equal(aAfterXReset.execution_authority, 'none');
 });
