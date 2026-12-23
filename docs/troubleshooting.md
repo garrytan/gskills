@@ -16,6 +16,8 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **`GSKILLS_GBRAIN_TOO_OLD`.** `--yes` doesn't upgrade GBrain. Upgrade it with `bun install -g github:garrytan/gbrain#stable`, or pass `--standalone` (`--no-brain`) to install without GBrain.
 
+**`GSKILLS_CLAUDE_TOO_OLD`.** gskills' plugin, and any source you follow with `gskills follow`, needs Claude Code 2.1.292 or newer. Run `claude update` and run the same command again. To install for your other harnesses only, pass `--skip-harness claude-code`. Nothing was changed.
+
 **`GSKILLS_GBRAIN_RUNTIME_ERROR`.** The `gbrain` binary was found, but `gbrain --version` failed to start or crashed (for example because an older `bun` on `PATH` shadowed `~/.bun/bin/bun` or a native runtime dependency failed). The error names the exact `gbrain` path, every Bun candidate tested, and the underlying exit code and stderr. Fix the GBrain/Bun runtime, put `~/.bun/bin` ahead of older `bun` copies on `PATH`, or run `install.mjs --standalone` (`--no-brain`).
 
 **`GSKILLS_MIGRATE_STALE` or `GSKILLS_MIGRATE_FAILED`.** `GSKILLS_MIGRATE_STALE` (exit 7) means Codex skills or gskills state changed between `--migrate-codex preview` and `--migrate-codex apply`; run preview again for a fresh confirmation token. `GSKILLS_MIGRATE_FAILED` means an apply failed and the Codex symlinks are back as they were; fix the cause it names and run it again.

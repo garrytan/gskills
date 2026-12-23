@@ -18,7 +18,7 @@ describe('the error contract', () => {
   beforeAll(() => { root = tempDir('errors'); src = makeSource(root, 'skills-v1'); });
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  const fakeClaude = { claude: 'echo "2.1.0 (Claude Code)"' };
+  const fakeClaude = { claude: 'echo "2.1.292 (Claude Code)"' };
 
   test('the bootstrap line stops with GSKILLS_BUN_MISSING before anything runs when Bun is not on PATH', () => {
     const env = makeEnv(root, { PATH: '/usr/bin:/bin' });
@@ -40,7 +40,7 @@ describe('the error contract', () => {
     expect(e.fix).toContain('gbrain init --pglite --no-embedding');
     expect(e.side_effects).toBe('none');
     expect(e.retries_safe).toBe(3);
-    expect(e.context.harnesses).toContain('claude-code 2.1.0');
+    expect(e.context.harnesses).toContain('claude-code 2.1.292');
     expect(e.docs).toEndWith('#gskills_gbrain_missing');
     expect(fs.existsSync(path.join(env.HOME, '.gskills'))).toBe(false);
   });

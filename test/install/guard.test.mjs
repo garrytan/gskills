@@ -710,7 +710,7 @@ describe('install, level and uninstall', () => {
   });
 
   test('doctor reads the Claude Code version from the last guard sync, so a rule gone after an upgrade is reported', () => {
-    const m = machine('doctor-upgraded', { version: '2.1.0' });
+    const m = machine('doctor-upgraded', { version: '2.1.292' });
     expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
     m.env.FAKE_CLAUDE_VERSION = TESTED['claude-code'];
     expect(cli(m, ['guard', 'sync']).status).toBe(0);
@@ -721,10 +721,10 @@ describe('install, level and uninstall', () => {
   });
 
   test('a Claude Code older than the tested version gets the reminder only, and says so', () => {
-    const m = machine('old-claude', { version: '2.1.0' });
+    const m = machine('old-claude', { version: '2.1.292' });
     const r = install(m.src, ['--yes', '--harness', 'claude-code'], m.env);
     expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain('Claude Code 2.1.0 is older than 2.1.332');
+    expect(r.out).toContain('Claude Code 2.1.292 is older than 2.1.332');
     expect(m.settings().permissions?.ask ?? []).toEqual([]);
     expect(gskills(['status'], m.env).out + cli(m, ['status']).out).toContain('guard reminder only');
   });

@@ -160,7 +160,12 @@ describe('--harness openclaw', () => {
     expect(snapshot(h.state)).toEqual(before);
     expect(h.ran('gbrain').filter((l) => /^init\b/.test(l) || l.includes('--skill-loading') || /^(config|skills|setup)\b/.test(l))).toEqual([]);
     const skills = path.join(h.env.GSKILLS_HOME, 'skills');
-    expect(h.ran('openclaw')).toEqual(['config get agents --json', '--version', 'config get skills.load.extraDirs --json', 'config get agents --json', 'agents list --json', 'skills list --json --agent scout', 'skills list --json --agent ledger', 'config get skills.load.extraDirs --json', 'config set skills.load.extraDirs ' + JSON.stringify([skills]) + ' --strict-json --expect-current-absent', 'config get agents --json', 'agents list --json', 'config get skills.load.extraDirs --json', 'skills list --json --agent scout', 'skills list --json --agent ledger']);
+    // gskills asks each question once before it changes OpenClaw's config and once after, some at the same time.
+    const asks = ['agents list --json', 'config get agents --json', 'config get skills.load.extraDirs --json', 'skills list --json --agent ledger', 'skills list --json --agent scout'];
+    const ran = h.ran('openclaw');
+    const set = ran.indexOf('config set skills.load.extraDirs ' + JSON.stringify([skills]) + ' --strict-json --expect-current-absent');
+    expect(ran.slice(0, set).sort()).toEqual(['--version', ...asks]);
+    expect(ran.slice(set + 1).sort()).toEqual(asks);
     expect(h.extra()).toEqual([skills]);
     expect(fs.existsSync(h.env.GBRAIN_HOME)).toBe(false);
     expect(r.stdout).toContain('Set GSKILLS_HOME=' + h.env.GSKILLS_HOME + ' in the OpenClaw gateway\'s environment');
@@ -1995,7 +2000,7 @@ describe('levels above 0 on OpenClaw', () => {
 
   test('--rule host, or a level OpenClaw can\'t take, is refused before the GBrain step, so nothing is installed', () => {
     const h = unverified(host('rule-before-gbrain', { gbrain: false, bunShim: true }));
-    const claudeBin = shimBin(path.join(h.root, 'claude-bin'), { claude: 'echo "2.1.0 (Claude Code)"' });
+    const claudeBin = shimBin(path.join(h.root, 'claude-bin'), { claude: 'echo "2.1.292 (Claude Code)"' });
     const env = { ...h.env, PATH: claudeBin + ':' + h.env.PATH };
     const e = jsonError(install(h.src, ['--harness', 'claude-code', '--yes', '--rule', 'host', '--json'], env));
     expect(e.code).toBe('GSKILLS_USAGE');
