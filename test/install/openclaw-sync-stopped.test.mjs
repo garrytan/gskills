@@ -2,7 +2,8 @@ import { expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gskillsPaths, readJson, shellQuote } from '../../lib/install/util.mjs';
-import { git, gskills, install, makeEnv, makeSource, publish, run, shimBin, testDir } from './helpers.mjs';
+import { folderInventoryDigest } from '../../lib/install/folder-host.mjs';
+import { git, gskills, install, makeEnv, makeSource, publish, shimBin, testDir } from './helpers.mjs';
 
 setDefaultTimeout(180_000);
 
@@ -14,6 +15,8 @@ const STOPS = [
   ['openclaw-standalone-workspace', 'touch', true],
   ['openclaw-standalone-workspace', 'start', false],
 ];
+
+const unfinished = (paths) => path.join(paths.gskills, 'install-unfinished.json');
 
 const withModes = (dir) => {
   const names = fs.readdirSync(path.join(dir, 'skills')).filter((n) => fs.existsSync(path.join(dir, 'skills', n, 'SKILL.md')));
@@ -59,7 +62,7 @@ for (const [step, at, newCode] of STOPS) test('gskills sync keeps and names Open
   const v2 = release('v1.1.0', 'skills-v2', newCode);
   const stopped = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: at });
   expect(stopped.status, stopped.out).not.toBe(0);
-  expect(readJson(paths.journal)).toMatchObject({ status: 'running', current_step: step });
+  expect(readJson(unfinished(paths)).step).toBe(step);
 
   // One skill the release changes, two it doesn't (gskills backs up the first one before the
   // 'touch' stop), a new file in another, and a new skill.
@@ -72,144 +75,110 @@ for (const [step, at, newCode] of STOPS) test('gskills sync keeps and names Open
   };
   fs.mkdirSync(copy('my-later'));
   fs.writeFileSync(copy('my-later', 'SKILL.md'), '---\nname: my-later\ndescription: "Mine."\n---\n');
+  // The 'touch' stop leaves the first skill moved aside.
+  fs.mkdirSync(copy('fixture-follow-up-chaser'), { recursive: true });
   for (const [file, text] of Object.entries(edits)) fs.appendFileSync(file, '\n' + text + '\n');
 
   const again = gskills(['sync'], env);
   expect([0, 4, 6], again.out).toContain(again.status);
   expect(again.out).toContain(newCode ? 'via verified child installer' : 'via in-process');
   expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
-  expect(readJson(paths.journal).status).toBe('complete');
+  expect(fs.existsSync(unfinished(paths))).toBe(false);
   const replaced = Object.entries(edits).filter(([file, text]) => !fs.existsSync(file) || !fs.readFileSync(file, 'utf8').includes(text)).map(([, text]) => text);
   expect(replaced, again.out).toEqual([]);
   expect(again.out).toContain('Kept locally modified OpenClaw workspace skill(s) instead of overwriting them: fixture-follow-up-chaser, fixture-meeting-prep, fixture-plain-helper, fixture-recall-first.');
-
-  // Going back must work too, and leave every edit in place or in a copy it names.
-  let back = gskills(['rollback'], env);
-  if (back.out.includes('GSKILLS_ROLLBACK_BLOCKED')) back = gskills(['rollback', '--force'], env);
-  expect(back.status, back.out).toBe(0);
-  const named = [...back.out.matchAll(/^Kept a copy of .*: (.+)$/gm)].map((m) => m[1]);
-  const lost = Object.values(edits).filter((text) => ![copy(), ...named].some((dir) => run('grep', ['-rqF', text, dir], env).status === 0));
-  expect(lost, back.out).toEqual([]);
+  for (const file of [path.join(paths.skills, 'fixture-since-last-time', 'SKILL.md'), copy('fixture-since-last-time', 'SKILL.md')]) expect(fs.readFileSync(file, 'utf8')).toContain('Version 2.');
+  expect(again.out).not.toContain('fixture-since-last-time');
 });
 
-function stopWhileCopying(root, copy) {
-  const preload = path.join(root, 'stop-copy.mjs');
+// Stops an update right after it moves the old copy of a skill aside ('aside') or
+// puts the new one in place ('placed'), or adds a file to a copy it just moved
+// aside ('note').
+const atSwap = (root, copy) => {
+  const preload = path.join(root, 'at-swap.mjs');
   fs.writeFileSync(preload, [
     "import fs from 'node:fs';",
     "import path from 'node:path';",
-    'const copy = fs.cpSync;',
-    'const stop = () => process.kill(process.pid, \'SIGKILL\');',
-    'fs.cpSync = function (from, to, ...rest) {',
-    '  const mine = String(to).startsWith(' + JSON.stringify(copy() + path.sep) + ');',
-    "  if (mine && process.env.STOP_AT === 'after' && path.basename(to) > 'fixture-plain-helper') stop();",
-    "  if (mine && path.basename(to) === (process.env.STOP_AT === 'new' ? 'fixture-new-in-v2' : process.env.STOP_SKILL ?? 'fixture-plain-helper') && process.env.STOP_AT !== 'after') {",
-    "    if (process.env.STOP_AT !== 'before') { fs.mkdirSync(to, { recursive: true }); fs.writeFileSync(path.join(to, 'SKILL.md'), '---'); }",
-    '    stop();',
-    '  }',
-    '  return copy.call(this, from, to, ...rest);',
+    'const rename = fs.renameSync;',
+    'const mine = (p) => String(p) === ' + JSON.stringify(copy() + path.sep) + ' + process.env.STOP_SKILL;',
+    'fs.renameSync = function (from, to) {',
+    "  if (process.env.STOP_AT === 'note' && mine(from)) fs.writeFileSync(path.join(from, 'saved-now.md'), 'SAVED-NOW\\n');",
+    '  const result = rename.call(this, from, to);',
+    "  if ((process.env.STOP_AT === 'aside' && mine(from)) || (process.env.STOP_AT === 'placed' && mine(to))) process.kill(process.pid, 'SIGKILL');",
+    '  return result;',
     '};',
   ].join('\n') + '\n');
   return preload;
-}
+};
 
-// 'before' stops as a changed skill is about to be written, 'part' with half of it
-// written, 'after' once it is in place, and 'new' with half of a skill the release adds.
-for (const at of ['before', 'part', 'after', 'new']) test('gskills sync replaces its own workspace copies, not the user\'s, after an update stopped while writing them (' + at + ')', () => {
+for (const [at, ...stops] of [['aside', 'fixture-plain-helper'], ['placed', 'fixture-plain-helper'], ['placed', 'fixture-new-in-v2'], ['aside', 'fixture-plain-helper', 'fixture-since-last-time']]) test('gskills sync finishes its own workspace copies, and keeps the user\'s, after stops at ' + stops.join(' and ') + ' (' + at + ')', () => {
   const { root, env, paths, copy, release } = installed();
   const v2 = release('v1.1.0', 'skills-v2', true);
-  const preload = stopWhileCopying(root, copy);
-  const stopped = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + preload, STOP_AT: at });
-  expect(stopped.status, stopped.out).not.toBe(0);
-  expect(readJson(paths.journal)).toMatchObject({ status: 'running', current_step: 'openclaw-standalone-workspace' });
-  fs.appendFileSync(copy('fixture-meeting-prep', 'SKILL.md'), '\nEDIT-LATER\n');
-  if (at === 'part') {
-    fs.appendFileSync(copy('fixture-plain-helper', 'SKILL.md'), 'EDIT-HALF-SKILL\n');
-    fs.writeFileSync(copy('fixture-plain-helper', 'my-notes.md'), 'EDIT-IN-HALF\n');
+  const preload = atSwap(root, copy);
+  for (const name of stops) {
+    const stopped = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + preload, STOP_AT: at, STOP_SKILL: name });
+    expect(stopped.status, stopped.out).not.toBe(0);
+    expect(readJson(unfinished(paths)).step).toBe('openclaw-standalone-workspace');
   }
+  fs.appendFileSync(copy('fixture-meeting-prep', 'SKILL.md'), '\nEDIT-LATER\n');
 
   const again = gskills(['sync'], env);
   expect([0, 4, 6], again.out).toContain(again.status);
   expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+  expect(fs.existsSync(unfinished(paths))).toBe(false);
   expect(fs.readFileSync(copy('fixture-meeting-prep', 'SKILL.md'), 'utf8')).toContain('EDIT-LATER');
   for (const name of ['fixture-plain-helper', 'fixture-since-last-time', 'fixture-new-in-v2']) {
-    expect(fs.readFileSync(copy(name, 'SKILL.md'), 'utf8')).toBe(fs.readFileSync(path.join(paths.skills, name, 'SKILL.md'), 'utf8'));
+    const own = fs.readFileSync(path.join(paths.skills, name, 'SKILL.md'), 'utf8');
+    if (name !== 'fixture-new-in-v2') expect(own).toContain('Version 2.');
+    expect(fs.readFileSync(copy(name, 'SKILL.md'), 'utf8')).toBe(own);
   }
   expect(again.out).toContain('instead of overwriting them: fixture-meeting-prep.');
   const state = readJson(paths.state);
   expect(state.harnesses.openclaw.workspace_skills).toContain('fixture-new-in-v2');
   expect(state.skills['fixture-new-in-v2'].left_out ?? []).not.toContain('openclaw');
-  if (at === 'part') {
-    const kept = again.out.match(/^Kept a copy of your changed files in .*fixture-plain-helper: (.+)$/m)?.[1];
+  expect(fs.readFileSync(copy('.gskills-copy', 'notes.txt'), 'utf8')).toBe('mine\n');
+});
+
+test('gskills sync keeps a note saved into a workspace skill as it replaces it', () => {
+  const { root, env, copy, release } = installed();
+  release('v1.1.0', 'skills-v2', true);
+  const r = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + atSwap(root, copy), STOP_AT: 'note', STOP_SKILL: 'fixture-plain-helper' });
+  expect([0, 4, 6], r.out).toContain(r.status);
+  expect(fs.readFileSync(copy('fixture-plain-helper', 'saved-now.md'), 'utf8')).toBe('SAVED-NOW\n');
+  expect(r.out).toContain('instead of overwriting them: fixture-plain-helper.');
+});
+
+// v1.1.0 copies in place, and its journal has the digest of each copy it finished, or null.
+for (const own of [false, true]) test('an update v1.1.0 left with half-written workspace copies is finished' + (own ? ', and what the user added to one is kept' : ''), () => {
+  const { env, paths, copy, release } = installed();
+  const workspace = path.dirname(copy());
+  release('v1.1.0', 'skills-v2', true);
+  const stopped = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: 'openclaw-standalone-workspace', GSKILLS_TEST_INTERRUPT_AT: 'start' });
+  expect(stopped.status, stopped.out).not.toBe(0);
+  const { id } = readJson(unfinished(paths));
+  fs.rmSync(unfinished(paths));
+  const halves = ['fixture-meeting-prep', 'fixture-plain-helper', 'fixture-new-in-v2'];
+  for (const name of halves) {
+    fs.mkdirSync(copy(name), { recursive: true });
+    fs.writeFileSync(copy(name, 'SKILL.md'), '---');
+  }
+  fs.rmSync(copy('fixture-since-last-time'), { recursive: true });
+  fs.cpSync(path.join(paths.skills, 'fixture-since-last-time'), copy('fixture-since-last-time'), { recursive: true });
+  const digest = folderInventoryDigest(copy('fixture-since-last-time')).digest;
+  fs.writeFileSync(paths.journal, JSON.stringify({ schema_version: 1, id, status: 'running', current_step: 'openclaw-standalone-workspace', steps: [], touched: [], openclaw_standalone_workspace: workspace, openclaw_workspace_written: { ...Object.fromEntries(halves.map((n) => [n, null])), 'fixture-since-last-time': digest } }));
+  if (own) fs.writeFileSync(copy('fixture-plain-helper', 'my-notes.md'), 'EDIT-IN-HALF\n');
+
+  const again = gskills(['sync'], env);
+  expect([0, 4, 6], again.out).toContain(again.status);
+  for (const name of [...halves, 'fixture-since-last-time']) {
+    const text = fs.readFileSync(path.join(paths.skills, name, 'SKILL.md'), 'utf8');
+    expect(text.length).toBeGreaterThan(100);
+    expect(fs.readFileSync(copy(name, 'SKILL.md'), 'utf8')).toBe(text);
+  }
+  expect(again.out).not.toContain('Kept locally modified');
+  if (own) {
+    const kept = again.out.match(/fixture-plain-helper differs .* a copy is in (.+)\.$/m)?.[1];
     expect(kept, again.out).toBeTruthy();
     expect(fs.readFileSync(path.join(kept, 'my-notes.md'), 'utf8')).toBe('EDIT-IN-HALF\n');
-    expect(fs.readFileSync(path.join(kept, 'SKILL.md'), 'utf8')).toContain('EDIT-HALF-SKILL');
   }
-  expect(fs.readFileSync(copy('.gskills-copy', 'notes.txt'), 'utf8')).toBe('mine\n');
-});
-
-test('a workspace copy cut short by a stop never replaces gskills\' own copy', () => {
-  const { root, env, paths, copy, release } = installed();
-  release('v1.1.0', 'skills-v2', true);
-  const stopped = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + stopWhileCopying(root, copy), STOP_AT: 'part' });
-  expect(stopped.status, stopped.out).not.toBe(0);
-  expect(fs.readFileSync(copy('fixture-plain-helper', 'SKILL.md'), 'utf8')).toBe('---');
-
-  const own = path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md');
-  const full = fs.readFileSync(own, 'utf8');
-  expect(full.length).toBeGreaterThan(100);
-  for (const tag of ['v1.1.0', 'v1.2.0']) {
-    if (tag === 'v1.2.0') release(tag, 'skills-v2', true);
-    const r = gskills(['sync'], env);
-    expect([0, 4, 6], r.out).toContain(r.status);
-    expect(fs.readFileSync(own, 'utf8'), 'gskills\' own copy after ' + tag).toBe(full);
-  }
-  expect(fs.readFileSync(copy('fixture-plain-helper', 'SKILL.md'), 'utf8')).toBe(full);
-});
-
-test('gskills sync repairs every workspace copy cut short when an update stops twice', () => {
-  const { root, env, paths, copy, release } = installed();
-  release('v1.1.0', 'skills-v2', true);
-  const stops = ['fixture-plain-helper', 'fixture-meeting-prep'];
-  const preload = stopWhileCopying(root, copy);
-  for (const name of stops) {
-    const stopped = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + preload, STOP_AT: 'part', STOP_SKILL: name });
-    expect(stopped.status, stopped.out).not.toBe(0);
-  }
-  for (const name of stops) expect(fs.readFileSync(copy(name, 'SKILL.md'), 'utf8')).toBe('---');
-
-  const r = gskills(['sync'], env);
-  expect([0, 4, 6], r.out).toContain(r.status);
-  expect(readJson(paths.journal).status).toBe('complete');
-  for (const name of stops) {
-    const own = fs.readFileSync(path.join(paths.skills, name, 'SKILL.md'), 'utf8');
-    expect(own.length).toBeGreaterThan(100);
-    expect(fs.readFileSync(copy(name, 'SKILL.md'), 'utf8')).toBe(own);
-  }
-  expect(r.out).not.toContain('Kept locally modified');
-});
-
-test('gskills sync keeps a note saved into a workspace skill while it writes the new copy, and a folder it did not make', () => {
-  const { root, env, paths, copy, release } = installed();
-  expect(fs.readFileSync(copy('.gskills-copy', 'notes.txt'), 'utf8')).toBe('mine\n');
-  const v2 = release('v1.1.0', 'skills-v2', true);
-  const note = copy('fixture-plain-helper', 'saved-now.md');
-  const preload = path.join(root, 'save-during-copy.mjs');
-  fs.writeFileSync(preload, [
-    "import fs from 'node:fs';",
-    "import path from 'node:path';",
-    'const copy = fs.cpSync;',
-    'fs.cpSync = function (from, to, ...rest) {',
-    '  const result = copy.call(this, from, to, ...rest);',
-    '  if (String(to).startsWith(' + JSON.stringify(copy() + path.sep) + ") && path.basename(to) === 'fixture-plain-helper') {",
-    '    fs.mkdirSync(' + JSON.stringify(path.dirname(note)) + ', { recursive: true });',
-    '    fs.writeFileSync(' + JSON.stringify(note) + ", 'SAVED-NOW\\n');",
-    '  }',
-    '  return result;',
-    '};',
-  ].join('\n') + '\n');
-  const r = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + preload });
-  expect([0, 4, 6], r.out).toContain(r.status);
-  expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
-  expect(fs.readFileSync(note, 'utf8')).toBe('SAVED-NOW\n');
-  expect(fs.readFileSync(copy('.gskills-copy', 'notes.txt'), 'utf8')).toBe('mine\n');
 });

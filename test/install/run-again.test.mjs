@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { bun, configSnapshot, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource, readJson, run, testDir, whichReal } from './helpers.mjs';
+import { bun, gskills, install, makeLinkedEnv as makeEnv, makeSource, readJson, run, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
 
@@ -12,11 +12,11 @@ const BOTH = 'claude-code,codex';
 // already recorded by an earlier step, or it records none (start).
 const STEPS = [
   ['runtime', 'touch'], ['skills', 'touch'],
-  ['claude-plugin', 'touch'], ['claude-resolver', 'touch'], ['claude-hooks', 'start'],
-  ['codex-dirs', 'start'], ['codex-resolver', 'touch'], ['codex-hooks', 'start'],
+  ['claude-plugin', 'touch'], ['claude-resolver', 'start'], ['claude-hooks', 'start'],
+  ['codex-dirs', 'start'], ['codex-resolver', 'start'], ['codex-hooks', 'start'],
   ['session-budget', 'start'], ['level', 'start'], ['guard', 'start'], ['verify', 'start'], ['receipt', 'touch'],
 ];
-const journal = (env) => readJson(path.join(env.HOME, '.gskills', 'install-journal.json'));
+const unfinished = (env) => path.join(env.HOME, '.gskills', 'install-unfinished.json');
 
 // Runs install.mjs and kills it with SIGKILL part way through one step.
 function interrupted(src, args, env, step, at) {
@@ -26,37 +26,30 @@ function interrupted(src, args, env, step, at) {
 const V1 = fs.readdirSync(path.join(import.meta.dir, 'fixtures', 'skills-v1')).sort();
 
 describe('an install killed part way through each step', () => {
-  test.each(STEPS)('killed in %s (at %s): --resume finishes it, and rollback still restores everything', (step, at) => {
-    const dir = testDir('resume-' + step);
+  test.each(STEPS)('killed in %s (at %s): running it again finishes it', (step, at) => {
+    const dir = testDir('again-' + step);
     const env = makeEnv(dir);
     const src = makeSource(dir, 'skills-v1');
     expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
-    const before = configSnapshot(env);
 
     const killed = interrupted(src, ['--yes', '--harness', BOTH], env, step, at);
     expect(killed.status, killed.out).toBeNull();
-    expect(journal(env)).toMatchObject({ status: 'running', current_step: step });
+    expect(readJson(unfinished(env)).step).toBe(step);
 
-    const fresh = install(src, ['--yes', '--harness', BOTH, '--json'], env);
-    expect(jsonError(fresh)?.code, fresh.out).toBe('GSKILLS_PARTIAL_INSTALL');
-
-    const resumed = install(src, ['--resume'], env);
-    expect(resumed.status, resumed.out).toBe(0);
-    for (const [prior] of STEPS.slice(0, STEPS.findIndex(([s]) => s === step))) expect(resumed.stdout).toContain('done already: ' + prior);
-    expect(journal(env)).toMatchObject({ status: 'complete', steps: STEPS.map(([s]) => s) });
+    const again = install(src, ['--yes', '--harness', BOTH], env);
+    expect(again.status, again.out).toBe(0);
+    expect(fs.existsSync(unfinished(env))).toBe(false);
+    expect(fs.existsSync(path.join(env.HOME, '.gskills', 'kept-edits'))).toBe(false);
     const state = readJson(path.join(env.HOME, '.gskills', 'state.json'));
     expect({ skills: Object.keys(state.skills).sort(), level: state.level, harnesses: Object.keys(state.harnesses).sort(), sets: state.sets }).toEqual({ skills: V1, level: readJson(path.join(src, 'levels.json')).default, harnesses: ['claude-code', 'codex'], sets: ['default'] });
     const status = JSON.parse(gskills(['status', '--json'], env).stdout);
     expect([status.harnesses['claude-code'].hooks, status.harnesses.codex.hooks]).toEqual(['wired', 'wired']);
-
-    const back = gskills(['rollback'], env);
-    expect(back.status, back.out).toBe(0);
-    expect(configSnapshot(env)).toEqual(before);
+    expect(gskills(['doctor'], env).status).toBe(0);
   });
 });
 
-test('finishing a killed install stops on an edit made in the copy Claude Code loads after the kill, and keeps an edit made before it', () => {
-  const dir = testDir('resume-edit');
+test('running a killed install again keeps edits made in the copy Claude Code loads, before the kill and after it', () => {
+  const dir = testDir('again-edit');
   const env = makeEnv(dir);
   expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
   expect(install(makeSource(dir, 'skills-v1'), ['--yes', '--harness', BOTH], env).status).toBe(0);
@@ -70,13 +63,8 @@ test('finishing a killed install stops on an edit made in the copy Claude Code l
   expect(interrupted(src, ['--yes', '--harness', BOTH, '--take-upstream-skill', both], env, 'claude-plugin', 'start').status).toBeNull();
   fs.appendFileSync(path.join(loaded, late, 'SKILL.md'), '\nEdited after.\n');
 
-  const stopped = install(src, ['--resume', '--json'], env);
-  expect(jsonError(stopped)?.code, stopped.out).toBe('GSKILLS_PLUGIN_EDIT_CONFLICT');
-  expect(jsonError(stopped).message).toContain(late);
-  expect(fs.readFileSync(path.join(loaded, late, 'SKILL.md'), 'utf8')).toContain('Edited after.');
-
-  fs.cpSync(path.join(loaded, late), path.join(home, 'skills', late), { recursive: true });
-  expect(interrupted(src, ['--resume'], env, 'claude-plugin', 'touch').status).toBeNull();
+  const again = ['--yes', '--harness', BOTH, '--take-upstream-skill', both];
+  expect(interrupted(src, again, env, 'claude-plugin', 'touch').status).toBeNull();
   const added = fs.readdirSync(path.join(home, 'skills')).find((n) => !V1.includes(n) && fs.existsSync(path.join(home, 'skills', n, 'SKILL.md')));
   const editAdded = (line) => {
     fs.rmSync(path.join(loaded, added), { recursive: true, force: true });
@@ -84,17 +72,14 @@ test('finishing a killed install stops on an edit made in the copy Claude Code l
     fs.appendFileSync(path.join(loaded, added, 'SKILL.md'), '\n' + line + '\n');
   };
   editAdded('First edit while it was being built.');
-  expect(interrupted(src, ['--resume'], env, 'claude-plugin', 'touch').status).toBeNull();
+  expect(interrupted(src, again, env, 'claude-plugin', 'touch').status).toBeNull();
   editAdded('Second edit while it was being built.');
-  const resumed = install(src, ['--resume'], env);
-  expect(resumed.status, resumed.out).toBe(0);
+  const done = install(src, again, env);
+  expect(done.status, done.out).toBe(0);
   expect(fs.readFileSync(path.join(loaded, late, 'SKILL.md'), 'utf8')).toContain('Edited after.');
   expect(fs.readFileSync(path.join(loaded, early, 'SKILL.md'), 'utf8')).toContain('Edited before.');
   expect(fs.readFileSync(path.join(loaded, both, 'SKILL.md'), 'utf8')).not.toContain('Edited in both.');
-  expect(gskills(['rollback'], env).status).toBe(0);
-  const kept = fs.readdirSync(env.HOME).filter((n) => n.startsWith('gskills-kept-')).map((d) => path.join(env.HOME, d, loaded, added, 'SKILL.md')).filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f, 'utf8')).join('');
-  expect(kept).toContain('First edit while it was being built.');
-  expect(kept).toContain('Second edit while it was being built.');
+  for (const line of ['First edit while it was being built.', 'Second edit while it was being built.']) expect(fs.readFileSync(path.join(loaded, added, 'SKILL.md'), 'utf8')).toContain(line);
 });
 
 // The -e and -c flags below are util-linux's; macOS's BSD script has neither.
@@ -128,7 +113,7 @@ describe('removing a set with a skill the user edited, at a terminal', () => {
     expect(fs.readFileSync(mine, 'utf8')).toContain('My own note.');
     expect(fs.existsSync(path.join(skills, 'fixture-extra-two'))).toBe(false);
 
-    expect(gskills(['rollback'], env).status).toBe(0);
+    expect(install(src, ['--yes', '--harness', 'codex', '--set', 'reading'], env).status).toBe(0);
     const take = inTerminal(env, ['remove', 'reading'], 't\n');
     expect(take.status, take.out).toBe(0);
     expect(take.out.replace(/\r/g, '')).toContain(question);

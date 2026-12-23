@@ -103,25 +103,6 @@ describe('Grok Build config parser', () => {
 });
 
 describe('Grok Build plugin-host lifecycle', () => {
-  test.each(['install', 'gskills'])('%s rollback restores both mine history and a detached, edited Grok package', (entry) => {
-    const root = testDir('grok-rollback-with-history'), env = grokEnv(root, makeClaudeAndGrokShim(root));
-    const paths = gskillsPaths(env), v1 = makeStandaloneSource(root), v2 = makeStandaloneSource(root, 'skills-v2');
-    expect(install(v1, ['--harness', 'claude-code,grok', '--yes'], env).status).toBe(0);
-    const name = 'fixture-plain-helper', mine = path.join(paths.skills, name, 'SKILL.md');
-    fs.writeFileSync(mine, fs.readFileSync(mine, 'utf8').replace('Format a table when asked.', 'Format a table when asked, in my own words.'));
-    expect(gskills(['mine', 'save', name], env).status).toBe(0);
-    const live = () => path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills/fixture-recall-first/SKILL.md');
-    fs.appendFileSync(live(), '\nOnly in the loaded Grok copy.\n');
-    const narrow = install(v2, ['--harness', 'claude-code', '--keep-mine', '--yes'], env);
-    expect(narrow.status, narrow.out).toBe(0);
-    const j = readJson(paths.journal);
-    expect(j.plugin_hosts.grok.detached).toBe(true);
-    expect(j.mine.pending.map((p) => p.skill)).toContain(name);
-    const rb = entry === 'install' ? install(v2, ['--rollback'], env) : gskills(['rollback'], env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(fs.readFileSync(live(), 'utf8')).toContain('Only in the loaded Grok copy.');
-  });
-
   test('install repairs an owned Grok registration whose cached package was deleted', () => {
     const root = testDir('grok-repair-cache'), env = grokEnv(root, makeGrokShim(root));
     const paths = gskillsPaths(env), src = makeStandaloneSource(root), args = ['--harness', 'grok', '--yes'];
@@ -149,7 +130,7 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(fs.readFileSync(sibling, 'utf8')).toBe('not a plugin');
   });
 
-  test('narrow and roll back keep live bytes rather than the unedited staged copy', () => {
+  test('narrowing keeps live bytes rather than the unedited staged copy', () => {
     const root = testDir('grok-narrow-edit'), src = makeStandaloneSource(root);
     const env = grokEnv(root, makeClaudeAndGrokShim(root)), paths = gskillsPaths(env);
     expect(install(src, ['--harness', 'claude-code,grok', '--yes'], env).status).toBe(0);
@@ -158,9 +139,6 @@ describe('Grok Build plugin-host lifecycle', () => {
     const narrow = install(src, ['--harness', 'claude-code', '--keep-mine', '--yes'], env);
     expect(narrow.status, narrow.out).toBe(0);
     expect(fs.readFileSync(path.join(paths.gskills, edit), 'utf8')).toContain('Only in host');
-    const rb = install(src, ['--rollback'], env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(fs.readFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, edit), 'utf8')).toContain('Only in host');
   });
 
   test('mine preview and no-op leave the live package untouched; untrack unloads a linked skill', () => {
@@ -268,7 +246,7 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(installedPackageDigest(dir)).not.toBe(packageDigest);
   });
 
-  test('preview refuses a foreign plugin before journal writes, and skipping the last host never auto-enrolls another', () => {
+  test('preview refuses a foreign plugin before any write, and skipping the last host never auto-enrolls another', () => {
     const root = testDir('grok-ownership-preview'), src = makeStandaloneSource(root);
     const bin = makeClaudeAndGrokShim(root), env = grokEnv(root, bin), paths = gskillsPaths(env);
     const foreign = path.join(root, 'foreign');
@@ -277,7 +255,7 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(run(path.join(bin, 'grok'), ['plugin', 'install', foreign, '--trust'], env).status).toBe(0);
     for (const flags of [['--dry-run'], []]) {
       expect(jsonError(install(src, ['--harness', 'grok', '--yes', '--json', ...flags], env)).code).toBe('GSKILLS_PLUGIN_CONFLICT');
-      expect(fs.existsSync(paths.journal)).toBe(false);
+      expect(fs.existsSync(paths.unfinished)).toBe(false);
     }
     expect(install(src, ['--harness', 'claude-code', '--yes'], env).status).toBe(0);
     expect(jsonError(install(src, ['--skip-harness', 'claude-code', '--yes', '--json'], env)).code).toBe('GSKILLS_USAGE');
@@ -370,8 +348,7 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(stSoft.harnesses['claude-code']).toBeTruthy();
     expect(stSoft.harnesses.grok.status).toBe('failed');
     expect(stSoft.harnesses.grok.code).toBe('GSKILLS_PLUGIN_INSTALL_FAILED');
-    expect(fs.existsSync(gskillsPaths(envSoft).journal)).toBe(true);
-    expect(readJson(gskillsPaths(envSoft).journal).status).toBe('complete');
+    expect(fs.existsSync(gskillsPaths(envSoft).unfinished)).toBe(false);
 
     // Explicit --harness grok hard-fails with GSKILLS_PLUGIN_INSTALL_FAILED.
     const envHard = grokEnv(path.join(root, 'hard'), binGrokOnly, { FAKE_GROK_FAIL: 'install' });
@@ -461,8 +438,8 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(jsonError(r).code).toBe('GSKILLS_PLUGIN_EDIT_CONFLICT');
   });
 
-  test('delta-only rollback removes gsk cleanly while preserving a concurrently installed second plugin', () => {
-    const root = testDir('grok-rollback');
+  test('uninstall removes gsk cleanly while preserving a concurrently installed second plugin', () => {
+    const root = testDir('grok-uninstall-delta');
     const src = makeStandaloneSource(root, 'skills-v1');
     const bin = makeGrokShim(root);
     const env = grokEnv(root, bin);
@@ -476,8 +453,7 @@ describe('Grok Build plugin-host lifecycle', () => {
     fs.writeFileSync(path.join(otherDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'other-plugin', version: '1.0.0' }));
     expect(run(path.join(bin, 'grok'), ['plugin', 'install', otherDir, '--trust'], env).status).toBe(0);
 
-    const rb = gskills(['rollback'], env);
-    expect(rb.status).toBe(0);
+    expect(gskills(['uninstall', '--yes'], env).status).toBe(0);
 
     const reg = readJson(paths.grokPluginRegistry);
     const allPlugins = Object.values(reg.repos).flatMap((r) => Object.keys(r.plugins ?? {}));
@@ -725,8 +701,8 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(doc.doctor.plugin_hosts.grok.status).toBe('unverified');
   });
 
-  test('--resume after failed Grok upgrade preserves v1 rollback backup and rolls back to v1', () => {
-    const root = testDir('grok-resume-rollback');
+  test('a failed Grok upgrade finishes when it is run again, and v1 can be installed over it', () => {
+    const root = testDir('grok-again');
     const v1 = makeStandaloneSource(root, 'skills-v1', { name: 'v1' });
     const v2 = makeStandaloneSource(root, 'skills-v2', { name: 'v2' });
     const bin = makeGrokShim(root);
@@ -736,24 +712,22 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(install(v1, ['--harness', 'grok', '--yes'], env).status).toBe(0);
     const v1Digest = readJson(paths.state).harnesses.grok.package_digest;
 
-    // Upgrade to v2 fails during grok plugin install; journal records v1 before-image.
+    // Upgrade to v2 fails during grok plugin install.
     const failed = install(v2, ['--harness', 'grok', '--yes', '--json'], { ...env, FAKE_GROK_FAIL: 'install' });
     expect(failed.status).not.toBe(0);
 
-    // Resume succeeds on retry and must keep the FIRST v1 before-image for rollback.
-    const resumed = install(v2, ['--resume', '--yes'], env);
-    expect(resumed.status).toBe(0);
+    const again = install(v2, ['--harness', 'grok', '--yes'], env);
+    expect(again.status, again.out).toBe(0);
     const v2Digest = readJson(paths.state).harnesses.grok.package_digest;
     expect(v2Digest).not.toBe(v1Digest);
 
-    // Rollback restores v1 cleanly.
-    const rb = gskills(['rollback'], env);
-    expect(rb.status).toBe(0);
+    // Installing v1 again puts v1 back cleanly.
+    expect(install(v1, ['--harness', 'grok', '--yes'], env).status).toBe(0);
     expect(readJson(paths.state).harnesses.grok.package_digest).toBe(v1Digest);
     expect(gskills(['doctor', '--json'], env).status).toBe(0);
   });
 
-  test('mine save and mine undo refresh Grok bundle, preserve digest for immediate rollback, and skip conflicting plugin edits', () => {
+  test('mine save and mine undo refresh Grok bundle, and skip conflicting plugin edits', () => {
     const root = testDir('grok-mine-refresh');
     const src = makeStandaloneSource(root, 'skills-v1');
     const bin = makeGrokShim(root);
@@ -787,65 +761,12 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(fs.readFileSync(hostSkillMd, 'utf8')).toContain('Host-side custom note.');
     expect(readJson(paths.state).harnesses.grok.stale).toBe(true);
 
-    // Revert the host-side edit, save a new version, run mine undo cleanly (writes mine journal),
-    // and verify immediate rollback of mine undo succeeds without spurious state.json digest mismatch.
+    // Revert the host-side edit, save a new version, and run mine undo cleanly.
     fs.writeFileSync(hostSkillMd, beforeHostEdit);
     fs.appendFileSync(skillMd, '\nThird user edit.\n');
     expect(gskills(['mine', 'save', 'fixture-plain-helper'], env).status).toBe(0);
     expect(gskills(['mine', 'undo', 'fixture-plain-helper'], env).status).toBe(0);
     expect(fs.readFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'), 'utf8')).not.toContain('Third user edit.');
-    const rbMine = gskills(['rollback'], env);
-    expect(rbMine.status, rbMine.out).toBe(0);
-    expect(fs.readFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'), 'utf8')).toContain('Third user edit.');
-  });
-
-  test('narrowing --harness or --skip-harness journals Grok detach so rollback restores Grok', () => {
-    const root = testDir('grok-detach-rollback');
-    const src = makeStandaloneSource(root, 'skills-v1');
-    const bin = makeClaudeAndGrokShim(root);
-    const env = grokEnv(root, bin);
-    const paths = gskillsPaths(env);
-
-    expect(install(src, ['--harness', 'claude-code,grok', '--yes'], env).status).toBe(0);
-    expect(readJson(paths.state).harnesses.grok).toBeTruthy();
-
-    // Narrow to claude-code only -> detaches grok and journals detach rollback metadata.
-    expect(install(src, ['--harness', 'claude-code', '--yes'], env).status).toBe(0);
-    expect(readJson(paths.state).harnesses.grok).toBeUndefined();
-
-    // Rollback re-installs grok cleanly!
-    expect(gskills(['rollback'], env).status).toBe(0);
-    expect(readJson(paths.state).harnesses.grok).toBeTruthy();
-    expect(gskills(['doctor', '--json'], env).status).toBe(0);
-  });
-
-  test('rollback preflight blocks cleanly when Grok CLI is missing or user edited installed plugin files', () => {
-    const root = testDir('grok-rollback-preflight');
-    const src = makeStandaloneSource(root, 'skills-v1');
-    const bin = makeGrokShim(root);
-    const env = grokEnv(root, bin);
-    const paths = gskillsPaths(env);
-
-    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
-    const installedPath = readJson(paths.state).harnesses.grok.installed_path;
-
-    // 1. Missing CLI blocks rollback before touching state.
-    const envNoGrok = grokEnv(root, '');
-    const rbNoCli = gskills(['rollback', '--json'], envNoGrok);
-    expect(rbNoCli.status).not.toBe(0);
-    expect(readJson(paths.state).harnesses.grok).toBeTruthy();
-
-    // 2. User edit inside installed_path/skills/ blocks rollback without --force.
-    const editedSkill = path.join(installedPath, 'skills', 'fixture-plain-helper', 'SKILL.md');
-    fs.appendFileSync(editedSkill, '\nimportant host edit\n');
-    const rbEdit = gskills(['rollback', '--json'], env);
-    expect(rbEdit.status).not.toBe(0);
-    expect(jsonError(rbEdit).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(fs.readFileSync(editedSkill, 'utf8')).toContain('important host edit');
-    expect(readJson(paths.state).harnesses.grok).toBeTruthy();
-
-    // --force proceeds cleanly.
-    expect(gskills(['rollback', '--force'], env).status).toBe(0);
   });
 
   test('uninstall preserves unrelated files under $GSKILLS_HOME/plugins/ and bundle builder rejects escaping symlinks in config/', () => {
@@ -876,35 +797,6 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(fs.readFileSync(userNote, 'utf8')).toBe('do not delete\n');
   });
 
-  test('install.mjs --rollback refreshes Grok plugin on a mine journal, and rollback refuses when GROK_HOME moved', () => {
-    const root = testDir('grok-install-rb-and-roots');
-    const src = makeStandaloneSource(root, 'skills-v1');
-    const bin = makeGrokShim(root);
-    const env = grokEnv(root, bin);
-    const paths = gskillsPaths(env);
-
-    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
-
-    // 1. Frozen-roots guard refuses rollback when GROK_HOME moved.
-    const movedGrok = path.join(root, 'moved-grok');
-    const rbMoved = gskills(['rollback', '--json'], { ...env, GROK_HOME: movedGrok });
-    expect(rbMoved.status).not.toBe(0);
-    expect(jsonError(rbMoved).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-
-    // 2. install.mjs --rollback on a mine undo journal refreshes Grok back to pre-undo content.
-    const skillMd = path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md');
-    fs.appendFileSync(skillMd, '\nEdit A.\n');
-    expect(gskills(['mine', 'save', 'fixture-plain-helper'], env).status).toBe(0);
-    fs.appendFileSync(skillMd, '\nEdit B.\n');
-    expect(gskills(['mine', 'save', 'fixture-plain-helper'], env).status).toBe(0);
-    expect(gskills(['mine', 'undo', 'fixture-plain-helper'], env).status).toBe(0);
-    expect(fs.readFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'), 'utf8')).not.toContain('Edit B.');
-
-    const rbInstall = install(src, ['--rollback'], env);
-    expect(rbInstall.status, rbInstall.out).toBe(0);
-    expect(fs.readFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'), 'utf8')).toContain('Edit B.');
-  });
-
   test('refreshPluginHosts skips on live install.lock, reclaims stale lock, refuses foreign plugin inside GSKILLS_HOME, and uninstall detaches failed owned host', () => {
     const root = testDir('grok-lock-foreign-failed');
     const src = makeStandaloneSource(root, 'skills-v1');
@@ -921,8 +813,6 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(rForeign.status).not.toBe(0);
     expect(jsonError(rForeign).code).toBe('GSKILLS_PLUGIN_CONFLICT');
     expect(run(path.join(bin, 'grok'), ['plugin', 'uninstall', 'gsk'], env).status).toBe(0);
-    // Clean up failed install journal from the refused conflict run before clean install.
-    if (fs.existsSync(paths.journal)) expect(install(src, ['--rollback'], env).status).toBe(0);
 
     // 2. Clean install of claude-code + grok; live install.lock skips refresh cleanly, stale PID lock is reclaimed.
     expect(install(src, ['--harness', 'claude-code,grok', '--yes'], env).status).toBe(0);
