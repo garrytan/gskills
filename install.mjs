@@ -5,5 +5,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { install } from './lib/install/main.mjs';
+import { ignoreClosedPipe } from './lib/install/util.mjs';
 
+ignoreClosedPipe();
 process.exitCode = await install(process.argv.slice(2), { srcDir: path.dirname(fileURLToPath(import.meta.url)) });

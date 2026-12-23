@@ -57,6 +57,7 @@ test("screenshot and printPdf pass their output paths and open local files", asy
   expect((await printPdf(join(dir, "page.html"), join(dir, "p.pdf"), { env, run })).ok).toBe(true);
   expect(calls[1].args.at(-1).startsWith("file://")).toBe(true);
   expect(calls[1].args.some((a) => a.startsWith("--print-to-pdf="))).toBe(true);
+  for (const call of calls) expect(call.args).toContain("--font-render-hinting=none");
 });
 
 test("failures and timeouts are reported", async () => {

@@ -22,7 +22,7 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **`GSKILLS_MIGRATE_STALE` or `GSKILLS_MIGRATE_FAILED`.** `GSKILLS_MIGRATE_STALE` (exit 7) means Codex skills or gskills state changed between `--migrate-codex preview` and `--migrate-codex apply`; run preview again for a fresh confirmation token. `GSKILLS_MIGRATE_FAILED` means an apply failed and the Codex symlinks are back as they were; fix the cause it names and run it again.
 
-**`GSKILLS_HARNESS_NOT_FOUND`.** Neither `claude` nor `codex` is on your PATH, or the one you named with `--harness` isn't. Install it, or name the one you have.
+**`GSKILLS_HARNESS_NOT_FOUND`.** Neither `claude` nor `codex` is on your PATH, or the one you named with `--harness` isn't. Install it, or name the one you have. The installer never picks OpenClaw by itself: add `--harness openclaw`.
 
 **`GSKILLS_PARTIAL_INSTALL`.** The last install stopped part way. Run the same install command again, or `gskills sync`: it starts over, keeps your edits and finishes. To go back to the release you had instead, install that one ([Go back](uninstall.md)).
 

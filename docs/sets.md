@@ -10,7 +10,8 @@ Sets exist because of how skills are found. GBrain's resolver picks skills by ma
 gskills sets              # every set, what it is for, how many skills, and whether it is installed
 gskills sets --skills     # include every skill name in each set (with --json, adds skill_names)
 gskills add writing       # add a set
-gskills remove writing    # remove it again
+gskills add coding data   # add several; a wrong name stops it before anything changes
+gskills remove writing    # remove it again (also takes several)
 ```
 
 You can also add sets while installing, from your gskills checkout: `./install.mjs --set writing` (repeat `--set` for more), or `./install.mjs --all` for every set. The default set can't be removed.

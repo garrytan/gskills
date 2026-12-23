@@ -97,6 +97,21 @@ describe('the error contract', () => {
     expect(help.stdout).toContain('narrows a fresh');
   });
 
+  test('a first install where only OpenClaw is found gives the command that installs for it', () => {
+    const viaCommand = makeEnv(root, { PATH: shimBin(path.join(root, 'with-openclaw'), { openclaw: 'echo "OpenClaw 2026.12.18"' }) + ':/usr/bin:/bin' });
+    viaCommand.GSKILLS_HOME = path.join(viaCommand.HOME, 'gskills for openclaw');
+    const e = jsonError(install(src, ['--yes', '--level', '0', '--json'], viaCommand));
+    expect(e.code).toBe('GSKILLS_HARNESS_NOT_FOUND');
+    expect(e.message).toContain('OpenClaw is on this machine');
+    expect(e.fix).toBe("GSKILLS_HOME='" + viaCommand.GSKILLS_HOME + "' " + path.join(src, 'install.mjs') + ' --harness openclaw --yes --level 0 --json');
+    expect(fs.existsSync(viaCommand.GSKILLS_HOME)).toBe(false);
+
+    const viaFolder = makeEnv(root, { PATH: '/usr/bin:/bin' });
+    fs.mkdirSync(path.join(viaFolder.HOME, '.openclaw'), { recursive: true });
+    expect(jsonError(install(src, ['--json'], viaFolder)).fix).toStartWith(path.join(src, 'install.mjs') + ' --harness openclaw --json');
+    expect(jsonError(install(src, ['--skip-harness', 'openclaw', '--json'], viaFolder)).fix).not.toContain('--harness openclaw');
+  });
+
   test('an unnamed failure writes a trace file and says the outcome is unknown', () => {
     const env = makeEnv(path.join(root, 'broken-state'), { PATH: shimBin(root, { ...fakeClaude, gbrain: 'echo "gbrain 99.0.0"' }) + ':/usr/bin:/bin' });
     fs.mkdirSync(path.join(env.HOME, '.gskills'), { recursive: true });
