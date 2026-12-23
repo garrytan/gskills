@@ -38,8 +38,6 @@
 - If you change skills or settings while an update is running, or after one stopped part way, gskills now copies them before it finishes that update, rolls it back or goes over them with `gskills rollback --force`. The copies go to a `gskills-kept-` folder in your home folder, and it prints where. If it can't make a copy, it stops before it replaces that file.
 - Don't save skills or settings while `gskills sync` or `gskills rollback` is running. A file saved at the moment gskills replaces it, or while Grok's or Muse's own command replaces its copy, can be lost for good. Changes to gskills' own lines in Hermes' `config.yaml` are also dropped by a rollback.
 
-- A request that comes down to one word, such as "rain?" or "a flowchart", now suggests a skill whose trigger or routing phrase has that word. Before, such a word usually counted only if it was in the skill's name.
-
 - Skill suggestions now tell more shopping messages from real work. "Buy a used medium format camera" no longer brings up a camera design skill, and a price limit such as "under $5" no longer hides the skill for a circuit design request. When one message asks for both, only the work part picks the skill. Many shopping messages, especially ones that never mention buying or a price, still show a skill.
 
 - Check local HTML and CSS before grading a design with `css-precheck.mjs`. `video-clip` can now check encoder support and preview a transcript cut sheet without opening media. These commands are optional.

@@ -68,7 +68,6 @@ import {
   hasNonActionFraming,
   extractSkillGuardrails,
   extractTopicHashes,
-  ANAPHORIC_CUE_RE,
   formatFailureModeReason,
   hasTopicHashOverlap,
   isAnaphoricContinuationAttempt,
@@ -1603,8 +1602,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return df;
       },
     };
-    // "crawl it now" is about the work at hand, so its verb alone does not open the gate.
-    const pointsBack = ANAPHORIC_CUE_RE.test(input.message);
     const passesLexicalGate = (
       c: number,
       ratio: number,
@@ -1613,7 +1610,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       directMatches: number,
       bodyOnly: boolean,
       nameHit: boolean,
-      phraseHit: boolean,
     ): boolean => {
       const gate = input.top_gate;
       if (gate === undefined || gate <= 0) return true;
@@ -1624,7 +1620,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (directMatches === 1) {
         if (nDirect >= V4_GATE_SINGLE_TERM_LONG_LEN) {
           if (ratio < V4_GATE_SINGLE_TERM_LONG_FLOOR * scale) return false;
-        } else if (!(nameHit && nDirect <= 3) && !(phraseHit && nDirect === 1 && !pointsBack) && ratio < V4_GATE_SINGLE_TERM_FLOOR * scale) {
+        } else if (!(nameHit && nDirect <= 3) && ratio < V4_GATE_SINGLE_TERM_FLOOR * scale) {
           return false;
         }
       }
@@ -1641,7 +1637,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (!(x.ngramSim > NGRAM_FLOOR)) return false;
         if (input.top_gate === undefined) return x.ratio > 0;
         const gs = r.gateStats(x.doc);
-        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit, gs.phraseHit);
+        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
       }),
     );
     // Rank the work part. "Should I buy a heatsink for this regulator? Calculate the junction temperature":
@@ -1651,7 +1647,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const found = rankText(part, partQuery);
       if (act?.act !== 'mixed' || !act.taskText || found.some((r, c) => r.ranked.some(x => {
         const gs = r.gateStats(x.doc);
-        return passesLexicalGate(c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit, gs.phraseHit);
+        return passesLexicalGate(c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
       }))) return found;
       workTerms = new Set(partQuery.terms.map(t => t.term));
       return rankText(full, queryTermsWithIntent(full));
@@ -2218,7 +2214,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const wouldPassGate = Boolean(
         isPicker
         || item.rescued
-        || (cos[item.c] ? near(item) : passesLexicalGate(item.c, item.ratio, r.ngramSimOf(item.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit, gs.phraseHit)),
+        || (cos[item.c] ? near(item) : passesLexicalGate(item.c, item.ratio, r.ngramSimOf(item.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)),
       );
       if (wouldPassGate) hadGatePassingVeto = true;
       const veto: ApplicabilityVeto = {
@@ -2300,7 +2296,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             if (e.rescued) continue;
             const r = ranks[e.c]!;
             const gs = r.gateStats(e.doc);
-            if (cos[e.c] ? near(e) : passesLexicalGate(e.c, e.ratio, r.ngramSimOf(e.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit, gs.phraseHit)) {
+            if (cos[e.c] ? near(e) : passesLexicalGate(e.c, e.ratio, r.ngramSimOf(e.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)) {
               if (e.ratio > maxNativeGateRatio) maxNativeGateRatio = e.ratio;
             }
           }
@@ -2429,7 +2425,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (cos[x.c]) return near(x);
       const r = ranks[x.c]!;
       const gs = r.gateStats(x.doc);
-      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit, gs.phraseHit);
+      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
     };
     let gated = false;
     if (!pick && input.top_gate !== undefined && input.top_gate > 0 && picked.length > 0) {

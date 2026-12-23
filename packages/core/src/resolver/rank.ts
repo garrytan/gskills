@@ -64,7 +64,7 @@ export interface RankResult {
   nameHits: Set<number>;
   matchedFields(doc: number): { fields: Record<string, string[]>; strong: boolean };
   /** Lazy per-doc gate stats computed only for top candidates (avoids per-doc Set allocations in hot ranking loop). */
-  gateStats(doc: number): { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean; phraseHit: boolean };
+  gateStats(doc: number): { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean };
   /** Materialized n-gram cosine similarity for doc (0 on v3 or non-matching doc). */
   ngramSimOf(doc: number): number;
 }
@@ -791,7 +791,7 @@ export function rankIndex(
     return {
       ranked: [], idfSum: 0, nDirect, nameHits,
       matchedFields: () => ({ fields: {}, strong: false }),
-      gateStats: () => ({ directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false, phraseHit: false }),
+      gateStats: () => ({ directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false }),
       ngramSimOf: () => 0,
     };
   }
@@ -967,7 +967,7 @@ export function rankIndex(
   const tie = byName(ix);
   ranked.sort(ix.hasNgrams ? (a, b) => b.ratio - a.ratio || tie(a, b) : (a, b) => b.norm - a.norm || tie(a, b));
   const fieldCache = new Map<number, { fields: Record<string, string[]>; strong: boolean }>();
-  const gateCache = new Map<number, { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean; phraseHit: boolean }>();
+  const gateCache = new Map<number, { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean }>();
   return {
     ranked, idfSum, nDirect, nameHits,
     matchedFields(doc: number) {
@@ -983,7 +983,7 @@ export function rankIndex(
       if (res) return res;
       const win = winByDoc.get(doc);
       if (!win) {
-        res = { directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false, phraseHit: false };
+        res = { directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false };
         gateCache.set(doc, res);
         return res;
       }
@@ -1033,8 +1033,7 @@ export function rankIndex(
       }
       if (!hasNonBody) for (const qi of win.rdQis) if (isActive(qi)) { hasNonBody = true; break; }
       if (!hasNonBody) for (const qi of win.routeQis) if (isActive(qi)) { hasNonBody = true; break; }
-      const phraseHit = [...win.trigQis, ...win.routeQis].some(qi => qIx[qi]!.direct && isActive(qi));
-      res = { directMatches, bodyOnly: !hasNonBody, nameHit, nameOrTrigger, phraseHit };
+      res = { directMatches, bodyOnly: !hasNonBody, nameHit, nameOrTrigger };
       gateCache.set(doc, res);
       return res;
     },
