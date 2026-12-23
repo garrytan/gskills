@@ -63,19 +63,11 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
 
 - When `gskills` is on `PATH` and manages the active home, run `gskills <cmd>`.
 - When targeting a custom `GSKILLS_HOME` whose wrapper is not first on `PATH`,
-  invoke that home's own CLI with Bun's isolation flags (matching the installed
-  wrapper so project `.env` and `bunfig.toml` preloads cannot alter origins or
-  execute code):
-  `GSKILLS_HOME="<dir>" bun --no-env-file --config=/dev/null "<dir>/app/lib/install/cli.mjs" <cmd>`.
+  you must do it through that home's own CLI with Bun's isolation flags (matching the installed wrapper so project `.env` and `bunfig.toml` preloads cannot alter origins or execute code): `cd ~ && GSKILLS_HOME="/<dir>" bun --no-env-file --config=/dev/null "/<dir>/app/lib/install/cli.mjs" <cmd>`.
 - Probe `<cli> sync --help` on the selected home:
   - If it exits `0`, continue to **Stage 1** below.
-  - If it fails because the installed CLI predates `gskills sync` (an
-    unknown-command / `GSKILLS_USAGE` error rather than an unrelated runtime
-    error), stop if the request is read-only; otherwise go to **Step 2C
-    (Idempotent full-installer bootstrap)**.
-  - If neither `gskills` nor `$GSKILLS_HOME/app/lib/install/cli.mjs` exists, go
-    straight to **Step 2 (CLI absent fallback)** below (still honoring the
-    read-only gate above).
+  - If it fails because the installed CLI predates `gskills sync` (an unknown-command / `GSKILLS_USAGE` error rather than an unrelated runtime error), stop if the request is read-only; otherwise go to **Step 2C (Idempotent full-installer bootstrap)**.
+  - If neither `gskills` nor `$GSKILLS_HOME/app/lib/install/cli.mjs` exists, go straight to **Step 2 (CLI absent fallback)** below (still honoring the read-only gate above).
 
 ## Stage 1: Deterministic zero-LLM sync
 

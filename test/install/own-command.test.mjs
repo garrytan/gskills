@@ -83,14 +83,16 @@ describe('a gskills command the user wrote', () => {
     const now = fs.readFileSync(m.command, 'utf8');
     const q = "'" + m.home.replaceAll("'", "'\\''");
     const v100 = '#!/bin/sh\n[ -n "$GSKILLS_HOME" ] || GSKILLS_HOME=' + q + "'\nexport GSKILLS_HOME\nexec " + now.match(/exec (\S+) /)[1] + " --no-env-file --config=/dev/null " + q + '/app/lib/install/cli.mjs\' "$@"\n';
+    const v102 = now.replaceAll(' --tsconfig-override=/dev/null --env-file=/dev/null', '');
+    expect(v102).not.toBe(now);
     const otherBun = now.replaceAll(/exec \S+ --no-env-file --config=\/dev\/null /g, 'exec /gone/bun --no-env-file --config=/dev/null ');
     expect(otherBun).not.toBe(now);
     const state = path.join(m.home, 'state.json');
-    for (const old of [v100, otherBun]) {
+    for (const old of [v100, v102, otherBun]) {
       fs.writeFileSync(m.command, old, { mode: 0o755 });
       const { command_digest: recorded, ...rest } = JSON.parse(fs.readFileSync(state, 'utf8'));
       expect(recorded).toBe(sha256(now));
-      fs.writeFileSync(state, JSON.stringify(old === v100 ? rest : { ...rest, command_digest: sha256(old) }));
+      fs.writeFileSync(state, JSON.stringify(old !== otherBun ? rest : { ...rest, command_digest: sha256(old) }));
       const r = m.install();
       expect(r.status, r.out).toBe(0);
       expect(keptCopy(r, m)).toBeUndefined();
