@@ -31,10 +31,8 @@ export {
   hasNonActionFraming,
   extractSkillGuardrails,
   extractTopicHashes,
-  extractTurnConstraints,
   hasTopicHashOverlap,
   isAnaphoricContinuationAttempt,
-  isConstraintViolatingImperative,
   isContextualAnaphoricFollowUp,
   isStatusFollowUpQuestion,
   isTransientInterruption,
@@ -119,7 +117,7 @@ export async function resetSkillSession(sessionId: string, opts: { runtime: Host
   await resetSession(opts.runtime.paths.stateRoot, sessionKey(opts.shadow ? 'shadow' : 'on', opts.harness, sessionId));
 }
 
-export { actorDigest, confirmSessionTaskRead, getSessionActiveTask, sessionKey, setSessionActiveTaskStatus, type ActiveTaskState, type ActiveTaskStatus, type ConfirmSessionTaskReadOptions, type PendingTaskCandidate, type PendingTaskState, type SessionConstraintsState } from './session.js';
+export { actorDigest, confirmSessionTaskRead, getSessionActiveTask, sessionKey, setSessionActiveTaskStatus, type ActiveTaskState, type ActiveTaskStatus, type ConfirmSessionTaskReadOptions, type PendingTaskCandidate, type PendingTaskState } from './session.js';
 export { renderActiveTaskContextBlock, type ActiveTaskRenderItem } from './block.js';
 
 export { createBudgetLedger, type BudgetLedgerAdapter, type LedgerTerminalReason, type ReserveRequest } from './budget-ledger.js';
