@@ -27,7 +27,6 @@ import {
   refreshHostRoots,
   resolveHostNameFromLiveAndRecords,
   ROOTS_POLICY_GEN,
-  updateHostLauncherAfterRollback,
   writeHostLauncher,
 } from '../../lib/install/mine-host.mjs';
 import { autoCaptureOpenclaw, saveHost } from '../../lib/install/mine.mjs';
@@ -450,7 +449,7 @@ describe('Stage 2 PR 12a-2: Part 1 pre-enable hardening fixes', () => {
   });
 });
 
-describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, BUSY, and rollback stub', () => {
+describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY', () => {
   test('printed crontab line under env -i on a non-default profile saves edits; two gskills homes stay isolated', () => {
     const shared = testDir('oc-two-homes');
     const userHome = path.join(shared, 'user-home');
@@ -605,7 +604,6 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
       expect(gskills(cmd, h.env).status, cmd.join(' ')).toBe(0);
     }
     expect(install(h.src, ['--harness', 'openclaw', '--dry-run'], h.env).status).toBe(0);
-    expect(gskills(['rollback', '--dry-run'], h.env).status).toBe(0);
     expect(git(h.paths.mine, 'rev-parse', HOST_REF).trim()).toBe(refBefore);
     expect(git(h.paths.mine, 'rev-parse', HOST_RECORDS).trim()).toBe(recBefore);
   });
@@ -724,8 +722,8 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
     }
   });
 
-  test('automatic save before upgrade, add, remove, level, rollback never changes exit status; rollback to unsupported release writes self-contained stub under env -i', () => {
-    const h = makeInstallableHost('lifecycle-stub');
+  test('automatic save before upgrade, add, remove and level never changes exit status; an upgrade from an older release writes the launcher, and uninstall takes it out', () => {
+    const h = makeInstallableHost('lifecycle');
     const srcSets = makeSource(h.root, 'skills-v1', { name: 'sets-src', extraSkills: ['skills-sets/fixture-extra-one'] });
     const v1Skills = fs.readdirSync(path.join(h.src, 'skills'));
     fs.writeFileSync(path.join(srcSets, 'sets.json'), JSON.stringify({
@@ -769,17 +767,13 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
       const lvlR = gskills(['level', '0', '--json'], h.env);
       expect(lvlR.status, lvlR.out).toBe(0);
       expect(parseLastJsonLine(lvlR.stdout, 'mine_save')?.mine_save?.ran).toBe(true);
-
-      const rbR = gskills(['rollback', '--json'], h.env);
-      expect(rbR.status, rbR.out).toBe(0);
-      expect(parseLastJsonLine(rbR.stdout, 'mine_save')?.mine_save?.ran).toBe(true);
       expect(hostLauncherKind(h.paths)).toBe('live');
     } finally {
       fs.chmodSync(wsSkills, 0o755);
     }
 
-    // Upgrade from an older release (without mine-host.mjs) to current release, then roll back
-    const hOld = makeInstallableHost('rollback-old');
+    // Upgrade from an older release (without mine-host.mjs) to current release
+    const hOld = makeInstallableHost('upgrade-old');
     writeSkill(path.join(hOld.wsMain, 'skills', 'old-sk'), 'old-sk', 'v1.\n');
     expect(install(hOld.src, ['--harness', 'openclaw', '--yes', '--no-host-history'], hOld.env).status).toBe(0);
     fs.rmSync(path.join(hOld.paths.app, 'lib', 'install', 'mine-host.mjs'), { force: true });
@@ -789,23 +783,6 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
     expect(install(hOld.src, ['--harness', 'openclaw', '--yes'], hOld.env).status).toBe(0);
     expect(hostLauncherKind(hOld.paths)).toBe('live');
     const schedOld = mineJson(hOld.env, 'host', 'schedule').json;
-
-    const rbOld = gskills(['rollback'], hOld.env);
-    expect(rbOld.status, rbOld.out).toBe(0);
-    expect(hostLauncherKind(hOld.paths)).toBe('rollback-stub');
-
-    // Run saved cron command under bare env -i (zero PATH / zero gskills code needed)
-    const stubRun = spawnSync('/usr/bin/env', ['-i', '/bin/sh', '-c', schedOld.cron_command], { encoding: 'utf8' });
-    expect(stubRun.status).toBe(1);
-    expect(stubRun.stdout).toBe('');
-    expect(stubRun.stderr).toContain('GSKILLS_MINE_HOST_ROLLED_BACK');
-    expect(stubRun.stderr).toContain(schedOld.crontab_remove);
-    expect(stubRun.stderr).toContain(schedOld.systemd.remove_command);
-    expect(stubRun.stderr).toContain('Upgrade');
-
-    // Upgrade back to supported release -> launcher is rewritten live again
-    expect(install(hOld.src, ['--harness', 'openclaw', '--yes'], hOld.env).status).toBe(0);
-    expect(hostLauncherKind(hOld.paths)).toBe('live');
     expect(spawnSync('/usr/bin/env', ['-i', '/bin/sh', '-c', schedOld.cron_command], { encoding: 'utf8' }).status).toBe(0);
 
     // Uninstall captures final host edits (when enabled), removes launcher ($GSKILLS_HOME/bin), and prints both cron and systemd removal lines
@@ -894,7 +871,7 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
     expect(gskills(['status'], h.env).stdout).not.toContain('Warning');
   });
 
-  test('Pass 1 review fixes: skills/<name> collision diff/log, symlinked GSKILLS_HOME install/upgrade/rollback, and absolute/parent skip expansion', () => {
+  test('Pass 1 review fixes: skills/<name> collision diff/log, symlinked GSKILLS_HOME install/upgrade, and absolute/parent skip expansion', () => {
     // 1) Installed skill colliding with a host frontmatter name stays diffable and loggable via skills/<name>
     const hColl = makeInstallableHost('coll-skills-prefix');
     expect(install(hColl.src, ['--harness', 'openclaw', '--yes'], hColl.env).status).toBe(0);
@@ -908,7 +885,7 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
     expect(mineRun(hColl.env, 'log', 'skills/fixture-recall-first').status).toBe(0);
     expect(mineRun(hColl.env, 'diff', 'host/workspace-1/my-copy').status).toBe(0);
 
-    // 2) Symlinked GSKILLS_HOME installs, upgrades, runs scheduled launcher under env -i, and rolls back cleanly
+    // 2) Symlinked GSKILLS_HOME installs, upgrades, and runs scheduled launcher under env -i
     const hSym = makeInstallableHost('symlink-gskills-home');
     const realHomeDir = path.join(hSym.root, 'gskills-real-target');
     fs.mkdirSync(realHomeDir, { recursive: true });
@@ -924,12 +901,6 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
     const cronSym = spawnSync('/usr/bin/env', ['-i', '/bin/sh', '-c', schedSym.cron_command], { encoding: 'utf8' });
     expect(cronSym.status, cronSym.stderr).toBe(0);
     expect(mineJson(hSym.env, 'log', 'host/workspace-1/sym-sk').json.versions.length).toBe(2);
-
-    // Simulate rollback to unsupported release on symlinked GSKILLS_HOME
-    fs.rmSync(path.join(hSym.paths.app, 'lib', 'install', 'mine-host.mjs'), { force: true });
-    expect(install(hSym.src, ['--harness', 'openclaw', '--yes'], hSym.env).status).toBe(0);
-    expect(gskills(['rollback'], hSym.env).status).toBe(0);
-    expect(hostLauncherKind(hSym.paths)).toBe('rollback-stub');
 
     // 3) Skipping a workspace parent directory expands to all roots beneath it; mistyped path is refused with GSKILLS_USAGE
     const hSkip = makeInstallableHost('skip-parent-expand');
@@ -962,7 +933,7 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
     ]);
   });
 
-  test('Pass 2 hardening: uninstall preserves user bin files, checkpoint marks pattern, skipped child under parent, safe crontab error check, cron divisors, relative launcher env, and first-install rollback', () => {
+  test('Pass 2 hardening: uninstall preserves user bin files, checkpoint marks pattern, skipped child under parent, safe crontab error check, cron divisors, and relative launcher env', () => {
     // 1) Uninstall removes owned launcher but keeps unrelated user files in $GSKILLS_HOME/bin/
     const hUn = makeInstallableHost('uninstall-user-bin');
     expect(install(hUn.src, ['--harness', 'openclaw', '--yes'], hUn.env).status).toBe(0);
@@ -1057,14 +1028,6 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
       encoding: 'utf8',
     });
     expect(runFromRoot.status, runFromRoot.stderr).toBe(0);
-
-    // 6) First-install rollback leaves no rollback stub behind when state.json is removed
-    const hFirst = makeInstallableHost('first-install-rollback');
-    expect(install(hFirst.src, ['--harness', 'openclaw', '--yes'], hFirst.env).status).toBe(0);
-    expect(hostLauncherKind(hFirst.paths)).toBe('live');
-    expect(gskills(['rollback'], hFirst.env).status).toBe(0);
-    expect(fs.existsSync(hFirst.paths.state)).toBe(false);
-    expect(fs.existsSync(hostLauncherPath(hFirst.paths))).toBe(false);
   });
 
   test('Pass 2 hardening: external symlinked workspace parent, host off keeps Stage 0 save, all-linked exit 4, mixed extraDir, failed inventory quarantine, 2 MiB diff, replaced root diff refusal, literal _root diff, and parent skip prefix', () => {
@@ -1392,16 +1355,6 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
     };
     expect(() => hostDiff(hLitRoot.paths, hLitRoot.env, fakeG, '/usr/bin/git', 'host/workspace-1/_root', 'a'.repeat(40))).toThrow(/Could not list saved files/);
 
-    // 8) install.mjs --rollback --no-host-history never advances refs/gskills/host
-    const hRbOpt = makeInstallableHost('rb-no-host-history');
-    writeSkill(path.join(hRbOpt.wsMain, 'skills', 'rb-sk'), 'rb-sk', 'v1.\n');
-    expect(install(hRbOpt.src, ['--harness', 'openclaw', '--yes'], hRbOpt.env).status).toBe(0);
-    const hostBeforeRb = git(hRbOpt.paths.mine, 'rev-parse', HOST_REF).trim();
-    writeSkill(path.join(hRbOpt.wsMain, 'skills', 'rb-sk'), 'rb-sk', 'v2 must not capture on rollback --no-host-history.\n');
-    const rbRes = install(hRbOpt.src, ['--rollback', '--no-host-history'], hRbOpt.env);
-    expect(rbRes.status, rbRes.out).toBe(0);
-    expect(git(hRbOpt.paths.mine, 'rev-parse', HOST_REF).trim()).toBe(hostBeforeRb);
-
     // 9) Literal pathspecs: notes[1] and notes1 keep independent log and diff histories
     const hGlob = makeInstallableHost('literal-pathspecs');
     writeSkill(path.join(hGlob.wsMain, 'skills', 'notes1'), 'notes-plain', 'Plain v1.\n');
@@ -1499,17 +1452,17 @@ describe('Stage 2 PR 12a-2: final review hardening', () => {
     expect(offlinePrev.stdout).not.toContain('path_prefixes');
   });
 
-  test('rollback --no-host-history persists, older host-roots.json is rediscovered, and nested plugin folders and children of a held depth-0 skill stay protected', () => {
-    // #4: the opt-out outlives a rollback to a release that still captures
-    const h4 = makeInstallableHost('fr-rollback-off');
+  test('a later --no-host-history persists, older host-roots.json is rediscovered, and nested plugin folders and children of a held depth-0 skill stay protected', () => {
+    // #4: the opt-out given on a later install holds for scheduled saves until it is turned on again
+    const h4 = makeInstallableHost('fr-later-off');
     writeSkill(path.join(h4.wsMain, 'skills', 'rb-sk'), 'rb-sk', 'v1.\n');
     expect(install(h4.src, ['--harness', 'openclaw', '--yes'], h4.env).status).toBe(0);
     expect(install(h4.src, ['--harness', 'openclaw', '--yes'], h4.env).status).toBe(0);
     const sched4 = mineJson(h4.env, 'host', 'schedule').json;
     const hostBefore4 = git(h4.paths.mine, 'rev-parse', HOST_REF).trim();
     writeSkill(path.join(h4.wsMain, 'skills', 'rb-sk'), 'rb-sk', 'v2 after the opt-out.\n');
-    const rb4 = install(h4.src, ['--rollback', '--no-host-history'], h4.env);
-    expect(rb4.status, rb4.out).toBe(0);
+    const off4 = install(h4.src, ['--harness', 'openclaw', '--yes', '--no-host-history'], h4.env);
+    expect(off4.status, off4.out).toBe(0);
     expect(fs.existsSync(hostOffFile(h4.paths))).toBe(true);
     expect(hostLauncherKind(h4.paths)).toBe('live');
     const offRun = spawnSync('/usr/bin/env', ['-i', '/bin/sh', '-c', sched4.cron_command], { cwd: '/', encoding: 'utf8' });
@@ -1733,38 +1686,13 @@ describe('Stage 2 PR 12a-2: final review hardening', () => {
 });
 
 describe('Stage 2 PR 12a-2: second final review hardening', () => {
-  test('rollback after a launcher-rewriting refresh, and a user-written file at the launcher path across reinstall and rollback', () => {
-    // refresh rewrote the launcher for a changed OPENCLAW_WORKSPACE_DIR; the rollback that follows still runs
-    const h = makeInstallableHost('fr2-refresh-rollback');
-    expect(install(h.src, ['--harness', 'openclaw', '--yes'], h.env).status).toBe(0);
-    const installed = fs.readFileSync(hostLauncherPath(h.paths), 'utf8');
-    const wsEnv = { ...h.env, OPENCLAW_WORKSPACE_DIR: path.join(h.root, 'new-default-ws') };
-    const ref = mineJson(wsEnv, 'host', 'refresh');
-    expect(ref.status, ref.out).toBe(0);
-    expect(ref.json.launcher_updated).toBe(true);
-    expect(fs.readFileSync(hostLauncherPath(h.paths), 'utf8')).not.toBe(installed);
-    const rb = gskills(['rollback'], wsEnv);
-    expect(rb.status, rb.out).toBe(0);
-
-    // a hand edit made after that refresh still stops a rollback from replacing it
-    const hEdit = makeInstallableHost('fr2-refresh-then-edit');
-    expect(install(hEdit.src, ['--harness', 'openclaw', '--yes'], hEdit.env).status).toBe(0);
-    expect(mineJson({ ...hEdit.env, OPENCLAW_WORKSPACE_DIR: path.join(hEdit.root, 'new-default-ws') }, 'host', 'refresh').status).toBe(0);
-    fs.appendFileSync(hostLauncherPath(hEdit.paths), '# my own line\n');
-    const rbEdit = gskills(['rollback', '--json'], hEdit.env);
-    expect(rbEdit.status).toBe(1);
-    expect(jsonError(rbEdit).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-
-    // a file the user wrote at the launcher path is left as it is by a reinstall and by the rollback after it
+  test('a user-written file at the launcher path is left as it is by a reinstall', () => {
     const hc = makeInstallableHost('fr2-user-launcher');
     expect(install(hc.src, ['--harness', 'openclaw', '--yes'], hc.env).status).toBe(0);
     const wrapper = '#!/bin/sh\n# my own wrapper\nexit 0\n';
     fs.writeFileSync(hostLauncherPath(hc.paths), wrapper, { mode: 0o700 });
     const again = install(hc.src, ['--harness', 'openclaw', '--yes'], hc.env);
     expect(again.status, again.out).toBe(0);
-    expect(fs.readFileSync(hostLauncherPath(hc.paths), 'utf8')).toBe(wrapper);
-    const rbc = gskills(['rollback'], hc.env);
-    expect(rbc.status, rbc.out).toBe(0);
     expect(fs.readFileSync(hostLauncherPath(hc.paths), 'utf8')).toBe(wrapper);
     expect(hostLauncherKind(hc.paths)).toBe('custom');
   });
@@ -1837,7 +1765,7 @@ describe('Stage 2 PR 12a-2: second final review hardening', () => {
   });
 });
 describe('Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups', () => {
-  test('N8/N1/N2/N9: launcher PATH includes node dir under env -i, preserves recorded env on install/rollback while refresh updates it, never journals user launcher, and handles symlinks/FIFOs', () => {
+  test('N8/N1/N2/N9: launcher PATH includes node dir under env -i, preserves recorded env on install while refresh updates it, leaves a user launcher alone, and handles symlinks/FIFOs', () => {
     // N8: OpenClaw shim invoking node from a separate directory still works under env -i
     const h8 = makeInstallableHost('f21-n8-node-path');
     writeSkill(path.join(h8.wsMain, 'skills', 'n8-sk'), 'n8-sk', 'v1.\n');
@@ -1877,7 +1805,7 @@ describe('Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups', () => {
     expect(mineJson(envWithNode, 'log', 'host/workspace-1/n8-sk').json.versions.length).toBe(2);
     expect(fs.readFileSync(nodeMarker, 'utf8')).toContain('good-node');
 
-    // N1: writeHostLauncher and updateHostLauncherAfterRollback preserve recorded profile env from a bare shell, while refresh rewrites it
+    // N1: writeHostLauncher preserves recorded profile env from a bare shell, while refresh rewrites it
     const h1 = makeInstallableHost('f21-n1-preserve-env', { profile: 'work' });
     writeSkill(path.join(h1.wsMain, 'skills', 'n1-sk'), 'n1-sk', 'v1.\n');
     expect(install(h1.src, ['--harness', 'openclaw', '--yes'], h1.env).status).toBe(0);
@@ -1887,27 +1815,19 @@ describe('Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups', () => {
     bareEnv.OPENCLAW_STATE_DIR = path.join(h1.root, 'unrelated-state');
     writeHostLauncher(h1.paths, bareEnv);
     expect(fs.readFileSync(hostLauncherPath(h1.paths), 'utf8')).toContain('OPENCLAW_PROFILE=work');
-    updateHostLauncherAfterRollback(h1.paths, bareEnv, { launcherExistedBefore: true });
-    expect(fs.readFileSync(hostLauncherPath(h1.paths), 'utf8')).toContain('OPENCLAW_PROFILE=work');
     const newWs1 = path.join(h1.root, 'refreshed-ws');
     const ref1 = mineJson({ ...h1.env, OPENCLAW_WORKSPACE_DIR: newWs1 }, 'host', 'refresh');
     expect(ref1.status, ref1.out).toBe(0);
     expect(fs.readFileSync(hostLauncherPath(h1.paths), 'utf8')).toContain('OPENCLAW_WORKSPACE_DIR=' + newWs1);
 
-    // N2: pre-existing custom user launcher is never journal.touch()'d and survives install + rollback
-    const h2 = makeInstallableHost('f21-n2-user-launcher-journal');
+    // N2: pre-existing custom user launcher survives install
+    const h2 = makeInstallableHost('f21-n2-user-launcher');
     const customLauncher = hostLauncherPath(h2.paths);
     fs.mkdirSync(path.dirname(customLauncher), { recursive: true, mode: 0o700 });
     const customBody = '#!/bin/sh\n# pre-existing user script\nexit 0\n';
     fs.writeFileSync(customLauncher, customBody, { mode: 0o700 });
     expect(install(h2.src, ['--harness', 'openclaw', '--yes'], h2.env).status).toBe(0);
     expect(fs.readFileSync(customLauncher, 'utf8')).toBe(customBody);
-    const journal2 = readJson(h2.paths.journal);
-    expect((journal2.touched ?? []).some((t) => (typeof t === 'string' ? t : t?.path) === customLauncher)).toBe(false);
-    const editedBody = '#!/bin/sh\n# edited after install\nexit 0\n';
-    fs.writeFileSync(customLauncher, editedBody, { mode: 0o700 });
-    expect(gskills(['rollback'], h2.env).status).toBe(0);
-    expect(fs.readFileSync(customLauncher, 'utf8')).toBe(editedBody);
 
     // N9 + P1-1: hostLauncherKind handles FIFOs (non-blocking), symlinked launcher, and symlinked bin/ as user-owned; install leaves symlinks alone
     const root9 = testDir('f21-n9-launcher-kind');
@@ -1938,7 +1858,7 @@ describe('Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups', () => {
     });
     expect(() => writeHostLauncher(p9, { HOME: root9, GSKILLS_HOME: p9.gskills }, { bun: bun() })).toThrow(/symbolic link/);
 
-    // End-to-end install leaves a symlinked launcher file alone without journaling, and refuses a symlinked bin/ directory before journaling
+    // End-to-end install leaves a symlinked launcher file alone, and refuses a symlinked bin/ directory
     const hSymL = makeInstallableHost('f21-sym-launcher-install');
     const lSym = hostLauncherPath(hSymL.paths);
     const extTarget = path.join(hSymL.root, 'user-launcher.sh');
@@ -1949,7 +1869,6 @@ describe('Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups', () => {
     expect(instSymL.status, instSymL.out).toBe(0);
     expect(fs.lstatSync(lSym).isSymbolicLink()).toBe(true);
     expect(hostStatus(hSymL.paths, hSymL.env).launcher).toEqual({ path: lSym, exists: true, kind: 'symlink' });
-    expect((readJson(hSymL.paths.journal).touched ?? []).some((t) => t?.path === lSym)).toBe(false);
 
     const hSymB = makeInstallableHost('f21-sym-bin-install');
     const bSym = path.dirname(hostLauncherPath(hSymB.paths));
@@ -1962,7 +1881,6 @@ describe('Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups', () => {
     expect(jsonError(instSymB).code).toBe('GSKILLS_MINE_ADMISSION');
     expect(fs.lstatSync(bSym).isSymbolicLink()).toBe(true);
     expect(fs.existsSync(path.join(extBin, 'gskills-mine-save'))).toBe(false);
-    expect((readJson(hSymB.paths.journal).touched ?? []).some((t) => t?.path === hostLauncherPath(hSymB.paths))).toBe(false);
   });
 
   test('N3/N6/N7/N11/#7/#8: _root file skip refusal, nested-root & path_prefixes skip propagation, host on symlink refusal, all-skipped exit 4, and protected 2-absent + parent update', () => {
@@ -2378,28 +2296,27 @@ describe('Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups', () => {
     expect(verifyWriteBackTarget(tPaths, 'agents', candidate).ok).toBe(false);
   });
 
-  test('#9/N5/#15: OpenClaw mine save isolates Stage 0 journal/throw failures so host capture still runs, and OpenClaw uninstall detaches Stage 0 records and emits --json mine_save', () => {
-    // #9a: failed install-journal.json skips Stage 0 save (GSKILLS_PARTIAL_INSTALL) while host capture still runs and last_success_at does not advance
+  test('#9/N5/#15: OpenClaw mine save isolates Stage 0 unfinished-install/throw failures so host capture still runs, and OpenClaw uninstall detaches Stage 0 records and emits --json mine_save', () => {
+    // #9a: an unfinished install skips Stage 0 save (GSKILLS_PARTIAL_INSTALL) while host capture still runs and last_success_at does not advance
     const h = makeInstallableHost('f21-9-stage0-isolation');
     writeSkill(path.join(h.wsMain, 'skills', 'host-sk'), 'host-sk', 'Host v1.\n');
     expect(install(h.src, ['--harness', 'openclaw', '--yes'], h.env).status).toBe(0);
     const beforeTs = readHostSaveState(h.paths).last_success_at;
-    const origJournal = fs.readFileSync(h.paths.journal, 'utf8');
-    fs.writeFileSync(h.paths.journal, JSON.stringify({ id: 'partial-test', status: 'failed', failed_step: 'openclaw-register' }));
-    writeSkill(path.join(h.wsMain, 'skills', 'host-sk'), 'host-sk', 'Host v2 captured despite failed journal.\n');
-    const rJournal = mineJson(h.env, 'save');
-    expect(rJournal.status).not.toBe(0);
-    expect(rJournal.error?.code).toBe('GSKILLS_PARTIAL_INSTALL');
-    const saveLine = parseLastJsonLine(rJournal.stdout, 'stage0_error');
+    fs.writeFileSync(h.paths.unfinished, JSON.stringify({ step: 'openclaw-register' }));
+    writeSkill(path.join(h.wsMain, 'skills', 'host-sk'), 'host-sk', 'Host v2 captured despite unfinished install.\n');
+    const rUnfinished = mineJson(h.env, 'save');
+    expect(rUnfinished.status).not.toBe(0);
+    expect(rUnfinished.error?.code).toBe('GSKILLS_PARTIAL_INSTALL');
+    const saveLine = parseLastJsonLine(rUnfinished.stdout, 'stage0_error');
     expect(saveLine?.stage0_error?.code).toBe('GSKILLS_PARTIAL_INSTALL');
     expect(saveLine?.host?.saved?.some((s) => s.name === 'host-sk')).toBe(true);
-    expect(git(h.paths.mine, 'show', HOST_REF + ':host/workspace-1/host-sk/SKILL.md')).toContain('Host v2 captured despite failed journal');
+    expect(git(h.paths.mine, 'show', HOST_REF + ':host/workspace-1/host-sk/SKILL.md')).toContain('Host v2 captured despite unfinished install');
     expect(readHostSaveState(h.paths).last_success_at).toBe(beforeTs);
-    // P1-11: named OpenClaw mine save <skill> also refuses a failed install journal
-    const rNamedJournal = mineJson(h.env, 'save', 'fixture-recall-first');
-    expect(rNamedJournal.status).not.toBe(0);
-    expect(rNamedJournal.error?.code).toBe('GSKILLS_PARTIAL_INSTALL');
-    fs.writeFileSync(h.paths.journal, origJournal);
+    // P1-11: named OpenClaw mine save <skill> also refuses over an unfinished install
+    const rNamedUnfinished = mineJson(h.env, 'save', 'fixture-recall-first');
+    expect(rNamedUnfinished.status).not.toBe(0);
+    expect(rNamedUnfinished.error?.code).toBe('GSKILLS_PARTIAL_INSTALL');
+    fs.rmSync(h.paths.unfinished);
 
     // P1-10: Stage 0 discovery failure (corrupt private/sources.json before first Stage 0 branch) still runs saveHost
     const hDisc = makeInstallableHost('f21-10-stage0-disc-throw');
@@ -2686,21 +2603,20 @@ describe('Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups', () => {
     expect(rUpSave.exit_code).toBe(0);
     expect(rUpSave.saved.some((s) => s.key.includes(teamExtraRoot.label))).toBe(false);
 
-    // 11a) OpenClaw mine save fails closed on existing journal with {}, null, or unknown status (blocks Stage 0 while running host capture)
-    const hJrn = makeInstallableHost('f21-p2-journal-unknown');
+    // 11a) OpenClaw mine save fails closed on an existing install-unfinished.json with {} or null, or an older gskills' journal with an unknown status (blocks Stage 0 while running host capture)
+    const hJrn = makeInstallableHost('f21-p2-unfinished-unknown');
     writeSkill(path.join(hJrn.wsMain, 'skills', 'j-sk'), 'j-sk', 'v1.\n');
     expect(install(hJrn.src, ['--harness', 'openclaw', '--yes'], hJrn.env).status).toBe(0);
-    const origJrn = fs.readFileSync(hJrn.paths.journal, 'utf8');
-    for (const [idx, badJ] of ['{}', 'null', JSON.stringify({ id: 'x', status: 'mystery' })].entries()) {
-      fs.writeFileSync(hJrn.paths.journal, badJ);
+    for (const [idx, [file, badJ]] of [[hJrn.paths.unfinished, '{}'], [hJrn.paths.unfinished, 'null'], [hJrn.paths.journal, JSON.stringify({ id: 'x', status: 'mystery' })]].entries()) {
+      fs.writeFileSync(file, badJ);
       writeSkill(path.join(hJrn.wsMain, 'skills', 'j-sk'), 'j-sk', 'v' + (idx + 2) + '.\n');
       const rJ = mineJson(hJrn.env, 'save');
       expect(rJ.status).not.toBe(0);
       expect(rJ.error?.code).toBe('GSKILLS_PARTIAL_INSTALL');
       const lineJ = parseLastJsonLine(rJ.stdout, 'stage0_error');
       expect(lineJ?.host?.saved?.some((s) => s.name === 'j-sk')).toBe(true);
+      fs.rmSync(file);
     }
-    fs.writeFileSync(hJrn.paths.journal, origJrn);
 
     // 11b) Bare-name mine diff & mine log fail closed with GSKILLS_MINE_COMMIT_FAILED when refs/gskills/host is corrupt
     const hostRefP = path.join(hJrn.paths.mine, '.git', 'refs', 'gskills', 'host');
@@ -2715,7 +2631,7 @@ describe('Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups', () => {
     fs.writeFileSync(hostRefP, goodHostSha);
   });
 
-  test('Pass 3 carry-over hardening: unplaceable .. relative extraDirs, symlink skip guard, FIFO journal, EACCES depth-0 skip, nested root under parent skip, explicit Stage 0 log/diff, and literal _root dir order', () => {
+  test('Pass 3 carry-over hardening: unplaceable .. relative extraDirs, symlink skip guard, FIFO install-unfinished.json, EACCES depth-0 skip, nested root under parent skip, explicit Stage 0 log/diff, and literal _root dir order', () => {
     // 1) Gateway skills attributable to unplaceable .. relative extraDirs do not pollute cwd inference
     const p3Root = testDir('f21-p3-rel-dotdot');
     const gwCwd = path.join(p3Root, 'gw', 'app');
@@ -2765,22 +2681,19 @@ describe('Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups', () => {
     expect(rSym.exit_code).toBe(0);
     expect(rSym.saved.some((s) => s.name === 'victim')).toBe(true);
 
-    // 3) Non-regular file (FIFO) at install-journal.json fails closed without hanging readJson
-    const hFifo = makeInstallableHost('f21-p3-fifo-journal');
+    // 3) Non-regular file (FIFO) at install-unfinished.json fails closed without hanging
+    const hFifo = makeInstallableHost('f21-p3-fifo-unfinished');
     writeSkill(path.join(hFifo.wsMain, 'skills', 'fifo-sk'), 'fifo-sk', 'v1.\n');
     expect(install(hFifo.src, ['--harness', 'openclaw', '--yes'], hFifo.env).status).toBe(0);
-    const savedJrn = fs.readFileSync(hFifo.paths.journal, 'utf8');
-    fs.rmSync(hFifo.paths.journal, { force: true });
-    const mk = spawnSync('mkfifo', [hFifo.paths.journal], { encoding: 'utf8' });
+    const mk = spawnSync('mkfifo', [hFifo.paths.unfinished], { encoding: 'utf8' });
     if (mk.status === 0) {
-      writeSkill(path.join(hFifo.wsMain, 'skills', 'fifo-sk'), 'fifo-sk', 'v2 captured despite FIFO journal.\n');
+      writeSkill(path.join(hFifo.wsMain, 'skills', 'fifo-sk'), 'fifo-sk', 'v2 captured despite FIFO install-unfinished.json.\n');
       const rFifo = mineJson(hFifo.env, 'save');
       expect(rFifo.status).not.toBe(0);
       expect(rFifo.error?.code).toBe('GSKILLS_PARTIAL_INSTALL');
       const lineF = parseLastJsonLine(rFifo.stdout, 'stage0_error');
       expect(lineF?.host?.saved?.some((s) => s.name === 'fifo-sk')).toBe(true);
-      fs.rmSync(hFifo.paths.journal, { force: true });
-      fs.writeFileSync(hFifo.paths.journal, savedJrn);
+      fs.rmSync(hFifo.paths.unfinished, { force: true });
     }
 
     // 4) EACCES on a skipped extra root never aborts capture of other readable roots

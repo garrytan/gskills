@@ -63,19 +63,11 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
 
 - When `gskills` is on `PATH` and manages the active home, run `gskills <cmd>`.
 - When targeting a custom `GSKILLS_HOME` whose wrapper is not first on `PATH`,
-  invoke that home's own CLI with Bun's isolation flags (matching the installed
-  wrapper so project `.env` and `bunfig.toml` preloads cannot alter origins or
-  execute code):
-  `GSKILLS_HOME="<dir>" bun --no-env-file --config=/dev/null "<dir>/app/lib/install/cli.mjs" <cmd>`.
+  you must do it through that home's own CLI with Bun's isolation flags (matching the installed wrapper so project `.env` and `bunfig.toml` preloads cannot alter origins or execute code): `cd ~ && GSKILLS_HOME="/<dir>" bun --no-env-file --config=/dev/null "/<dir>/app/lib/install/cli.mjs" <cmd>`.
 - Probe `<cli> sync --help` on the selected home:
   - If it exits `0`, continue to **Stage 1** below.
-  - If it fails because the installed CLI predates `gskills sync` (an
-    unknown-command / `GSKILLS_USAGE` error rather than an unrelated runtime
-    error), stop if the request is read-only; otherwise go to **Step 2C
-    (Idempotent full-installer bootstrap)**.
-  - If neither `gskills` nor `$GSKILLS_HOME/app/lib/install/cli.mjs` exists, go
-    straight to **Step 2 (CLI absent fallback)** below (still honoring the
-    read-only gate above).
+  - If it fails because the installed CLI predates `gskills sync` (an unknown-command / `GSKILLS_USAGE` error rather than an unrelated runtime error), stop if the request is read-only; otherwise go to **Step 2C (Idempotent full-installer bootstrap)**.
+  - If neither `gskills` nor `$GSKILLS_HOME/app/lib/install/cli.mjs` exists, go straight to **Step 2 (CLI absent fallback)** below (still honoring the read-only gate above).
 
 ## Stage 1: Deterministic zero-LLM sync
 
@@ -122,8 +114,7 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
    Useful targeted flags: `--channel stable|main`, `--origin <url>`,
    `--expect-commit <40-hex-sha>`, `--expect-manifest <sha256>`,
    `--no-runtime-upgrade`, `--allow-downgrade`,
-   `--adopt-channel stable|main`, `--clear-hold`, `--no-openclaw-index`,
-   `--json`.
+   `--adopt-channel stable|main`, `--no-openclaw-index`, `--json`.
 
 3. **Branch on the exact exit code:**
    - `0`: up to date, cleanly updated, or skipped cleanly (`skipped_lock`, soak,
@@ -267,7 +258,7 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
    gskills sync adopt-discovered [<skill>|--all] # Layer-1-gated local adoption (never pushed)
    ```
 
-## Origin, schedule, doctor, and rollback
+## Origin, schedule, doctor, and going back
 
 ### Origin management
 
@@ -327,27 +318,23 @@ gskills sync schedule run [--quiet] [--no-jitter] # execute one scheduled tick i
 - Pause scheduled background ticks immediately without removing the trigger by
   creating `${GSKILLS_HOME:-$HOME/.gskills}/sync/disabled`.
 
-### Health checks and rollback
+### Health checks and going back
 
 ```bash
 gskills doctor [--json]                  # verify installed skills and bundles against the receipt
-gskills rollback --dry-run               # mandatory preview: verify what rollback will actually undo
-gskills rollback                         # default unforced rollback after confirming the dry-run target
 ```
 
-- **Always preview with `gskills rollback --dry-run` first:** If a third-party
-  `gskills follow` change is newer than the last install or sync journal,
-  `gskills rollback` undoes that `follow` change instead of the release
-  generation and returns *without* recording a `rollback_hold`. Only report a
-  held release when rolling back an install/sync generation (clear an active
-  `rollback_hold` explicitly later with `gskills sync --clear-hold`).
-- **Default to unforced `gskills rollback`:** Confirming the `--dry-run` target
-  does **not** authorize discarding post-install edits to restored files. If
-  unforced `gskills rollback` refuses with `GSKILLS_ROLLBACK_BLOCKED`, show the
-  exact changed paths it listed, ask for **separate explicit user consent**
-  naming the edits that would be overwritten (or suggest `gskills guard off`
-  when only guard rules changed), and pass `gskills rollback --force` only after
-  that second confirmation.
+- **A stopped update:** run `gskills sync` again. It starts over and finishes,
+  and running it twice is safe. Show the user every line that says
+  `It may hold an edit of yours`.
+- **Going back:** there is no undo command, and `gskills rollback` only says so.
+  To return to an earlier release, confirm the tag with the user, then check
+  out that tag in a gskills checkout and run its own installer:
+  `~/gskills/install.mjs --release <tag> --expect-commit <commit>`.
+  Edited skills are kept, and `--expect-commit` makes scheduled syncs check-only
+  so they don't put the newer release back.
+- **Undoing a follow or a skill edit:** `gskills follow --undo <review id>`, or
+  `gskills mine log <skill>` and `gskills mine restore <skill> <version>`.
 
 ## Step 2: Fallback when the `gskills` CLI is absent
 
@@ -368,7 +355,7 @@ read-only intent gate first.
    modifications) or the user explicitly confirms after reading this warning:
 
    > **Warning:** `npx skills update` overwrites installed skill files in place
-   > with **no 3-way merge, no safety-diff gate, and no rollback hold**. Any
+   > with **no 3-way merge and no safety-diff gate**. Any
    > local edits to those skills will be lost.
 
 3. Only after verifying files are clean or receiving explicit user confirmation,

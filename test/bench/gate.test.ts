@@ -2,9 +2,9 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { computeCoreEngineSha256 } from '../../bench/lib/engine.ts';
-import { carriedPoints, changeGate, isNonRoutingSkillSidecar, isReportOnly, staleRun, validateConfig, type GateRow, type GateSide } from '../../bench/lib/gate.ts';
+import { carriedPoints, changeGate, isNonRoutingSkillSidecar, isReportOnly, sameEngine, staleRun, validateConfig, type GateRow, type GateSide } from '../../bench/lib/gate.ts';
 import { materialize } from '../../bench/lib/topology.ts';
 import { candidateProblems, gate, gateWarnings, unqualified } from '../../bench/gate.ts';
 
@@ -20,7 +20,10 @@ const FIXTURE_OPTIONAL_SETS = Object.keys(JSON.parse(readFileSync(FIXTURE_SETS, 
 
 const FIXTURE_COVERAGE = '{}\n';
 
-/** A throwaway checkout standing for the tree being gated: a synthetic sets.json with the committed runs' set names, one skill, a coverage file, and minimal core engine metadata, in one commit. */
+const BASELINE = JSON.parse(readFileSync(CONFIG, 'utf8')).baseline;
+const ENGINE = JSON.parse(readFileSync(join(ROOT, BASELINE.default, 'results.json'), 'utf8')).receipt.engine_version.match(/^@gskills\/core@(.+)\+r(\d+)$/);
+
+/** A throwaway checkout standing for the tree being gated: a synthetic sets.json with the committed runs' set names, one skill, a coverage file, and a stand-in core engine with the baseline's version, in one commit. The stand-in keeps these tests about the gate: a change to packages/core is no reason for them to fail. */
 function fixtureTree() {
   const dir = mkdtempSync(join(tmpdir(), 'gate-tree-'));
   const git = (...a: string[]) => spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' });
@@ -28,14 +31,26 @@ function fixtureTree() {
   writeFileSync(join(dir, 'skills', 'a', 'SKILL.md'), '---\nname: a\n---\n');
   mkdirSync(join(dir, 'coverage'));
   writeFileSync(join(dir, 'coverage', 'gbrain-skills.json'), FIXTURE_COVERAGE);
-  cpSync(join(ROOT, 'packages', 'core', 'src'), join(dir, 'packages', 'core', 'src'), { recursive: true });
-  cpSync(join(ROOT, 'packages', 'core', 'package.json'), join(dir, 'packages', 'core', 'package.json'));
-  cpSync(join(ROOT, 'lib', 'core'), join(dir, 'lib', 'core'), { recursive: true });
+  mkdirSync(join(dir, 'packages', 'core', 'src', 'resolver'), { recursive: true });
+  writeFileSync(join(dir, 'packages', 'core', 'src', 'resolver', 'resolver.ts'), 'export {};\n');
+  writeFileSync(join(dir, 'packages', 'core', 'package.json'), JSON.stringify({ version: ENGINE[1], type: 'module' }));
+  mkdirSync(join(dir, 'lib', 'core'), { recursive: true });
+  writeFileSync(join(dir, 'lib', 'core', 'package.json'), '{"type":"module"}\n');
+  writeFileSync(join(dir, 'lib', 'core', 'resolver.js'), `export class ResolverError extends Error {}\nexport const errorTurnOutput = () => ({ ranker: { version: ${ENGINE[2]} } });\n`);
   cpSync(FIXTURE_SETS, join(dir, 'sets.json'));
   git('init', '-q');
   git('add', '-A');
   git('commit', '-q', '-m', 'fixture');
-  return { dir, git, head: git('rev-parse', 'HEAD').stdout.trim(), engineSha: computeCoreEngineSha256(dir)! };
+  const head = git('rev-parse', 'HEAD').stdout.trim(), engineSha = computeCoreEngineSha256(dir)!;
+  return { dir, git, head, engineSha, config: configAt(head, engineSha) };
+}
+
+/** bench/gate.json with its baseline runs copied and re-pointed at the fixture tree, so a candidate on the stand-in engine and the baseline are the same build. */
+function configAt(head: string, engineSha: string): string {
+  const file = join(mkdtempSync(join(tmpdir(), 'gate-cfg-')), 'gate.json');
+  const at = (run: string) => relative(ROOT, runAt(basename(run), head, undefined, engineSha));
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(CONFIG, 'utf8')), baseline: { ...BASELINE, default: at(BASELINE.default), all_sets: at(BASELINE.all_sets) } }));
+  return file;
 }
 
 /** A copy of a committed run, re-pointed at the fixture tree's commit, checkout, sets file (and core engine sha when applicable) and marked as counted without --first, with an optional edit to its results.json. */
@@ -153,7 +168,9 @@ describe('targets that leave the gated catalog stay counted', () => {
 describe('bun bench/gate.ts on the committed runs', () => {
   const tree = fixtureTree();
   test('the baseline named in bench/gate.json is qualified, and gating it against itself passes with nothing away', () => {
-    const r = gate(runAt('v4-gate-bridge-59-all-sets', tree.head, undefined, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
+    const [def, all] = [BASELINE.default, BASELINE.all_sets].map(run => JSON.parse(readFileSync(join(ROOT, run, 'results.json'), 'utf8')));
+    expect([unqualified(def, 'default'), unqualified(all, 'all sets'), sameEngine(def.receipt, all.receipt)]).toEqual([[], [], true]);
+    const r = gate(runAt('v4-gate-bridge-59-all-sets', tree.head, undefined, tree.engineSha), undefined, tree.config, ROOT, tree.dir);
     expect(r.notes).toEqual([]);
     expect(r.pass).toBe(true);
     for (const install of ['default', 'all-sets']) for (const g of Object.values(r.report[install]!)) expect([g.rightSkill.awayRows, g.shownWhenNone.awayRows, g.errors]).toEqual([0, 0, []]);
@@ -166,7 +183,7 @@ describe('bun bench/gate.ts on the committed runs', () => {
     const missed = rows.find(x => x.half === 'heldout' && x.kind === 'skill' && x.hit);
     missed.hit = false;
     writeFileSync(file, rows.map(x => JSON.stringify(x)).join('\n') + '\n');
-    const r = gate(dir, undefined, CONFIG, ROOT, tree.dir);
+    const r = gate(dir, undefined, tree.config, ROOT, tree.dir);
     expect(r.report.default!['claude-code']!.rightSkill.awayRows).toBe(1);
     expect(r.pass).toBe(true);
   });
@@ -199,7 +216,7 @@ describe('bun bench/gate.ts on the committed runs', () => {
       expect(r.pass).toBe(false);
       expect(r.notes.length).toBe(1);
     }
-    const coreUncounted = gate(runAt('v4-gate-bridge-59-all-sets', tree.head, (x: any) => { x.receipt.counted = false; }, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
+    const coreUncounted = gate(runAt('v4-gate-bridge-59-all-sets', tree.head, (x: any) => { x.receipt.counted = false; }, tree.engineSha), undefined, tree.config, ROOT, tree.dir);
     expect(coreUncounted.pass).toBe(false);
     expect(coreUncounted.notes.length).toBe(1);
   });
@@ -247,7 +264,7 @@ describe('the gate checks what it is given before it counts', () => {
   });
   test('a run measured before a change to skills, sets.json or the coverage file, or at a commit outside the tree, cannot judge the tree', () => {
     const t = fixtureTree();
-    const at = (head: string) => gate(runAt('v4-gate-bridge-59-all-sets', head, undefined, t.engineSha), undefined, CONFIG, ROOT, t.dir);
+    const at = (head: string) => gate(runAt('v4-gate-bridge-59-all-sets', head, undefined, t.engineSha), undefined, t.config, ROOT, t.dir);
     expect(at(t.head).notes).toEqual([]);
     const outside = JSON.parse(readFileSync(join(ROOT, 'bench', 'results', 'v4-gate-bridge-59-all-sets', 'results.json'), 'utf8')).receipt.prereg.head;
     expect(at(outside).notes.join(' ')).toMatch(/GATE_RUN_COMMIT_UNKNOWN/);
@@ -272,7 +289,7 @@ describe('the gate checks what it is given before it counts', () => {
     const side = t.git('rev-parse', 'HEAD').stdout.trim();
     t.git('checkout', '-q', branch);
     expect(at(side).notes.join(' ')).toMatch(/GATE_RUN_NOT_ANCESTOR/);
-    expect(gate(runAt('v4-gate-bridge-59-all-sets', 'not-a-commit', undefined, t.engineSha), undefined, CONFIG, ROOT, t.dir).notes.join(' ')).toMatch(/GATE_RUN_NO_COMMIT/);
+    expect(gate(runAt('v4-gate-bridge-59-all-sets', 'not-a-commit', undefined, t.engineSha), undefined, t.config, ROOT, t.dir).notes.join(' ')).toMatch(/GATE_RUN_NO_COMMIT/);
   });
   test('an older run is reported without blocking, and evidence that contradicts itself still blocks', () => {
     const t = fixtureTree();
@@ -324,7 +341,7 @@ describe('the gate checks what it is given before it counts', () => {
   test('the command exits 0 on a score over the limit and 4 on evidence it cannot trust', () => {
     const t = fixtureTree();
     mkdirSync(join(t.dir, 'bench'));
-    cpSync(join(ROOT, 'lib'), join(t.dir, 'lib'), { recursive: true });
+    cpSync(join(ROOT, 'lib'), join(t.dir, 'lib'), { recursive: true, filter: p => p !== join(ROOT, 'lib', 'core') });
     for (const name of readdirSync(join(ROOT, 'bench'))) {
       if (name === 'results') symlinkSync(join(ROOT, 'bench', name), join(t.dir, 'bench', name), 'dir');
       else if (name === 'lib' || name.endsWith('.ts') || name === 'gate.json' || name === 'rows' || name === 'routing') cpSync(join(ROOT, 'bench', name), join(t.dir, 'bench', name), { recursive: true });
@@ -345,26 +362,26 @@ describe('the gate checks what it is given before it counts', () => {
   }, 60_000);
   test('a candidate counted with --first is refused, though a --first run can still be the baseline bench/gate.json names', () => {
     const first = (x: any) => { x.receipt.first = true; };
-    const own = gate(runAt('v4-gate-bridge-59-all-sets', tree.head, first, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
+    const own = gate(runAt('v4-gate-bridge-59-all-sets', tree.head, first, tree.engineSha), undefined, tree.config, ROOT, tree.dir);
     expect([own.pass, own.notes.join(' ')]).toEqual([false, expect.stringMatching(/GATE_RUN_FIRST/)]);
-    const viaDir = gate(runAt('v4-gate-bridge-59', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-59-all-sets', tree.head, first, tree.engineSha), CONFIG, ROOT, tree.dir);
+    const viaDir = gate(runAt('v4-gate-bridge-59', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-59-all-sets', tree.head, first, tree.engineSha), tree.config, ROOT, tree.dir);
     expect(viaDir.notes.join(' ')).toMatch(/GATE_RUN_FIRST: the --sets-dir run/);
     const bridge = JSON.parse(readFileSync(join(ROOT, 'bench', 'results', 'v4-gate-bridge-59', 'results.json'), 'utf8'));
     expect(unqualified({ ...bridge, receipt: { ...bridge.receipt, first: true } }, 'a bridge run')).toEqual([]);
   });
   test('a table with every optional set must hold every optional set sets.json names', () => {
     const partial = (x: any) => { x.receipt.sets.with_sets = x.receipt.sets.with_sets.filter((s: string) => s !== 'meetings'); };
-    const own = gate(runAt('v4-gate-bridge-59-all-sets', tree.head, partial, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
+    const own = gate(runAt('v4-gate-bridge-59-all-sets', tree.head, partial, tree.engineSha), undefined, tree.config, ROOT, tree.dir);
     expect([own.pass, own.notes.join(' ')]).toEqual([false, expect.stringMatching(/GATE_SETS_PARTIAL: .*left out meetings/)]);
-    const viaDir = gate(runAt('v4-gate-bridge-59', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-59-all-sets', tree.head, partial, tree.engineSha), CONFIG, ROOT, tree.dir);
+    const viaDir = gate(runAt('v4-gate-bridge-59', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-59-all-sets', tree.head, partial, tree.engineSha), tree.config, ROOT, tree.dir);
     expect([viaDir.pass, viaDir.notes.join(' ')]).toEqual([false, expect.stringMatching(/GATE_SETS_PARTIAL/)]);
-    expect(gate(runAt('v4-gate-bridge-59', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-59-all-sets', tree.head, undefined, tree.engineSha), CONFIG, ROOT, tree.dir).notes).toEqual([]);
+    expect(gate(runAt('v4-gate-bridge-59', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-59-all-sets', tree.head, undefined, tree.engineSha), tree.config, ROOT, tree.dir).notes).toEqual([]);
   });
   test('a --sets-dir table from another run cannot stand in for the candidate', () => {
-    const r = gate(runAt('v4-gate-bridge-59', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-59-all-sets', tree.head, x => { x.receipt.engine_sha256 = '0'.repeat(64); }, tree.engineSha), CONFIG, ROOT, tree.dir);
+    const r = gate(runAt('v4-gate-bridge-59', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-59-all-sets', tree.head, x => { x.receipt.engine_sha256 = '0'.repeat(64); }, tree.engineSha), tree.config, ROOT, tree.dir);
     expect(r.pass).toBe(false);
     expect(r.notes.join(' ')).toMatch(/--sets-dir run comes from another commit/);
-    expect(gate(runAt('v4-gate-bridge-59', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-59-all-sets', tree.head, undefined, tree.engineSha), CONFIG, ROOT, tree.dir).notes).toEqual([]);
+    expect(gate(runAt('v4-gate-bridge-59', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-59-all-sets', tree.head, undefined, tree.engineSha), tree.config, ROOT, tree.dir).notes).toEqual([]);
   });
   test('bench/gate.json is refused when a carry key is mistyped, a combination is missing or a count is impossible', () => {
     const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));

@@ -382,7 +382,6 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(waitRes.error.fix).not.toMatch(/--confirm inc-/);
     expect(fs.existsSync(path.join(privateRoot(h.paths), 'reviews'))).toBe(false);
     expect(waitRes.error.recovery).not.toContain('--resume');
-    expect(waitRes.error.recovery).not.toContain('--rollback');
     expect(status(h.paths, h.env, h.state).tracked_sources.find((s) => s.source_id === sourceId).export).toBe('local-only');
 
     // --dry-run lists exact files and target_repo_id without mutating export.
@@ -470,7 +469,6 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
       expect(r.error.message, args.join(' ')).toContain(idA);
       expect(r.error.message, args.join(' ')).toContain(idB);
       expect(r.error.recovery, args.join(' ')).not.toContain('--resume');
-      expect(r.error.recovery, args.join(' ')).not.toContain('--rollback');
     }
 
     // Verify NEITHER registration was modified!
@@ -507,7 +505,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(versions(h.paths, h.env, sourceId)).toHaveLength(1);
   });
 
-  test('add promotes a tracked folder cleanly (and rollback undoes it), while refusing name collisions with a different tracked source', () => {
+  test('add promotes a tracked folder cleanly, while refusing name collisions with a different tracked source', () => {
     const h = home('track-add-promote');
     const trackedDir = writeSkill(path.join(h.env.HOME, '.claude', 'skills', 'promo-skill'), 'promo-skill', 'From harness.\n');
     const s1 = mineJson(h.env, 'save');
@@ -527,12 +525,6 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(promoted.json.promoted_source).toBe(sourceId);
     expect(fs.readFileSync(path.join(h.paths.skills, 'promo-skill', 'SKILL.md'), 'utf8')).toContain('From harness.');
     expect(status(h.paths, h.env, h.state).tracked_sources.find((s) => s.source_id === sourceId)).toMatchObject({ state: 'untracked', promoted_to: 'promo-skill' });
-
-    // Rolling back undoes both the installed copy and the promotion!
-    const rb = run(bun(), [CLI, 'rollback'], h.env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(fs.existsSync(path.join(h.paths.skills, 'promo-skill'))).toBe(false);
-    expect(status(h.paths, h.env, h.state).tracked_sources.find((s) => s.source_id === sourceId).state).toBe('saved');
   });
 
   test('link records an existing skill repo read-only, maps harness symlinks, loads only with --load, and sessionStart names project skill folders once', () => {
@@ -598,7 +590,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(sessionSave(h.paths, h.env, h.state, { cwd: projectDir })).toBeNull();
   });
 
-  test('restore of a tracked skill is archive-only by default, and --write-back writes back with journaled rollback and symlink safety', () => {
+  test('restore of a tracked skill is archive-only by default, and --write-back writes back with symlink safety', () => {
     const h = home('track-restore');
     const dir = writeSkill(path.join(h.env.HOME, '.claude', 'skills', 'rev-skill'), 'rev-skill', 'Version one.\n');
     const s1 = mineJson(h.env, 'save');
@@ -620,14 +612,14 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(fs.readFileSync(path.join(arch.json.restored_path, 'SKILL.md'), 'utf8')).toContain('Version one.');
     expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toContain('Version two.');
 
-    // --write-back overwrites the live harness folder AND is undone by gskills rollback!
+    // --write-back overwrites the live harness folder, whose version stays in the history!
     const wb = mineJson(h.env, 'restore', sourceId, v1, '--write-back');
     expect(wb.status, wb.out).toBe(0);
     expect(wb.json).toMatchObject({ source_id: sourceId, mode: 'write-back', live_untouched: false });
     expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toContain('Version one.');
 
-    const rb = run(bun(), [CLI, 'rollback'], h.env);
-    expect(rb.status, rb.out).toBe(0);
+    const v2 = s2.json.tracked_saved[0].commit;
+    expect(mineJson(h.env, 'restore', sourceId, v2, '--write-back').status).toBe(0);
     expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toContain('Version two.');
 
     // If the live folder becomes a foreign git checkout or symlink, --write-back refuses safely!
@@ -651,7 +643,6 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
       expect(r.status, args.join(' ')).toBe(2);
       expect(r.error.code, args.join(' ')).toBe('GSKILLS_MINE_OPENCLAW_UNSUPPORTED');
       expect(r.error.recovery, args.join(' ')).not.toContain('--resume');
-      expect(r.error.recovery, args.join(' ')).not.toContain('--rollback');
     }
     const st = mineJson(oc.env, 'status');
     expect(st.status, st.out).toBe(0);
@@ -665,7 +656,6 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
       expect(CODES[code]).toBeTruthy();
       expect(CODES[code].recovery).toBeTruthy();
       expect(CODES[code].recovery).not.toContain('--resume');
-      expect(CODES[code].recovery).not.toContain('--rollback');
     }
   });
 
@@ -793,7 +783,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(afterEdit.tracked_saved.map((s) => s.skill)).toContain('normal-skill');
   });
 
-  test('review hardening: linked privacy in git, consent-preserving rollback, restore collision, symlinked harness root, owned links, and safe uninstall', () => {
+  test('review hardening: linked privacy in git, restore collision, symlinked harness root, owned links, and safe uninstall', () => {
     const h = home('track-review-hardening');
 
     // 1. Linked repo basename and skill folder names never enter git records (Astra #2).
@@ -814,27 +804,9 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(fs.lstatSync(userAlias, { throwIfNoEntry: false })?.isSymbolicLink()).toBe(true);
     fs.rmSync(userAlias);
 
-    // 3. Rollback of tracked --write-back preserves a subsequent sync exclude consent decision (Astra #3).
-    const claudeDir = path.join(h.env.HOME, '.claude', 'skills');
-    const rbDir = writeSkill(path.join(claudeDir, 'consent-skill'), 'consent-skill', 'Version 1.\n');
-    const s1 = mineJson(h.env, 'save');
-    const trkId = s1.json.tracked_saved.find((s) => s.skill === 'consent-skill').source_id;
-    const v1 = s1.json.tracked_saved.find((s) => s.skill === 'consent-skill').commit;
-    fs.appendFileSync(path.join(rbDir, 'SKILL.md'), 'Version 2.\n');
-    expect(mineJson(h.env, 'save').status).toBe(0);
-    const dry = mineJson(h.env, 'sync', 'include', trkId, '--dry-run');
-    expect(mineJsonTty(h, 'sync', 'include', trkId, '--confirm', dry.json.review_id).status).toBe(0);
-    expect(status(h.paths, h.env, h.state).tracked_sources.find((s) => s.source_id === trkId).export).toBe('included');
-    expect(mineJson(h.env, 'restore', trkId, v1, '--write-back').status).toBe(0);
-    expect(mineJson(h.env, 'sync', 'exclude', trkId).status).toBe(0);
-    expect(status(h.paths, h.env, h.state).tracked_sources.find((s) => s.source_id === trkId).export).toBe('excluded');
-    const rb = run(bun(), [CLI, 'rollback'], h.env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(fs.readFileSync(path.join(rbDir, 'SKILL.md'), 'utf8')).toContain('Version 2.');
-    expect(status(h.paths, h.env, h.state).tracked_sources.find((s) => s.source_id === trkId).export).toBe('excluded');
-
-    // 4. Bare restore <name> <version> refuses ambiguity when both installed and tracked copies exist (Astra #8).
+    // 3. Bare restore <name> <version> refuses ambiguity when both installed and tracked copies exist (Astra #8).
     fs.appendFileSync(path.join(h.paths.skills, SKILL, 'SKILL.md'), '\nInstalled v1.\n');
+    const claudeDir = path.join(h.env.HOME, '.claude', 'skills');
     writeSkill(path.join(claudeDir, SKILL), SKILL, 'Tracked v1.\n');
     const bothSaved = mineJson(h.env, 'save');
     const instCommit = bothSaved.json.saved.find((s) => s.skill === SKILL).commit;
@@ -846,14 +818,14 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     const explicitRestore = mineJson(h.env, 'restore', 'skills/' + SKILL, instCommit);
     expect(explicitRestore.status, explicitRestore.out).toBe(0);
 
-    // 5. add rechecks tracked name collision AFTER mandatory save (Astra #12).
+    // 4. add rechecks tracked name collision AFTER mandatory save (Astra #12).
     writeSkill(path.join(claudeDir, 'race-name'), 'race-name', 'Harness copy created right before add.\n');
     const otherFolder = writeSkill(path.join(h.root, 'external', 'race-name'), 'race-name', 'External copy.\n');
     const raceAdd = mineJson(h.env, 'add', otherFolder);
     expect(raceAdd.status).toBe(2);
     expect(raceAdd.error.code).toBe('GSKILLS_MINE_TRACK_COLLISION');
 
-    // 6. Symlinked harness root (~/.agents/skills -> dotfiles folder) still triggers sessionSave on edits (Red-team P2 #2 / Astra #9).
+    // 5. Symlinked harness root (~/.agents/skills -> dotfiles folder) still triggers sessionSave on edits (Red-team P2 #2 / Astra #9).
     const hSym = home('track-sym-root');
     const dotfilesSkills = path.join(hSym.root, 'dotfiles-skills');
     const symSkill = writeSkill(path.join(dotfilesSkills, 'stow-skill'), 'stow-skill', 'Stow v1.\n');
@@ -868,7 +840,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(afterSymEdit).not.toBeNull();
     expect(afterSymEdit.tracked_saved.map((s) => s.skill)).toContain('stow-skill');
 
-    // 7. link --load refuses symlinked ~/.gskills/skills (Astra #6).
+    // 6. link --load refuses symlinked ~/.gskills/skills (Astra #6).
     const hLinkSym = home('track-link-sym-skills');
     const extSkills = path.join(hLinkSym.root, 'ext-skills');
     fs.mkdirSync(extSkills, { recursive: true });
@@ -881,7 +853,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(badLoad.error.code).toBe('GSKILLS_USAGE');
     expect(fs.readdirSync(extSkills)).toEqual([]);
 
-    // 8. Uninstall never recursively deletes unrelated user files in ~/.gskills/private/ (Astra #1).
+    // 7. Uninstall never recursively deletes unrelated user files in ~/.gskills/private/ (Astra #1).
     const hUn = home('track-safe-uninstall');
     const userNote = path.join(privateRoot(hUn.paths), 'user-unrelated.txt');
     fs.mkdirSync(privateRoot(hUn.paths), { recursive: true, mode: 0o700 });
@@ -890,7 +862,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(un.status, un.out).toBe(0);
     expect(fs.readFileSync(userNote, 'utf8')).toBe('do not delete\n');
 
-    // 9. rehydrateLinkedClaudeLinks restores Claude Code marketplace links after a rebuild (Astra #7).
+    // 8. rehydrateLinkedClaudeLinks restores Claude Code marketplace links after a rebuild (Astra #7).
     const hReh = home('track-rehydrate-claude');
     const claudePluginSkills = pluginSkills(hReh.paths);
     fs.mkdirSync(claudePluginSkills, { recursive: true });
@@ -911,7 +883,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(fs.lstatSync(claudeCopy, { throwIfNoEntry: false })?.isSymbolicLink()).toBe(false);
   });
 
-  test('Pass 3 hardening: EACCES resilience, hook redaction, linked symlink containment, cursor/signature, missing write-back, rollback consent, save collision, unedited exclude, review uninstall, linked include, and probe backoff', () => {
+  test('Pass 3 hardening: EACCES resilience, hook redaction, linked symlink containment, cursor/signature, missing write-back, save collision, unedited exclude, review uninstall, linked include, and probe backoff', () => {
     const h = home('track-pass3-hardening');
     const claudeDir = path.join(h.env.HOME, '.claude', 'skills');
 
@@ -1035,23 +1007,9 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(wbUntracked.status, wbUntracked.out).toBe(0);
     expect(fs.readFileSync(path.join(delDir, 'SKILL.md'), 'utf8')).toContain('Recover me v1.');
 
-    // 7. Rollback of an installed-skill change preserves a subsequent sync exclude on that skill.
-    const instSkillPath = path.join(h.paths.skills, SKILL, 'SKILL.md');
-    fs.appendFileSync(instSkillPath, '\nInstalled edit v1.\n');
-    const svInst1 = mineJson(h.env, 'save');
-    const instV1 = svInst1.json.saved.find((s) => s.skill === SKILL).commit;
-    fs.appendFileSync(instSkillPath, '\nInstalled edit v2.\n');
-    expect(mineJson(h.env, 'save').status).toBe(0);
-    expect(mineJson(h.env, 'restore', 'skills/' + SKILL, instV1).status).toBe(0);
-    expect(mineJson(h.env, 'sync', 'exclude', 'skills/' + SKILL).status).toBe(0);
-    expect(status(h.paths, h.env, h.state).skills.find((s) => s.name === SKILL).export).toBe('excluded');
-    const rbInst = run(bun(), [CLI, 'rollback'], h.env);
-    expect(rbInst.status, rbInst.out).toBe(0);
-    expect(fs.readFileSync(instSkillPath, 'utf8')).toContain('Installed edit v2.');
-    expect(status(h.paths, h.env, h.state).skills.find((s) => s.name === SKILL).export).toBe('excluded');
-
-    // 8. Bare mine save <name> throws GSKILLS_MINE_TRACK_COLLISION when both installed and tracked copies exist,
+    // 7. Bare mine save <name> throws GSKILLS_MINE_TRACK_COLLISION when both installed and tracked copies exist,
     //    while skills/<name> and <source-id> disambiguate cleanly.
+    const instSkillPath = path.join(h.paths.skills, SKILL, 'SKILL.md');
     const colTrackedDir = writeSkill(path.join(claudeDir, SKILL), SKILL, 'Tracked colliding copy.\n');
     fs.appendFileSync(instSkillPath, '\nInstalled edit v3.\n');
     const ambigSave = mineJson(h.env, 'save', SKILL);
@@ -1258,8 +1216,8 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(fs.readFileSync(path.join(decoyParentSkill, 'SKILL.md'), 'utf8')).toContain('ANCESTOR DECOY.');
   });
 
-  test('Pre-PR-1.2 hardening #2 & #10A/#10B: write-back holds history lock across refreshCopy, fixes non-held error text, and cleans absent-target journal entry so rollback never deletes an intervening symlink', () => {
-    // Part 1 (#2 & #10B): absent target appears as a symlink between journal.touch and refreshCopy.
+  test('Pre-PR-1.2 hardening #2 & #10A/#10B: write-back holds history lock across refreshCopy, fixes non-held error text, and never deletes an intervening symlink', () => {
+    // Part 1 (#2 & #10B): absent target appears as a symlink just before refreshCopy.
     const h = home('track-wb-intervening-sym');
     const claudeDir = path.join(h.env.HOME, '.claude', 'skills');
     const skillDir = writeSkill(path.join(claudeDir, 'race-wb'), 'race-wb', 'Original v1.\n');
@@ -1268,13 +1226,13 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     const srcId = s1.json.tracked_saved[0].source_id;
     const v1 = s1.json.tracked_saved[0].commit;
 
-    // Delete the live folder so journal.touch records existed: false (EXPECT_ABSENT).
+    // Delete the live folder so the write-back expects nothing there (EXPECT_ABSENT).
     fs.rmSync(skillDir, { recursive: true, force: true });
     const outsideTarget = path.join(h.root, 'someone-else-folder');
     fs.mkdirSync(outsideTarget, { recursive: true });
-    fs.writeFileSync(path.join(outsideTarget, 'keep.txt'), 'must survive rollback\n');
+    fs.writeFileSync(path.join(outsideTarget, 'keep.txt'), 'must survive\n');
 
-    // Use a git shim that plants a symlink at skillDir right after update-ref (after journal.touch, before refreshCopy).
+    // Use a git shim that plants a symlink at skillDir right after update-ref (before refreshCopy).
     const flag = path.join(h.root, 'plant-sym-once');
     fs.writeFileSync(flag, '1');
     const realGit = whichReal('git');
@@ -1300,12 +1258,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(wbFail.error.message).not.toContain('kept in held');
     expect(wbFail.error.message).toContain('Nothing was written to the folder');
     expect(fs.lstatSync(skillDir).isSymbolicLink()).toBe(true);
-
-    // #2: Non-forced gskills rollback undoes the restore commit without deleting the intervening symlink or its target!
-    const rb = run(bun(), [CLI, 'rollback'], h.env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(fs.lstatSync(skillDir).isSymbolicLink()).toBe(true);
-    expect(fs.readFileSync(path.join(outsideTarget, 'keep.txt'), 'utf8')).toBe('must survive rollback\n');
+    expect(fs.readFileSync(path.join(outsideTarget, 'keep.txt'), 'utf8')).toBe('must survive\n');
 
     // Part 2 (#10A): verify history lock (mine.lock) remains held while refreshCopy writes the target folder.
     const hLock = home('track-wb-lock');
@@ -1436,17 +1389,6 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(recsAfterEdit.sources[srcId].export_digest).toBeUndefined();
     expect(recsAfterEdit.sources[srcId].export_repo_id).toBeUndefined();
     expect(status(h.paths, h.env, h.state).tracked_sources.find((s) => s.source_id === srcId).export).toBe('local-only');
-
-    // #7C: Rollback of restore --write-back does not carry an unsent include from v1 onto rolled-back v2.
-    expect(mineJson(h.env, 'restore', srcId, v1, '--write-back').status).toBe(0);
-    const dryV1 = mineJson(h.env, 'sync', 'include', srcId, '--dry-run');
-    expect(mineJsonTty(h, 'sync', 'include', srcId, '--confirm', dryV1.json.review_id).status).toBe(0);
-    expect(status(h.paths, h.env, h.state).tracked_sources.find((s) => s.source_id === srcId).export).toBe('included');
-    const rb = run(bun(), [CLI, 'rollback'], h.env);
-    expect(rb.status, rb.out).toBe(0);
-    const recsAfterRb = JSON.parse(git(h.repo, 'show', 'refs/gskills/records:records.json'));
-    expect(recsAfterRb.sources[srcId].export).toBe('local-only');
-    expect(recsAfterRb.sources[srcId].export_digest).toBeUndefined();
 
     // #7D: Linked source drift after unsent confirm invalidates export consent in status() and verifyExportConsent().
     const lnkRepo = path.join(h.root, 'linked-drift-repo');
@@ -1635,9 +1577,9 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(withInstalledRefusal.error.code).toBe('GSKILLS_MINE_ADMISSION');
   });
 
-  test('Pass 1 red-team fixes: crash-safe absent write-back rollback, pre-existing external CODEX_HOME ancestor symlink, multi-untrack/sessionSave provisional aliases, and exact-ID untrack with corrupt host-roots.json', () => {
-    // Fix #1: interrupted write-back on absent target is journaled as busy before refreshCopy,
-    // so if a new folder appears before rollback, ordinary rollback refuses instead of deleting it.
+  test('Pass 1 red-team fixes: crash-safe absent write-back, pre-existing external CODEX_HOME ancestor symlink, multi-untrack/sessionSave provisional aliases, and exact-ID untrack with corrupt host-roots.json', () => {
+    // Fix #1: a write-back on an absent target stops before refreshCopy, and a new folder appears there;
+    // running the command again saves that folder before it writes.
     const hCrash = home('track-wb-crash-absent');
     const claudeCrash = path.join(hCrash.env.HOME, '.claude', 'skills');
     const crashSkillDir = writeSkill(path.join(claudeCrash, 'crash-wb'), 'crash-wb', 'Original v1.\n');
@@ -1667,18 +1609,11 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     const crashEnv = { ...hCrash.env, PATH: crashShim + ':' + hCrash.env.PATH };
     mine(crashEnv, 'restore', crashId, crashV1, '--write-back');
 
-    // Journal was persisted with existed: false AND after: busy before the crash!
-    const jCrash = JSON.parse(fs.readFileSync(hCrash.paths.journal, 'utf8'));
-    const tCrash = jCrash.touched.find((t) => t.path === crashSkillDir);
-    expect(tCrash?.existed).toBe(false);
-    expect(tCrash?.after).toBe('busy');
-
-    // Harness recreates a brand-new folder at crashSkillDir before rollback runs.
     writeSkill(crashSkillDir, 'crash-wb', 'Brand new harness work.\n');
-    const rbBlocked = run(bun(), [CLI, 'rollback', '--json'], hCrash.env);
-    expect(rbBlocked.status).toBe(1);
-    expect(jsonError(rbBlocked).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(fs.readFileSync(path.join(crashSkillDir, 'SKILL.md'), 'utf8')).toContain('Brand new harness work.');
+    const crashAgain = mineJson(hCrash.env, 'restore', crashId, crashV1, '--write-back');
+    expect(crashAgain.status, crashAgain.out).toBe(0);
+    expect(fs.readFileSync(path.join(crashSkillDir, 'SKILL.md'), 'utf8')).toContain('Original v1.');
+    expect(git(hCrash.repo, 'log', '-p', '--all')).toContain('+Brand new harness work.');
 
     // Fix #2: pre-existing symlink in an ancestor above external CODEX_HOME is refused at discovery, save, status, and write-back.
     const hExt = home('track-ext-parent-sym-initial');
@@ -1732,35 +1667,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(uCorrupt.json.removed_links.length).toBeGreaterThan(0);
   });
 
-  test('Pass 2 red-team fixes: single-write absent journal entry, EACCES isolation in status, ancestor inspection, sync include/write-back refusal, and fail-closed rehydration', () => {
-    // Pass 2 Fix #1: first persisted journal snapshot for absent write-back already includes existed: false AND after: busy atomically!
-    const hAtom = home('track-wb-atomic-absent');
-    const claudeAtom = path.join(hAtom.env.HOME, '.claude', 'skills');
-    const atomDir = writeSkill(path.join(claudeAtom, 'atom-wb'), 'atom-wb', 'Atomic v1.\n');
-    const as1 = mineJson(hAtom.env, 'save');
-    const atomId = as1.json.tracked_saved[0].source_id;
-    const atomV1 = as1.json.tracked_saved[0].commit;
-    fs.rmSync(atomDir, { recursive: true, force: true });
-
-    const snapshots = [];
-    const origRename = fs.renameSync;
-    fs.renameSync = function (from, to) {
-      const res = origRename.call(this, from, to);
-      if (String(to) === hAtom.paths.journal) {
-        try { snapshots.push(JSON.parse(fs.readFileSync(hAtom.paths.journal, 'utf8'))); } catch {}
-      }
-      return res;
-    };
-    try {
-      expect(mineJsonTty(hAtom, 'restore', atomId, atomV1, '--write-back').status).toBe(0);
-    } finally {
-      fs.renameSync = origRename;
-    }
-    const touchedSnapshots = snapshots.filter((s) => s.touched?.some((t) => t.path === atomDir));
-    expect(touchedSnapshots.length).toBeGreaterThan(0);
-    const firstWithTouch = touchedSnapshots[0].touched.find((t) => t.path === atomDir);
-    expect(firstWithTouch).toMatchObject({ path: atomDir, existed: false, after: 'busy' });
-
+  test('Pass 2 red-team fixes: EACCES isolation in status, ancestor inspection, sync include/write-back refusal, and fail-closed rehydration', () => {
     // Pass 2 Fix #2: EACCES on one registered external source's ancestor marks ONLY that source refused without aborting status() for other skills!
     const hPerm = home('track-status-eacces-ancestor');
     writeSkill(path.join(hPerm.env.HOME, '.claude', 'skills', 'healthy-skill'), 'healthy-skill', 'Healthy.\n');
@@ -1923,7 +1830,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(viaCli.status, viaCli.out).toBe(0);
   });
 
-  test('a write-back that stops midway never lets an ordinary rollback write over a later edit or remove a link that appeared since', () => {
+  test('a write-back that stopped midway and is run again saves a later edit first, and leaves a link that appeared since', () => {
     const crashShim = (h, name) => {
       const flag = path.join(h.root, name + '-once');
       fs.writeFileSync(flag, '1');
@@ -1943,7 +1850,6 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
       return { ...h.env, PATH: dir + ':' + h.env.PATH };
     };
 
-    // The live folder exists: its journal entry carries the folder's digest from before the write.
     const hLive = home('track-wb-crash-existing');
     const liveDir = writeSkill(path.join(hLive.env.HOME, '.claude', 'skills', 'live-wb'), 'live-wb', 'Live v1.\n');
     const l1 = mineJson(hLive.env, 'save');
@@ -1953,14 +1859,11 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     fs.appendFileSync(path.join(liveDir, 'SKILL.md'), 'Live v2.\n');
     expect(mineJson(hLive.env, 'save').status).toBe(0);
     mine(crashShim(hLive, 'shim-crash-existing'), 'restore', liveId, liveV1, '--write-back');
-    const tLive = JSON.parse(fs.readFileSync(hLive.paths.journal, 'utf8')).touched.find((t) => t.path === liveDir);
-    expect(tLive).toMatchObject({ existed: true });
-    expect(tLive.after).toMatch(/^[0-9a-f]{64}$/);
     fs.appendFileSync(path.join(liveDir, 'SKILL.md'), 'Edit made after the crash.\n');
-    const rbLive = run(bun(), [CLI, 'rollback', '--json'], hLive.env);
-    expect(rbLive.status).toBe(1);
-    expect(jsonError(rbLive).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(fs.readFileSync(path.join(liveDir, 'SKILL.md'), 'utf8')).toContain('Edit made after the crash.');
+    const again = mineJson(hLive.env, 'restore', liveId, liveV1, '--write-back');
+    expect(again.status, again.out).toBe(0);
+    expect(fs.readFileSync(path.join(liveDir, 'SKILL.md'), 'utf8')).not.toContain('Live v2.');
+    expect(git(hLive.repo, 'log', '-p', '--all')).toContain('+Edit made after the crash.');
 
     // The live folder is absent: a dangling link that appears there is not a missing path.
     const hGone = home('track-wb-crash-dangling');
@@ -1968,12 +1871,10 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     const g1 = mineJson(hGone.env, 'save');
     expect(g1.status, g1.out).toBe(0);
     fs.rmSync(goneDir, { recursive: true, force: true });
-    mine(crashShim(hGone, 'shim-crash-dangling'), 'restore', g1.json.tracked_saved[0].source_id, g1.json.tracked_saved[0].commit, '--write-back');
-    expect(JSON.parse(fs.readFileSync(hGone.paths.journal, 'utf8')).touched.find((t) => t.path === goneDir)).toMatchObject({ existed: false, after: 'busy' });
+    const goneArgs = ['restore', g1.json.tracked_saved[0].source_id, g1.json.tracked_saved[0].commit, '--write-back'];
+    mine(crashShim(hGone, 'shim-crash-dangling'), ...goneArgs);
     fs.symlinkSync(path.join(hGone.root, 'not-there-yet'), goneDir);
-    const rbGone = run(bun(), [CLI, 'rollback', '--json'], hGone.env);
-    expect(rbGone.status).toBe(1);
-    expect(jsonError(rbGone).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+    expect(mineJson(hGone.env, ...goneArgs).status).not.toBe(0);
     expect(fs.lstatSync(goneDir).isSymbolicLink()).toBe(true);
   });
 

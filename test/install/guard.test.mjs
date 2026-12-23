@@ -2,12 +2,11 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { installPlugin } from '../../lib/install/claude.mjs';
-import { coverage, guardStatus, localAllows, loadTable, restamp, ruleOf, syncGuard, tableNames, TESTED, validTool } from '../../lib/install/guard.mjs';
-import { BUSY } from '../../lib/install/journal.mjs';
+import { coverage, guardStatus, localAllows, loadTable, ruleOf, syncGuard, tableNames, TESTED, validTool } from '../../lib/install/guard.mjs';
 import { buildManifest, dirSource } from '../../lib/install/manifest.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
 import { followPaths, MARKET, writeRecords } from '../../lib/follow/follows.mjs';
-import { gskillsPaths, readJson, sha256, shellQuote, writeJson } from '../../lib/install/util.mjs';
+import { gskillsPaths, readJson, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { bun, gskills, install, jsonError, makeEnv, makeLinkedEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
@@ -381,19 +380,6 @@ describe('the commit boundary', () => {
     expect(readJson(kept)).toEqual({ theme: 'edited in the window' });
     expect(fs.statSync(kept).mode & 0o777).toBe(0o600);
   });
-
-  test('a post-install write moves the journal\'s after-digest only when the file still held what the install left', () => {
-    const { paths } = home('cc-restamp', { settings: {} });
-    const digest = () => sha256(fs.readFileSync(paths.claudeSettings));
-    writeJson(paths.journal, { schema_version: 1, id: 'x', status: 'complete', steps: [], touched: [{ path: paths.claudeSettings, existed: true, after: digest() }] });
-    sync(paths);
-    expect(readJson(paths.journal).touched[0].after).toBe(digest());
-    writeJson(paths.claudeSettings, { ...settingsOf(paths), theme: 'mine' });
-    const stale = readJson(paths.journal).touched[0].after;
-    sync(paths, { level: 1 });
-    expect(readJson(paths.journal).touched[0].after).toBe(stale);
-    expect(restamp(paths, paths.claudeSettings, 'a', 'b')).toBe(false);
-  });
 });
 
 test('a release that ships guard.json needs installer format 2, so an installer from before the guard refuses it as too new, not as tampered with', () => {
@@ -436,7 +422,7 @@ function machine(label, { settings, version = TESTED['claude-code'], extra = {},
 }
 const cli = (m, args) => run(process.execPath, [path.join(m.paths.app, 'lib', 'install', 'cli.mjs'), ...args], m.env);
 
-describe('install, level, uninstall and rollback', () => {
+describe('install, level and uninstall', () => {
   test('install at level 2 guards every table tool, names what changed, and uninstall takes out only gskills\' rules', () => {
     const m = machine('install', { settings: { permissions: { ask: ['mcp__mine__thing'], allow: ['mcp__slack__*'] } } });
     const r = install(m.src, ['--yes', '--harness', 'claude-code', '--json'], m.env);
@@ -566,14 +552,6 @@ describe('install, level, uninstall and rollback', () => {
     expect(fs.existsSync(m.paths.state)).toBe(false);
   });
 
-  test('Codex-only reinstall with Claude guard rules still recorded leaves unforced rollback working', () => {
-    const m = machine('codex-reinstall-guard-on');
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
-    expect(install(m.src, ['--yes', '--harness', 'codex'], m.env).status).toBe(0);
-    const rb = cli(m, ['rollback']);
-    expect(rb.status, rb.out).toBe(0);
-  });
-
   test('gskills level syncs the guard, and guard off survives a level change and a reinstall', () => {
     const m = machine('level');
     expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
@@ -619,50 +597,16 @@ describe('install, level, uninstall and rollback', () => {
     expect(cli(m, ['guard', 'sync', '--check']).status).toBe(0);
   });
 
-  test('rollback: a guard write after the install keeps rollback working; after a person\'s edit it blocks, keeps the edit and offers gskills guard off and gskills rollback --force', () => {
-    const m = machine('rollback');
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
-    expect(cli(m, ['guard', 'allow', 'post_tweet']).status).toBe(0);
-    let r = cli(m, ['rollback']);
-    expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain('guard choices made since that install');
-    const n = machine('rollback-edit');
-    expect(install(n.src, ['--yes', '--harness', 'claude-code'], n.env).status).toBe(0);
-    writeJson(n.paths.claudeSettings, { ...n.settings(), theme: 'my own edit' });
-    expect(cli(n, ['guard', 'allow', 'post_tweet']).status).toBe(0);
-    r = cli(n, ['rollback', '--json']);
-    expect(r.status).toBe(1);
-    const e = jsonError(r);
-    expect(e.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(e.message).toContain(n.paths.claudeSettings);
-    expect(e.fix).toContain('gskills guard off');
-    expect(e.fix).toContain('gskills rollback --force');
-    expect(n.settings().theme).toBe('my own edit');
-  });
-
-  test('an install that stops after the guard is written, then a person\'s edit: rollback without --force keeps the edit', () => {
-    const m = machine('interrupted', { extra: { GSKILLS_TEST_INTERRUPT_STEP: 'receipt', GSKILLS_TEST_INTERRUPT_AT: 'start' } });
-    const r = run(process.execPath, ['--preload', path.join(REPO, 'test', 'install', 'interrupt.mjs'), path.join(m.src, 'install.mjs'), '--yes', '--harness', 'claude-code'], m.env);
-    expect(r.status).not.toBe(0);
-    expect(readJson(m.paths.journal).steps).toContain('guard');
-    writeJson(m.paths.claudeSettings, { ...m.settings(), theme: 'my own edit' });
-    const env = { ...m.env, GSKILLS_TEST_INTERRUPT_STEP: '' };
-    const rb = install(m.src, ['--rollback', '--json'], env);
-    expect(rb.status).toBe(1);
-    expect(jsonError(rb).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(m.settings().theme).toBe('my own edit');
-  });
-
-  test('an install whose guard write found the settings file busy leaves rollback\'s record of it alone, so rollback keeps the other program\'s edit', () => {
+  test('an install whose guard write found the settings file busy keeps the other program\'s edit, also when it is run again', () => {
     const m = machine('install-busy');
     const r = run(process.execPath, ['--preload', path.join(import.meta.dir, 'edit-during-guard.mjs'), path.join(m.src, 'install.mjs'), '--yes', '--harness', 'claude-code'], m.env);
     expect(r.out).toContain('kept changing');
     const edited = m.settings().editor;
     expect(edited).toBeGreaterThan(0);
-    const rb = install(m.src, ['--rollback', '--json'], m.env);
-    expect(rb.status, rb.out).toBe(1);
-    expect(jsonError(rb).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+    const again = install(m.src, ['--yes', '--harness', 'claude-code'], m.env);
+    expect(again.status, again.out).toBe(0);
     expect(m.settings().editor).toBe(edited);
+    expect(m.settings().permissions.ask).toEqual(RULES);
   });
 
   test('doctor reports a guard that should be on but was never written, when the install could not write the settings file', () => {
@@ -755,16 +699,14 @@ describe('install, level, uninstall and rollback', () => {
     expect(m.settings().permissions?.ask ?? []).toEqual([]);
   });
 
-  test('an install whose guard write was refused and that stops later runs the guard again on --resume and reports it', () => {
-    const m = machine('resume-refused');
+  test('an install whose guard write was refused and that stops later runs the guard again when it is run again, and reports it', () => {
+    const m = machine('again-refused');
     writeJson(m.paths.claudeSettings, { permissions: { ask: 'mcp__*__send_email' } });
     const killed = run(bun(), ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(m.src, 'install.mjs'), '--yes', '--harness', 'claude-code'], { ...m.env, GSKILLS_TEST_INTERRUPT_STEP: 'verify', GSKILLS_TEST_INTERRUPT_AT: 'start' });
     expect(killed.status, killed.out).toBeNull();
-    expect(readJson(m.paths.journal).steps).not.toContain('guard');
-    const resumed = install(m.src, ['--resume'], m.env);
-    expect(resumed.status, resumed.out).not.toBe(0);
-    expect(resumed.out).not.toContain('done already: guard');
-    expect(resumed.out).toContain('permissions.ask is not a list');
+    const again = install(m.src, ['--yes', '--harness', 'claude-code'], m.env);
+    expect(again.status, again.out).not.toBe(0);
+    expect(again.out).toContain('permissions.ask is not a list');
   });
 
   test('doctor reads the Claude Code version from the last guard sync, so a rule gone after an upgrade is reported', () => {
@@ -825,32 +767,7 @@ describe('install, level, uninstall and rollback', () => {
   });
 });
 
-describe('the install journal around the guard', () => {
-  test('an install whose guard write was refused and that stops later still keeps a person\'s later edit to the settings file on rollback', () => {
-    const m = machine('refused-then-edit', { settings: { permissions: { ask: 'mcp__*__send_email' } } });
-    const killed = run(bun(), ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(m.src, 'install.mjs'), '--yes', '--harness', 'claude-code'], { ...m.env, GSKILLS_TEST_INTERRUPT_STEP: 'verify', GSKILLS_TEST_INTERRUPT_AT: 'start' });
-    expect(killed.status, killed.out).toBeNull();
-    expect(readJson(m.paths.journal).touched.find((t) => t.path === m.paths.claudeSettings).after).toBe(sha256(fs.readFileSync(m.paths.claudeSettings)));
-    writeJson(m.paths.claudeSettings, { ...m.settings(), theme: 'my own edit' });
-    const rb = install(m.src, ['--rollback', '--json'], { ...m.env, GSKILLS_TEST_INTERRUPT_STEP: '' });
-    expect(rb.status, rb.out).toBe(1);
-    expect(jsonError(rb).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(m.settings().theme).toBe('my own edit');
-  });
-
-  test('a settings file found busy is marked so in the journal, apart from a missing file, so rollback keeps the other program\'s deletion too', () => {
-    const m = machine('busy-then-gone');
-    const r = run(process.execPath, ['--preload', path.join(import.meta.dir, 'edit-during-guard.mjs'), path.join(m.src, 'install.mjs'), '--yes', '--harness', 'claude-code'], m.env);
-    expect(r.out).toContain('kept changing');
-    const after = readJson(m.paths.journal).touched.find((t) => t.path === m.paths.claudeSettings).after;
-    expect(after).toBe(BUSY);
-    fs.rmSync(m.paths.claudeSettings);
-    const rb = install(m.src, ['--rollback', '--json'], m.env);
-    expect(rb.status, rb.out).toBe(1);
-    expect(jsonError(rb).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(fs.existsSync(m.paths.claudeSettings)).toBe(false);
-  });
-
+describe('a guard sync without a readable receipt', () => {
   test('a malformed install receipt never stops guard off or uninstall\'s removal, and a sync it cannot check keeps the rules as they are', () => {
     const { paths } = home('bad-receipt', { settings: { permissions: { ask: ['mcp__mine__thing'] } } });
     const installed = { ...paths, app: REPO };
@@ -862,22 +779,5 @@ describe('the install journal around the guard', () => {
     expect(askOf(paths)).toEqual(['mcp__mine__thing', ...RULES]);
     expect(sync(installed, { off: true }).failed).toEqual([]);
     expect(askOf(paths)).toEqual(['mcp__mine__thing']);
-  });
-
-  test('a Codex-only reinstall after a guard off that could not finish records the Claude Code settings file before taking gskills\' rules out, so rollback puts them back', () => {
-    const m = machine('codex-only-after-off', { codex: true, settings: { theme: 'dark' } });
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
-    const written = fs.readFileSync(m.paths.claudeSettings, 'utf8');
-    writeJson(m.paths.claudeSettings, { ...m.settings(), permissions: { ask: 'broken' } });
-    expect(cli(m, ['guard', 'off']).status).not.toBe(0);
-    expect(readJson(m.paths.state).guard.entries['claude-code'].rules.length).toBe(RULES.length);
-    fs.writeFileSync(m.paths.claudeSettings, written);
-    const r = install(m.src, ['--yes', '--harness', 'codex'], m.env);
-    expect(r.status, r.out).toBe(0);
-    expect(m.settings().permissions?.ask ?? []).toEqual([]);
-    expect(readJson(m.paths.journal).touched.map((t) => t.path)).toContain(m.paths.claudeSettings);
-    const rb = install(m.src, ['--rollback'], m.env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(fs.readFileSync(m.paths.claudeSettings, 'utf8')).toBe(written);
   });
 });

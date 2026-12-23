@@ -18,7 +18,6 @@ import {
   shouldSkipAutoSchedule,
   syncLauncherKind,
   syncLauncherPath,
-  writeRollbackStubLauncher,
   writeSyncLauncher,
 } from '../../lib/install/schedule.mjs';
 import { readSyncState, syncPaths, updateSyncState } from '../../lib/install/sync-state.mjs';
@@ -256,19 +255,6 @@ describe('OS scheduler backends (launchd, systemd-with-linger, account-locked cr
     expect(resDeg.ok).toBe(true);
     expect(resDeg.degraded).toBe(true);
     expect(resDeg.backend).toBe('session-fallback');
-  });
-
-  test('writeRollbackStubLauncher produces self-contained POSIX stub that prints raw removal command and exits 1', () => {
-    const root = testDir('sched-stub');
-    const env = makeStandaloneHarnessEnv(root);
-    const paths = gskillsPaths(env);
-    fs.mkdirSync(paths.gskills, { recursive: true });
-    writeRollbackStubLauncher(paths, { backend: 'cron', tag: 'deadbeef1234' }, env);
-    expect(syncLauncherKind(paths)).toBe('rollback-stub');
-    const res = run('/bin/sh', [syncLauncherPath(paths)], env);
-    expect(res.status).toBe(1);
-    expect(res.stderr).toContain('rolled back to a pre-sync release');
-    expect(res.stderr).toContain('crontab');
   });
 
   test('gskills-sync launcher emits Bun-only flags strictly for bun basename and executes exit 0 under real Node', () => {
@@ -580,7 +566,6 @@ describe('Uninstall, rollback, hooks, and Hermes hook allowlist mtime integratio
     const binFilePaths = gskillsPaths(binFileEnv);
     fs.writeFileSync(path.join(binFileHome, 'bin'), 'user file\n');
     expect(syncLauncherKind(binFilePaths)).toBe('missing');
-    expect(writeRollbackStubLauncher(binFilePaths, { backend: 'cron' }, binFileEnv)).toBe(false);
     expect(removeSchedule(binFilePaths, null, binFileEnv, { platform: 'linux', runner: fakeRunner }).ok).toBe(true);
     expect(fs.readFileSync(path.join(binFileHome, 'bin'), 'utf8')).toBe('user file\n');
 

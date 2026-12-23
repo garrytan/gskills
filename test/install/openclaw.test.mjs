@@ -164,9 +164,6 @@ describe('--harness openclaw', () => {
     expect(h.extra()).toEqual([skills]);
     expect(fs.existsSync(h.env.GBRAIN_HOME)).toBe(false);
     expect(r.stdout).toContain('Set GSKILLS_HOME=' + h.env.GSKILLS_HOME + ' in the OpenClaw gateway\'s environment');
-    const journal = readJson(path.join(h.env.GSKILLS_HOME, 'install-journal.json'));
-    expect(journal.touched.map((t) => t.path).filter((p) => p.startsWith(h.env.GBRAIN_HOME) || p.startsWith(h.state))).toEqual([]);
-    expect(journal.steps).not.toContain('session-budget');
   });
 
   test('a level above 0 is refused before anything is written, on install and afterwards', () => {
@@ -384,15 +381,15 @@ describe('--harness openclaw', () => {
     expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'skills', 'fixture-recall-first'))).toBe(true);
   });
 
-  test('a bare --resume of an interrupted first install checks the agents\' workspaces too', () => {
-    const h = host('resume-guard');
+  test('running an interrupted first install again checks the agents\' workspaces too', () => {
+    const h = host('again-guard');
     const killed = run(process.execPath, ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(h.src, 'install.mjs'), '--harness', 'openclaw', '--yes'], { ...h.env, GSKILLS_TEST_INTERRUPT_STEP: 'skills', GSKILLS_TEST_INTERRUPT_AT: 'touch' });
     expect(killed.status).not.toBe(0);
     expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'state.json'))).toBe(false);
     const agents = readJson(path.join(h.root, 'agents.json'));
     agents.entries.scout.workspace = path.join(h.env.GSKILLS_HOME, 'skills');
     fs.writeFileSync(path.join(h.root, 'agents.json'), JSON.stringify(agents));
-    const e = jsonError(install(h.src, ['--resume', '--yes', '--json'], h.env));
+    const e = jsonError(install(h.src, ['--harness', 'openclaw', '--yes', '--json'], h.env));
     expect(e.code).toBe('GSKILLS_USAGE');
     expect(e.message).toContain('agent scout\'s workspace');
   });
@@ -407,38 +404,6 @@ describe('--harness openclaw', () => {
     expect(fs.existsSync(h.env.GSKILLS_HOME)).toBe(false);
   });
 
-  test('a rollback works when OpenClaw cannot answer, but --force needs its answer', () => {
-    const h = host('rollback-blind');
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    fs.writeFileSync(path.join(h.root, 'agents.json'), 'gateway is restarting');
-    const forced = jsonError(install(h.src, ['--rollback', '--force', '--json'], h.env));
-    expect(forced.code).toBe('GSKILLS_OPENCLAW_NOT_FOUND');
-    const r = install(h.src, ['--rollback'], h.env);
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain('this rollback checks the folders recorded at install and the workspaces ' + path.join(h.state, 'openclaw.json') + ' names (read, not changed) instead');
-    expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'skills', 'fixture-recall-first'))).toBe(false);
-    expect(fs.readFileSync(path.join(h.state, 'skills', 'fixture-recall-first', 'SKILL.md'), 'utf8')).toContain('Host body.');
-  });
-
-  test('a blind rollback reads the agents\' workspaces from OpenClaw\'s config file, and refuses one it cannot read as JSON', () => {
-    const h = host('rollback-blind-config');
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    const skills = path.join(h.env.GSKILLS_HOME, 'skills');
-    const cfg = path.join(h.state, 'openclaw.json');
-    const doc = readJson(cfg);
-    doc.agents.entries.ledger.workspace = skills;
-    fs.writeFileSync(cfg, JSON.stringify(doc));
-    fs.writeFileSync(path.join(h.root, 'agents.json'), 'gateway is restarting');
-    const before = snapshot(skills);
-    const e = jsonError(install(h.src, ['--rollback', '--json'], h.env));
-    expect(e.code).toBe('GSKILLS_USAGE');
-    expect(e.message).toContain('agent ledger\'s workspace');
-    expect(snapshot(skills)).toEqual(before);
-    fs.writeFileSync(cfg, '// hand-edited\n' + JSON.stringify({ agents: {} }));
-    expect(jsonError(install(h.src, ['--rollback', '--json'], h.env)).code).toBe('GSKILLS_OPENCLAW_NOT_FOUND');
-    expect(snapshot(skills)).toEqual(before);
-  });
-
   test('every gskills command for another home runs that home\'s own copy, and its fix lines name that home', () => {
     const a = host('handoff-all-a');
     const b = host('handoff-all-b');
@@ -447,13 +412,13 @@ describe('--harness openclaw', () => {
     const ownCli = path.join(b.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs');
     const real = fs.readFileSync(ownCli, 'utf8');
     fs.writeFileSync(ownCli, 'console.log(\"home b ran: \" + process.argv.slice(2).join(\" \"));\n');
-    for (const cmd of [['rollback'], ['uninstall', '--yes'], ['status'], ['level', '0']]) {
+    for (const cmd of [['uninstall', '--yes'], ['status'], ['level', '0']]) {
       const r = run(process.execPath, [path.join(a.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs'), ...cmd], b.env);
       expect(r.stdout).toContain('home b ran: ' + cmd.join(' '));
     }
     fs.writeFileSync(ownCli, real);
     const uninstall = jsonError(run(process.execPath, [ownCli, 'uninstall', '--json'], b.env));
-    expect(uninstall.fix).toMatch(new RegExp('^GSKILLS_HOME=' + b.env.GSKILLS_HOME + ' \\S+ ' + path.join(b.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs') + ' uninstall --yes$'));
+    expect(uninstall.fix).toMatch(new RegExp('^GSKILLS_HOME=' + b.env.GSKILLS_HOME + ' \\S+ --no-env-file --config=/dev/null --tsconfig-override=/dev/null --env-file=/dev/null ' + path.join(b.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs') + ' uninstall --yes$'));
   });
 
   test('a set change through another home\'s command runs that home\'s own copy of gskills', () => {
@@ -535,46 +500,16 @@ describe('--harness openclaw', () => {
     expect(fs.readdirSync(path.join(h.root, 'ws-scout')).sort()).toEqual(['out', 'skills']);
   });
 
-  test('uninstall and rollback refuse when the shell points at another OpenClaw setup', () => {
+  test('uninstall refuses when the shell points at another OpenClaw setup', () => {
     const h = host('other-setup');
     expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
     const other = path.join(h.root, 'oc-state-2');
     fs.mkdirSync(other);
     const env = { ...h.env, OPENCLAW_STATE_DIR: other };
-    for (const r of [gskills(['uninstall', '--yes', '--json'], env), gskills(['rollback', '--json'], env), install(h.src, ['--rollback', '--json'], env)]) {
-      const e = jsonError(r);
-      expect(e.code).toBe('GSKILLS_USAGE');
-      expect(e.message).toContain(h.state + ' (recorded when it was installed)');
-    }
+    const e = jsonError(gskills(['uninstall', '--yes', '--json'], env));
+    expect(e.code).toBe('GSKILLS_USAGE');
+    expect(e.message).toContain(h.state + ' (recorded when it was installed)');
     expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'skills', 'fixture-recall-first'))).toBe(true);
-  });
-
-  test('a rollback of an interrupted first install checks the agents\' workspaces, and needs OpenClaw\'s answer', () => {
-    const h = host('rollback-interrupted');
-    const killed = run(process.execPath, ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(h.src, 'install.mjs'), '--harness', 'openclaw', '--yes'], { ...h.env, GSKILLS_TEST_INTERRUPT_STEP: 'skills', GSKILLS_TEST_INTERRUPT_AT: 'touch' });
-    expect(killed.status).not.toBe(0);
-    const good = fs.readFileSync(path.join(h.root, 'agents.json'), 'utf8');
-    fs.writeFileSync(path.join(h.root, 'agents.json'), 'gateway is restarting');
-    expect(jsonError(install(h.src, ['--rollback', '--json'], h.env)).code).toBe('GSKILLS_OPENCLAW_NOT_FOUND');
-    const agents = JSON.parse(good);
-    agents.entries.scout.workspace = path.join(h.env.GSKILLS_HOME, 'skills');
-    fs.writeFileSync(path.join(h.root, 'agents.json'), JSON.stringify(agents));
-    const e = jsonError(install(h.src, ['--rollback', '--json'], h.env));
-    expect(e.code).toBe('GSKILLS_USAGE');
-    expect(e.message).toContain('agent scout\'s workspace');
-  });
-
-  test('a rollback refuses to touch a recorded path that is now inside an agent workspace', () => {
-    const h = host('rollback-target');
-    const bunInstall = path.join(h.root, 'tools');
-    expect(install(h.src, ['--harness', 'openclaw'], { ...h.env, BUN_INSTALL: bunInstall }).status).toBe(0);
-    const agents = readJson(path.join(h.root, 'agents.json'));
-    agents.entries.ledger.workspace = path.join(bunInstall, 'bin');
-    fs.writeFileSync(path.join(h.root, 'agents.json'), JSON.stringify(agents));
-    const e = jsonError(install(h.src, ['--rollback', '--force', '--json'], h.env));
-    expect(e.code).toBe('GSKILLS_USAGE');
-    expect(e.message).toContain('This rollback would restore or remove ' + path.join(bunInstall, 'bin', 'gskills') + ', which is inside agent ledger\'s workspace');
-    expect(fs.existsSync(path.join(bunInstall, 'bin', 'gskills'))).toBe(true);
   });
 
   test('a gskills command entry inside a workspace is refused even when it links outside', () => {
@@ -601,15 +536,11 @@ describe('--harness openclaw', () => {
     expect(fs.readFileSync(path.join(b.env.GSKILLS_HOME, 'state.json'), 'utf8')).toBe(before);
   });
 
-  test('gskills rollback works when OpenClaw cannot answer, and uninstall says how to finish when it never will', () => {
-    const h = host('cli-rollback-blind');
+  test('uninstall says how to finish when OpenClaw will never answer', () => {
+    const h = host('uninstall-blind');
     expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
     fs.writeFileSync(path.join(h.root, 'agents.json'), 'gateway is restarting');
     expect(jsonError(gskills(['uninstall', '--yes', '--json'], h.env)).fix).toContain('If OpenClaw is gone from this host for good');
-    expect(jsonError(gskills(['rollback', '--force', '--json'], h.env)).code).toBe('GSKILLS_OPENCLAW_NOT_FOUND');
-    const r = gskills(['rollback'], h.env);
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain('this rollback checks the folders recorded at install and the workspaces ' + path.join(h.state, 'openclaw.json') + ' names (read, not changed) instead');
   });
 
   test('uninstall leaves the gskills command alone once its folder is an agent workspace', () => {
@@ -625,81 +556,18 @@ describe('--harness openclaw', () => {
     expect(fs.existsSync(path.join(bunInstall, 'bin', 'gskills'))).toBe(true);
   });
 
-  test('a forced rollback refuses to remove a recorded folder that now holds an agent workspace', () => {
-    const h = host('rollback-holds');
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    const outside = path.join(h.root, 'elsewhere', 'marketplace');
-    fs.mkdirSync(outside, { recursive: true });
-    const jf = path.join(h.env.GSKILLS_HOME, 'install-journal.json');
-    const j = readJson(jf);
-    j.touched.push({ path: outside, existed: false, after: 'x' });
-    fs.writeFileSync(jf, JSON.stringify(j));
-    const agents = readJson(path.join(h.root, 'agents.json'));
-    agents.entries.ledger.workspace = path.join(outside, 'ws');
-    fs.mkdirSync(path.join(outside, 'ws', 'skills', 'ledger-close'), { recursive: true });
-    fs.writeFileSync(path.join(h.root, 'agents.json'), JSON.stringify(agents));
-    const e = jsonError(install(h.src, ['--rollback', '--force', '--json'], h.env));
-    expect(e.code).toBe('GSKILLS_USAGE');
-    expect(e.message).toContain('This rollback would restore or remove ' + outside + ' as a whole, and agent ledger\'s workspace');
-    expect(fs.existsSync(path.join(outside, 'ws', 'skills', 'ledger-close'))).toBe(true);
-  });
-
-  test('a rollback that cannot ask OpenClaw still checks OPENCLAW_WORKSPACE_DIR', () => {
-    const h = host('rollback-blind-default');
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    fs.writeFileSync(path.join(h.root, 'agents.json'), 'gateway is restarting');
-    const env = { ...h.env, OPENCLAW_WORKSPACE_DIR: path.join(h.env.GSKILLS_HOME, 'skills') };
-    const e = jsonError(install(h.src, ['--rollback', '--json'], env));
-    expect(e.code).toBe('GSKILLS_USAGE');
-    expect(e.message).toContain('OPENCLAW_WORKSPACE_DIR');
-    expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'skills', 'fixture-recall-first'))).toBe(true);
-  });
-
-  test('uninstall after a rolled-back first install asks OpenClaw for the workspaces, and changes nothing when it cannot', () => {
-    const h = host('uninstall-rolled-back');
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    expect(install(h.src, ['--rollback'], h.env).status).toBe(0);
-    expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'state.json'))).toBe(false);
-    const work = path.join(h.env.GSKILLS_HOME, 'scout-work');
-    fs.mkdirSync(path.join(work, 'skills', 'scout-trailmap'), { recursive: true });
-    const agents = readJson(path.join(h.root, 'agents.json'));
-    agents.entries.scout.workspace = work;
-    fs.writeFileSync(path.join(h.root, 'agents.json'), JSON.stringify(agents));
-    const cli = [path.join(h.src, 'lib', 'install', 'cli.mjs'), 'uninstall', '--yes', '--json'];
-    const e = jsonError(run(process.execPath, cli, h.env));
-    expect(e.code).toBe('GSKILLS_USAGE');
-    expect(e.message).toContain('agent scout\'s workspace');
-    fs.writeFileSync(path.join(h.root, 'agents.json'), 'gateway is restarting');
-    expect(jsonError(run(process.execPath, cli, h.env)).code).toBe('GSKILLS_OPENCLAW_NOT_FOUND');
-    expect(fs.existsSync(path.join(work, 'skills', 'scout-trailmap'))).toBe(true);
-  });
-
-  test('uninstall and rollback refuse a shell that would have OpenClaw read another config file', () => {
+  test('uninstall refuses a shell that would have OpenClaw read another config file', () => {
     const h = host('config-path');
     const custom = path.join(h.root, 'gateway.json');
     fs.copyFileSync(path.join(h.state, 'openclaw.json'), custom);
     const env = { ...h.env, OPENCLAW_CONFIG_PATH: custom };
     expect(install(h.src, ['--harness', 'openclaw'], env).status).toBe(0);
     expect(readJson(path.join(h.env.GSKILLS_HOME, 'state.json')).harnesses.openclaw.config_path).toBe(custom);
-    for (const r of [gskills(['uninstall', '--yes', '--json'], h.env), gskills(['rollback', '--json'], h.env), install(h.src, ['--rollback', '--json'], h.env)]) {
-      const e = jsonError(r);
-      expect(e.code).toBe('GSKILLS_USAGE');
-      expect(e.message).toContain('config file is ' + custom);
-      expect(e.fix).toContain('OPENCLAW_CONFIG_PATH=');
-    }
+    const e = jsonError(gskills(['uninstall', '--yes', '--json'], h.env));
+    expect(e.code).toBe('GSKILLS_USAGE');
+    expect(e.message).toContain('config file is ' + custom);
+    expect(e.fix).toContain('OPENCLAW_CONFIG_PATH=');
     expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'skills', 'fixture-recall-first'))).toBe(true);
-  });
-
-  test('uninstall of a home whose only install was a rolled-back OpenClaw one leaves Claude Code and Codex wiring alone', () => {
-    const h = host('uninstall-rolled-back-wiring');
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    expect(install(h.src, ['--rollback'], h.env).status).toBe(0);
-    fs.mkdirSync(path.join(h.env.HOME, '.claude'), { recursive: true });
-    fs.writeFileSync(path.join(h.env.HOME, '.claude', 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo other-home', _gskills: 'gskills-hooks-v1' }] }] } }));
-    const before = fs.readFileSync(path.join(h.env.HOME, '.claude', 'settings.json'), 'utf8');
-    const r = run(process.execPath, [path.join(h.src, 'lib', 'install', 'cli.mjs'), 'uninstall', '--yes'], h.env);
-    expect(r.status).toBe(0);
-    expect(fs.readFileSync(path.join(h.env.HOME, '.claude', 'settings.json'), 'utf8')).toBe(before);
   });
 
   test('the by-hand advice for a host without OpenClaw keeps edited skills and another home\'s command', () => {
@@ -712,42 +580,25 @@ describe('--harness openclaw', () => {
     expect(e.fix).not.toContain('then delete it and');
   });
 
-  test('uninstall after a bare upgrade still checks the agents\' workspaces when state.json is lost', () => {
+  test('with state.json lost after a bare upgrade, uninstall changes nothing and says to install again, which still checks the agents\' workspaces', () => {
     const h = host('upgrade-lost-state');
     expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
     expect(install(h.src, [], h.env).status).toBe(0);
-    expect(readJson(path.join(h.env.GSKILLS_HOME, 'install-journal.json')).argv).toEqual([]);
     fs.rmSync(path.join(h.env.GSKILLS_HOME, 'state.json'));
     const work = path.join(h.env.GSKILLS_HOME, 'scout-work');
     fs.mkdirSync(path.join(work, 'skills', 'scout-trailmap'), { recursive: true });
     const agents = readJson(path.join(h.root, 'agents.json'));
     agents.entries.scout.workspace = work;
     fs.writeFileSync(path.join(h.root, 'agents.json'), JSON.stringify(agents));
-    const e = jsonError(run(process.execPath, [path.join(h.src, 'lib', 'install', 'cli.mjs'), 'uninstall', '--yes', '--json'], h.env));
+    const before = snapshot(h.env.GSKILLS_HOME);
+    const lost = jsonError(run(process.execPath, [path.join(h.src, 'lib', 'install', 'cli.mjs'), 'uninstall', '--yes', '--json'], h.env));
+    expect(lost.code).toBe('GSKILLS_NOT_INSTALLED');
+    expect(lost.fix).toContain('run install.mjs again');
+    expect(snapshot(h.env.GSKILLS_HOME)).toEqual(before);
+    const e = jsonError(install(h.src, ['--harness', 'openclaw', '--yes', '--json'], h.env));
     expect(e.code).toBe('GSKILLS_USAGE');
     expect(e.message).toContain('agent scout\'s workspace');
     expect(fs.existsSync(path.join(work, 'skills', 'scout-trailmap'))).toBe(true);
-  });
-
-  test('a rollback refuses when another command replaced the journal while it was checking', async () => {
-    const h = host('rollback-race');
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    const { rollback } = await import(path.join(h.src, 'lib', 'install', 'journal.mjs'));
-    const { gskillsPaths } = await import(path.join(h.src, 'lib', 'install', 'util.mjs'));
-    const e = (() => { try { rollback(gskillsPaths(h.env), { checked: 'an-older-install' }); } catch (x) { return x; } })();
-    expect(e?.code).toBe('GSKILLS_USAGE');
-    expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'skills', 'fixture-recall-first'))).toBe(true);
-  });
-
-  test('a rollback restores only gskills\' own files', () => {
-    const h = host('rollback');
-    const before = snapshot(h.state);
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    const r = run(process.execPath, [path.join(h.src, 'install.mjs'), '--rollback'], h.env);
-    expect(r.status).toBe(0);
-    expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'skills'))).toBe(false);
-    expect(snapshot(h.state)).toEqual(before);
-    expect(fs.existsSync(h.env.GBRAIN_HOME)).toBe(false);
   });
 });
 
@@ -755,15 +606,12 @@ describe('registering the gskills folder with OpenClaw', () => {
   const skillsOf = (h) => path.join(h.env.GSKILLS_HOME, 'skills');
   const sets = (h) => h.ran('openclaw').filter((l) => /^config (set|unset) /.test(l));
 
-  test('an install appends its folder to the end of skills.load.extraDirs, and journals the command that undoes it', () => {
+  test('an install appends its folder to the end of skills.load.extraDirs', () => {
     const h = host('register', { extraDirs: ['/opt/host-extra'] });
     const r = install(h.src, ['--harness', 'openclaw'], h.env);
     expect(r.status).toBe(0);
     expect(h.extra()).toEqual(['/opt/host-extra', skillsOf(h)]);
     expect(sets(h)).toEqual(['config set skills.load.extraDirs ' + JSON.stringify(['/opt/host-extra', skillsOf(h)]) + ' --strict-json --expect-current-json ' + JSON.stringify(['/opt/host-extra'])]);
-    const j = readJson(path.join(h.env.GSKILLS_HOME, 'install-journal.json'));
-    expect(j.openclaw_config.before).toEqual(['/opt/host-extra']);
-    expect(j.openclaw_config.inverse).toContain('--expect-current-json');
     expect(r.stdout).toContain('A skill name any agent already has, in any of its folders, was left out, so that agent keeps the host\'s own copy.');
     expect(r.stdout).not.toContain('does not register');
   });
@@ -796,18 +644,18 @@ describe('registering the gskills folder with OpenClaw', () => {
     expect(jsonError(install(h.src, ['--harness', 'claude-code', '--config-plan', '--json'], { ...h.env, GSKILLS_HOME: path.join(h.root, 'claude-home'), PATH: h.env.PATH.replace(/^[^:]*:/, shimBin(testDir('cp-claude'), { claude: 'echo 2.1.0' }) + ':') })).code).toBe('GSKILLS_USAGE');
   });
 
-  test('a failed config write is a partial install that --resume finishes', () => {
+  test('a failed config write is a partial install that running it again finishes', () => {
     const h = host('register-fail');
     fs.writeFileSync(path.join(h.root, 'config-fail'), '');
     const e = jsonError(install(h.src, ['--harness', 'openclaw', '--json'], h.env));
     expect(e.code).toBe('GSKILLS_OPENCLAW_CONFIG_WRITE_FAILED');
     expect(e.side_effects).toBe('partial');
-    expect(e.fix).toBe('install.mjs --resume');
+    expect(e.fix).toBe('install.mjs   (the same command again)');
     expect(e.docs).toEndWith('#gskills_openclaw_config_write_failed');
     expect(fs.existsSync(path.join(skillsOf(h), 'fixture-recall-first'))).toBe(true);
     expect(h.extra()).toBeUndefined();
     fs.rmSync(path.join(h.root, 'config-fail'));
-    expect(install(h.src, ['--resume'], h.env).status).toBe(0);
+    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
     expect(h.extra()).toEqual([skillsOf(h)]);
   });
 
@@ -817,34 +665,8 @@ describe('registering the gskills folder with OpenClaw', () => {
     const e = jsonError(install(h.src, ['--harness', 'openclaw', '--json'], h.env));
     expect(e.code).toBe('GSKILLS_OPENCLAW_CONFIG_WRITE_FAILED');
     expect(h.extra()).toEqual(['/opt/added-meanwhile']);
-    expect(install(h.src, ['--resume'], h.env).status).toBe(0);
-    expect(h.extra()).toEqual(['/opt/added-meanwhile', skillsOf(h)]);
-  });
-
-  test('a rollback takes the folder out again with the same expectation check, leaving other entries or an empty list', () => {
-    const a = host('unregister-absent');
-    expect(install(a.src, ['--harness', 'openclaw'], a.env).status).toBe(0);
-    expect(install(a.src, ['--rollback'], a.env).status).toBe(0);
-    expect(a.extra()).toEqual([]);
-    expect(sets(a).at(-1)).toBe('config set skills.load.extraDirs [] --strict-json --expect-current-json ' + JSON.stringify([skillsOf(a)]));
-    expect(sets(a).some((l) => l.startsWith('config unset'))).toBe(false);
-    const b = host('unregister-kept', { extraDirs: ['/opt/host-extra'] });
-    expect(install(b.src, ['--harness', 'openclaw'], b.env).status).toBe(0);
-    fs.writeFileSync(path.join(b.root, 'extra-dirs.json'), JSON.stringify(['/opt/host-extra', skillsOf(b), '/opt/later']));
-    expect(gskills(['rollback'], b.env).status).toBe(0);
-    expect(b.extra()).toEqual(['/opt/host-extra', '/opt/later']);
-  });
-
-  test('a rollback that cannot change OpenClaw\'s config restores nothing', () => {
-    const h = host('unregister-fail');
     expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    fs.writeFileSync(path.join(h.root, 'config-fail'), '');
-    const e = jsonError(install(h.src, ['--rollback', '--json'], h.env));
-    expect(e.code).toBe('GSKILLS_OPENCLAW_CONFIG_WRITE_FAILED');
-    expect(e.side_effects).toBe('none');
-    expect(fs.existsSync(path.join(skillsOf(h), 'fixture-recall-first'))).toBe(true);
-    expect(readJson(path.join(h.env.GSKILLS_HOME, 'install-journal.json')).status).toBe('complete');
-    expect(h.extra()).toEqual([skillsOf(h)]);
+    expect(h.extra()).toEqual(['/opt/added-meanwhile', skillsOf(h)]);
   });
 
   test('uninstall takes out only gskills\' folder, and removes nothing when it cannot', () => {
@@ -899,7 +721,6 @@ describe('GBrain\'s OpenClaw skill resolver', () => {
     expect(indexRuns(h)).toEqual(['setup openclaw --skills-index-only --json']);
     expect(h.ran('gbrain').filter((l) => /^init\b/.test(l) || l.includes('--skill-loading'))).toEqual([]);
     expect(h.ran('openclaw').filter((l) => /gateway|restart/.test(l))).toEqual([]);
-    expect(readJson(path.join(h.env.GSKILLS_HOME, 'install-journal.json')).steps.at(-1)).toBe('openclaw-index');
     expect(r.stdout).toContain('GBrain\'s OpenClaw skill resolver has indexed them.');
     const stale = JSON.parse(gskills(['status', '--json'], h.env).stdout).harnesses.openclaw.resolver_index;
     expect(stale).toMatchObject({ resolver: 'installed', fresh: false, fix: 'gbrain setup openclaw --skills-index-only' });
@@ -914,17 +735,18 @@ describe('GBrain\'s OpenClaw skill resolver', () => {
     expect(gskills(['status'], h.env).stdout).toContain('resolver index: behind the last install');
   });
 
-  test('a failed index refresh is a partial install that --resume finishes', () => {
+  test('a failed index refresh is a partial install that running it again finishes', () => {
     const h = withResolver('resolver-fail');
     fs.writeFileSync(path.join(h.root, 'index-fail'), '');
     const e = jsonError(install(h.src, ['--harness', 'openclaw', '--json'], h.env));
     expect(e.code).toBe('GSKILLS_OPENCLAW_INDEX_PENDING');
     expect(e.side_effects).toBe('partial');
-    expect(e.fix).toStartWith('install.mjs --resume');
+    expect(e.fix).toContain('install.mjs');
+    expect(e.fix).not.toContain('--resume');
     expect(e.docs).toEndWith('#gskills_openclaw_index_pending');
     expect(h.extra()).toEqual([path.join(h.env.GSKILLS_HOME, 'skills')]);
     fs.rmSync(path.join(h.root, 'index-fail'));
-    expect(install(h.src, ['--resume'], h.env).status).toBe(0);
+    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
     expect(indexRuns(h).length).toBe(2);
   });
 
@@ -936,11 +758,7 @@ describe('GBrain\'s OpenClaw skill resolver', () => {
     expect(indexRuns(h)).toEqual([]);
   });
 
-  test('a rollback and an uninstall refresh the index after taking the folder out', () => {
-    const a = withResolver('resolver-rollback');
-    expect(install(a.src, ['--harness', 'openclaw'], a.env).status).toBe(0);
-    expect(gskills(['rollback'], a.env).status).toBe(0);
-    expect(indexRuns(a).length).toBe(2);
+  test('an uninstall refreshes the index after taking the folder out', () => {
     const b = withResolver('resolver-uninstall');
     expect(install(b.src, ['--harness', 'openclaw'], b.env).status).toBe(0);
     expect(gskills(['uninstall', '--yes'], b.env).status).toBe(0);
@@ -1095,16 +913,16 @@ describe('skills the OpenClaw host already has', () => {
 
 describe('an OpenClaw install killed in a registration step', () => {
   for (const [step, opts] of [['openclaw-register', {}], ['openclaw-index', { resolver: true }]]) {
-    test('killed at the start of ' + step + ': --resume finishes it, and a rollback takes the folder out again', () => {
+    test('killed at the start of ' + step + ': running it again finishes it, and an uninstall takes the folder out again', () => {
       const h = host('killed-' + step, opts.resolver ? { plugin: pluginWithHome('placeholder'), gbrainVersion: atLeastFloor(RESOLVER_GBRAIN) } : {});
       if (opts.resolver) fs.writeFileSync(path.join(h.state, 'gbrain', 'gbrain-skill-resolver', 'index.js'), pluginWithHome(path.join(h.env.GBRAIN_HOME, '.gbrain')));
       const killed = run(process.execPath, ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(h.src, 'install.mjs'), '--harness', 'openclaw', '--yes'], { ...h.env, GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: 'start' });
       expect(killed.status).not.toBe(0);
-      expect(readJson(path.join(h.env.GSKILLS_HOME, 'install-journal.json')).current_step).toBe(step);
-      expect(install(h.src, ['--resume'], h.env).status).toBe(0);
+      expect(readJson(path.join(h.env.GSKILLS_HOME, 'install-unfinished.json')).step).toBe(step);
+      expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
       expect(h.extra()).toEqual([path.join(h.env.GSKILLS_HOME, 'skills')]);
       expect(h.ran('openclaw').filter((l) => l.startsWith('config set ')).length).toBe(1);
-      expect(install(h.src, ['--rollback'], h.env).status).toBe(0);
+      expect(gskills(['uninstall', '--yes'], h.env).status).toBe(0);
       expect(h.extra()).toEqual([]);
     });
   }
@@ -1134,7 +952,7 @@ describe('undoing an OpenClaw install, and the cases around it', () => {
     expect(fs.readFileSync(path.join(dir, 'my-notes.txt'), 'utf8')).toBe('mine\n');
   });
 
-  test('uninstall and rollback refuse when the OpenClaw config link now leads to another file', () => {
+  test('uninstall refuses when the OpenClaw config link now leads to another file', () => {
     const h = host('config-link');
     for (const f of ['a.json', 'b.json']) fs.writeFileSync(path.join(h.root, f), '{}');
     const link = path.join(h.root, 'openclaw-config.json');
@@ -1143,53 +961,38 @@ describe('undoing an OpenClaw install, and the cases around it', () => {
     expect(install(h.src, ['--harness', 'openclaw'], env).status).toBe(0);
     fs.rmSync(link);
     fs.symlinkSync(path.join(h.root, 'b.json'), link);
-    for (const r of [install(h.src, ['--rollback', '--json'], env), gskills(['uninstall', '--yes', '--json'], env)]) {
-      const e = jsonError(r);
-      expect(e.code).toBe('GSKILLS_USAGE');
-      expect(e.message).toContain('a link on it was changed');
-    }
+    const e = jsonError(gskills(['uninstall', '--yes', '--json'], env));
+    expect(e.code).toBe('GSKILLS_USAGE');
+    expect(e.message).toContain('a link on it was changed');
     expect(h.extra()).toEqual([skillsOf(h)]);
     expect(fs.existsSync(path.join(skillsOf(h), 'fixture-recall-first'))).toBe(true);
   });
 
-  test('a rollback or uninstall in a shell with another GBRAIN_HOME runs no index rebuild and prints the one to run', () => {
-    for (const how of ['rollback', 'uninstall']) {
-      const h = withResolver('index-home-' + how);
-      expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-      const env = { ...h.env, GBRAIN_HOME: path.join(h.root, 'other-gbrain') };
-      const r = how === 'rollback' ? gskills(['rollback'], env) : gskills(['uninstall', '--yes'], env);
-      expect(r.stdout + r.stderr).toContain('GBRAIN_HOME=' + h.env.GBRAIN_HOME + ' gbrain setup openclaw --skills-index-only');
-      expect(indexRuns(h).length).toBe(1);
-      expect(h.extra()).toEqual([]);
-    }
+  test('an uninstall in a shell with another GBRAIN_HOME runs no index rebuild and prints the one to run', () => {
+    const h = withResolver('index-home');
+    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
+    const r = gskills(['uninstall', '--yes'], { ...h.env, GBRAIN_HOME: path.join(h.root, 'other-gbrain') });
+    expect(r.stdout + r.stderr).toContain('GBRAIN_HOME=' + h.env.GBRAIN_HOME + ' gbrain setup openclaw --skills-index-only');
+    expect(indexRuns(h).length).toBe(1);
+    expect(h.extra()).toEqual([]);
   });
 
-  test('a rollback of a rerun that changed no registration still rebuilds the resolver index', () => {
-    const h = withResolver('index-upgrade');
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    expect(indexRuns(h).length).toBe(2);
-    expect(gskills(['rollback'], h.env).status).toBe(0);
-    expect(indexRuns(h).length).toBe(3);
-    expect(h.extra()).toEqual([skillsOf(h)]);
-  });
-
-  test('after --config-plan, a rollback takes out the entry the operator added from the plan', () => {
-    const h = host('plan-rollback', { extraDirs: ['/opt/host-extra'] });
+  test('after --config-plan, an uninstall takes out the entry the operator added from the plan', () => {
+    const h = host('plan-uninstall', { extraDirs: ['/opt/host-extra'] });
     const r = install(h.src, ['--harness', 'openclaw', '--config-plan'], h.env);
     expect(r.status).toBe(0);
     const plan = JSON.parse(r.stdout.split('\n').find((l) => l.startsWith('{')));
     fs.writeFileSync(path.join(h.root, 'extra-dirs.json'), JSON.stringify(plan.after));
-    expect(install(h.src, ['--rollback'], h.env).status).toBe(0);
+    expect(gskills(['uninstall', '--yes'], h.env).status).toBe(0);
     expect(h.extra()).toEqual(['/opt/host-extra']);
   });
 
   for (const [step, at] of [['skills', 'start'], ['openclaw-register', 'start'], ['level', 'start']]) {
-    test('a --config-plan run killed at the ' + at + ' of ' + step + ' still only prints the plan on --resume', () => {
+    test('a --config-plan run killed at the ' + at + ' of ' + step + ' still only prints the plan when it is run again', () => {
       const h = withResolver('plan-killed-' + step + '-' + at);
       const killed = run(process.execPath, ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(h.src, 'install.mjs'), '--harness', 'openclaw', '--config-plan', '--yes'], { ...h.env, GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: at });
       expect(killed.status).not.toBe(0);
-      const r = install(h.src, ['--resume'], h.env);
+      const r = install(h.src, ['--harness', 'openclaw', '--config-plan'], h.env);
       expect(r.status).toBe(0);
       expect(sets(h)).toEqual([]);
       expect(h.extra()).toBeUndefined();
@@ -1197,17 +1000,6 @@ describe('undoing an OpenClaw install, and the cases around it', () => {
       expect(r.stdout).toContain('OpenClaw does not load them until you run: openclaw config set skills.load.extraDirs ');
     });
   }
-
-  test('a refused write leaves an entry someone else added meanwhile in place on rollback', () => {
-    const h = host('refused-kept');
-    fs.writeFileSync(path.join(h.root, 'config-race'), JSON.stringify([path.join(h.env.GSKILLS_HOME, 'skills')]));
-    expect(jsonError(install(h.src, ['--harness', 'openclaw', '--json'], h.env)).code).toBe('GSKILLS_OPENCLAW_CONFIG_WRITE_FAILED');
-    const e = jsonError(install(h.src, ['--rollback', '--json'], h.env));
-    expect(e.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(e.fix).toContain('openclaw config set skills.load.extraDirs');
-    expect(h.extra()).toEqual([skillsOf(h)]);
-    expect(sets(h).length).toBe(1);
-  });
 
   test('a diffs folder that is a link is refused before anything is written, and uninstall does not follow one', () => {
     const h = host('diffs-link', { listing: true });
@@ -1240,40 +1032,13 @@ describe('undoing an OpenClaw install, and the cases around it', () => {
     expect(gskills(['uninstall', '--yes'], g.env).status).toBe(0);
     expect(fs.readFileSync(path.join(elsewhere, 'fixture-recall-first.patch'), 'utf8')).toBe('not gskills\' file\n');
   });
-
-  test('after --config-plan, a rollback refuses while OpenClaw names the folder in a list the plan did not make, and prints the command', () => {
-    const h = host('plan-not-applied', { extraDirs: ['/opt/host-extra'] });
-    expect(install(h.src, ['--harness', 'openclaw', '--config-plan'], h.env).status).toBe(0);
-    fs.writeFileSync(path.join(h.root, 'extra-dirs.json'), JSON.stringify(['/opt/host-extra', '/opt/later', skillsOf(h)]));
-    const before = snapshot(h.env.GSKILLS_HOME);
-    const e = jsonError(install(h.src, ['--rollback', '--json'], h.env));
-    expect(e.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(e.side_effects).toBe('none');
-    expect(e.fix).toContain('openclaw config set skills.load.extraDirs ' + "'" + JSON.stringify(['/opt/host-extra', '/opt/later']) + "'");
-    expect(h.extra()).toEqual(['/opt/host-extra', '/opt/later', skillsOf(h)]);
-    expect(sets(h)).toEqual([]);
-    expect(snapshot(h.env.GSKILLS_HOME)).toEqual(before);
-    expect(run('/bin/sh', ['-c', e.fix.split('   ')[0]], h.env).status).toBe(0);
-    expect(install(h.src, ['--rollback'], h.env).status).toBe(0);
-    expect(h.extra()).toEqual(['/opt/host-extra', '/opt/later']);
-    expect(fs.existsSync(skillsOf(h))).toBe(false);
-  });
-
-  test('a dry-run rollback after --config-plan says the entry goes only if the list is still the planned one', () => {
-    const h = host('plan-dry-run', { extraDirs: ['/opt/host-extra'] });
-    expect(install(h.src, ['--harness', 'openclaw', '--config-plan'], h.env).status).toBe(0);
-    const r = install(h.src, ['--rollback', '--dry-run'], h.env);
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain('would remove ' + skillsOf(h) + ' from OpenClaw\'s skills.load.extraDirs only if the list is still exactly the one the printed command makes');
-    expect(r.stdout).not.toContain('if it is still there');
-  });
 });
 
 describe('installing and upgrading OpenClaw from a release tag', () => {
   const skillsOf = (h) => path.join(h.env.GSKILLS_HOME, 'skills');
   const sets = (h) => h.ran('openclaw').filter((l) => /^config (set|unset) /.test(l));
 
-  test('a release installs with --expect-commit, upgrades to the next one and rolls back, keeping the registration and the host\'s files', () => {
+  test('a release installs with --expect-commit, upgrades to the next one and goes back, keeping the registration and the host\'s files', () => {
     const h = host('release', { listing: true });
     const runner = makeSource(h.root, 'skills-v1', { name: 'runner' });
     const v1 = publish(h.root, 'v1.0.0', 'skills-v1');
@@ -1294,8 +1059,8 @@ describe('installing and upgrading OpenClaw from a release tag', () => {
     expect(Object.keys(readJson(path.join(h.env.GSKILLS_HOME, 'state.json')).harnesses)).toEqual(['openclaw']);
     expect(fs.existsSync(path.join(skillsOf(h), 'fixture-new-in-v2', 'SKILL.md'))).toBe(true);
     expect(fs.existsSync(path.join(skillsOf(h), 'fixture-recall-first'))).toBe(false);
+    go('v1.0.0', v1);
     expect(sets(h).length).toBe(1);
-    expect(gskills(['rollback'], h.env).status).toBe(0);
     expect(fs.existsSync(path.join(skillsOf(h), 'fixture-new-in-v2'))).toBe(false);
     expect(readJson(path.join(h.env.GSKILLS_HOME, 'install-receipt.json')).source.tag).toBe('v1.0.0');
     expect(h.extra()).toEqual([skillsOf(h)]);
@@ -1317,61 +1082,13 @@ describe('installing and upgrading OpenClaw from a release tag', () => {
 
 describe('an OpenClaw registration whose write was never recorded as landed', () => {
   const skillsOf = (h) => path.join(h.env.GSKILLS_HOME, 'skills');
-  const unmark = (h) => {
-    const file = path.join(h.env.GSKILLS_HOME, 'install-journal.json');
-    const j = readJson(file);
-    delete j.openclaw_config.applied;
-    j.status = 'failed';
-    j.failed_step = 'openclaw-register';
-    j.steps = j.steps.filter((s) => !['openclaw-register', 'level', 'verify', 'receipt', 'openclaw-index'].includes(s));
-    for (const t of j.touched) delete t.after;
-    fs.writeFileSync(file, JSON.stringify(j));
-  };
-
-  test('a rollback takes the entry out while the list is exactly the one the write makes', () => {
-    const h = host('unmarked', { extraDirs: ['/opt/host-extra'] });
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    unmark(h);
-    expect(install(h.src, ['--rollback'], h.env).status).toBe(0);
-    expect(h.extra()).toEqual(['/opt/host-extra']);
-    expect(fs.existsSync(skillsOf(h))).toBe(false);
-  });
-
-  test('a rollback refuses, changing nothing, while the list names the folder in any other way', () => {
-    const h = host('unmarked-moved', { extraDirs: ['/opt/host-extra'] });
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    unmark(h);
-    fs.writeFileSync(path.join(h.root, 'extra-dirs.json'), JSON.stringify(['/opt/host-extra', skillsOf(h), '/opt/later']));
-    const e = jsonError(install(h.src, ['--rollback', '--json'], h.env));
-    expect(e.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(e.side_effects).toBe('none');
-    expect(h.extra()).toEqual(['/opt/host-extra', skillsOf(h), '/opt/later']);
-    expect(fs.existsSync(path.join(skillsOf(h), 'fixture-save-learnings', 'SKILL.md'))).toBe(true);
-  });
-
-  test('a write OpenClaw declined is never taken as gskills\' own, on --resume or on rollback', () => {
-    const h = host('declined-resume');
+  test('a write OpenClaw declined is never taken as gskills\' own by a second run', () => {
+    const h = host('declined-again');
     fs.writeFileSync(path.join(h.root, 'config-race'), JSON.stringify([skillsOf(h)]));
     expect(jsonError(install(h.src, ['--harness', 'openclaw', '--json'], h.env)).code).toBe('GSKILLS_OPENCLAW_CONFIG_WRITE_FAILED');
-    expect(readJson(path.join(h.env.GSKILLS_HOME, 'install-journal.json')).openclaw_config.declined).toBe(true);
-    expect(install(h.src, ['--resume'], h.env).status).toBe(0);
-    expect(readJson(path.join(h.env.GSKILLS_HOME, 'install-journal.json')).openclaw_config.applied).toBeUndefined();
-    const e = jsonError(gskills(['rollback', '--json'], h.env));
-    expect(e.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    expect(e.side_effects).toBe('none');
+    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
     expect(h.extra()).toEqual([skillsOf(h)]);
-    expect(fs.existsSync(path.join(skillsOf(h), 'fixture-save-learnings', 'SKILL.md'))).toBe(true);
-  });
-
-  test('a write OpenClaw made but never answered is not taken as declined, so the rollback takes its entry out', () => {
-    const h = host('unanswered-write');
-    fs.writeFileSync(path.join(h.root, 'config-flood'), '');
-    expect(jsonError(install(h.src, ['--harness', 'openclaw', '--json'], h.env)).code).toBe('GSKILLS_OPENCLAW_CONFIG_WRITE_FAILED');
-    expect(h.extra()).toEqual([skillsOf(h)]);
-    expect(readJson(path.join(h.env.GSKILLS_HOME, 'install-journal.json')).openclaw_config.declined).toBeUndefined();
-    fs.rmSync(path.join(h.root, 'config-flood'));
-    expect(gskills(['rollback'], h.env).status).toBe(0);
-    expect(h.extra()).toEqual([]);
+    expect(h.ran('openclaw').filter((l) => l.startsWith('config set '))).toHaveLength(1);
   });
 
   test('another home\'s copy stopped by a signal part way is reported as maybe having changed that home', () => {
@@ -1380,31 +1097,21 @@ describe('an OpenClaw registration whose write was never recorded as landed', ()
     expect(install(a.src, ['--harness', 'openclaw'], a.env).status).toBe(0);
     expect(install(b.src, ['--harness', 'openclaw'], b.env).status).toBe(0);
     fs.writeFileSync(path.join(b.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs'), 'process.kill(process.pid, "SIGKILL");\n');
-    const e = jsonError(run(process.execPath, [path.join(a.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs'), 'rollback', '--json'], b.env));
+    const e = jsonError(run(process.execPath, [path.join(a.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs'), 'uninstall', '--yes', '--json'], b.env));
     expect(e.message).toContain('was stopped by SIGKILL part way');
     expect(e.message).not.toContain('Nothing was changed');
     expect(e.side_effects).toBe('unknown');
     expect(e.fix).toContain(path.join(b.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs') + ' status');
   });
 
-  test('a rollback that removes a folder the list already named before the install says so, with the command that takes it out', () => {
-    const h = host('prelisted-rollback', { extraDirs: ['/opt/host-extra'] });
+  test('an uninstall takes its folder out of the list even when the list already named it before the install', () => {
+    const h = host('prelisted-uninstall', { extraDirs: ['/opt/host-extra'] });
     fs.writeFileSync(path.join(h.root, 'extra-dirs.json'), JSON.stringify(['/opt/host-extra', skillsOf(h)]));
     expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    const r = install(h.src, ['--rollback'], h.env);
+    const r = gskills(['uninstall', '--yes'], h.env);
     expect(r.status).toBe(0);
     expect(fs.existsSync(skillsOf(h))).toBe(false);
-    expect(h.extra()).toEqual(['/opt/host-extra', skillsOf(h)]);
-    expect(r.stdout).toContain('named ' + skillsOf(h) + ' before this install and still does');
-    expect(r.stdout).toContain("openclaw config set skills.load.extraDirs '" + JSON.stringify(['/opt/host-extra']) + "' --strict-json --expect-current-json");
-  });
-
-  test('a rollback that takes its own entry out prints no such line', () => {
-    const h = host('own-entry-rollback');
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    const r = install(h.src, ['--rollback'], h.env);
-    expect(r.status).toBe(0);
-    expect(r.stdout).not.toContain('before this install and still does');
+    expect(h.extra()).toEqual(['/opt/host-extra']);
   });
 
   test('a relative extra folder is placed where the running gateway loads it, and refused when no gateway answers', () => {
@@ -1471,25 +1178,6 @@ describe('an OpenClaw registration whose write was never recorded as landed', ()
     expect(h.extra()).toEqual([rel]);
     expect(u.stdout).toContain('also lists ' + rel + ', a relative folder that names ' + skillsOf(h) + " from this shell's working folder. gskills leaves it");
     expect(u.stdout).toContain('take it out: openclaw config set skills.load.extraDirs');
-  });
-
-  test('a rollback leaves relative entries that name gskills\' folder and prints one command that takes them all out', () => {
-    const h = host('relative-rollback');
-    const rel = path.relative(h.root, skillsOf(h));
-    const placed = path.join(h.root, 'gw-cwd', rel);
-    fs.mkdirSync(path.join(placed, 'host-0'), { recursive: true });
-    fs.writeFileSync(path.join(placed, 'host-0', 'SKILL.md'), '---\nname: host-0\ndescription: Host skill.\n---\nBody.\n');
-    fs.writeFileSync(path.join(h.root, 'gateway-status.json'), JSON.stringify({ skills: [{ name: 'host-0', source: 'openclaw-extra', filePath: path.join(placed, 'host-0', 'SKILL.md') }] }));
-    fs.writeFileSync(path.join(h.root, 'extra-dirs.json'), JSON.stringify([rel, './' + rel]));
-    const r = install(h.src, ['--harness', 'openclaw'], h.env, { cwd: h.root });
-    expect(r.status, r.out).toBe(0);
-    expect(h.extra()).toEqual([rel, './' + rel, skillsOf(h)]);
-    const b = run(path.join(h.env.HOME, '.bun', 'bin', 'gskills'), ['rollback'], h.env, { cwd: h.root });
-    expect(b.status, b.out).toBe(0);
-    expect(h.extra()).toEqual([rel, './' + rel]);
-    expect(b.stdout).toContain('also lists ' + rel + ', ./' + rel + ', relative folders that name ' + skillsOf(h) + " from this shell's working folder. gskills leaves them");
-    expect(b.stdout.split('take them out: openclaw config set skills.load.extraDirs').length).toBe(2);
-    expect(b.stdout).toContain("skills.load.extraDirs '[]' --strict-json --expect-current-json");
   });
 
   test('another extra folder gskills cannot read stops the install instead of counting as empty', () => {
@@ -2128,7 +1816,7 @@ describe('levels above 0 on OpenClaw', () => {
     expect(r.stdout).toContain('OpenClaw agent ledger: no gskills pins.\n  No pin for fixture-recall-first, fixture-save-learnings:');
   });
 
-  test('a GBrain failure part way records what landed, and --resume finishes without pinning anything twice', () => {
+  test('a GBrain failure part way records what landed, and running it again finishes without pinning anything twice', () => {
     const h = pinHost('pins-partial', { agents: { ledger: { owner_sender_ids: ['owner-test-2'] } } });
     fs.writeFileSync(path.join(h.root, 'pin-fail-openclaw-ledger'), '');
     const e = jsonError(install(h.src, ['--harness', 'openclaw', '--level', '1', '--rule', 'host', '--json'], h.env));
@@ -2137,24 +1825,19 @@ describe('levels above 0 on OpenClaw', () => {
     expect(Object.keys(h.st().openclaw_pins).sort()).toEqual(['ledger', 'scout']);
     expect(h.st().openclaw_pins.ledger.pins).toEqual([{ name: 'fixture-save-learnings', line: SAVE_LINE, pending: true }]);
     fs.rmSync(path.join(h.root, 'pin-fail-openclaw-ledger'));
-    const r = install(h.src, ['--resume'], h.env);
+    const r = install(h.src, ['--harness', 'openclaw', '--level', '1', '--rule', 'host'], h.env);
     expect(r.status, r.out).toBe(0);
     expect(h.pins('openclaw-ledger').map((p) => p.name)).toEqual(['fixture-save-learnings']);
     expect(h.pinCalls().filter((l) => l.includes('openclaw-scout'))).toHaveLength(1);
   });
 
-  test('a rollback takes out the pins the rolled-back install added, and uninstall takes out the rest, leaving the host\'s', () => {
+  test('uninstall takes out the pins the install added, leaving the host\'s', () => {
     const h = pinHost('pins-undo');
     h.setPins([{ name: 'host-skill' }]);
     expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
     expect(h.pinCalls()).toEqual([]);
     expect(install(h.src, ['--harness', 'openclaw', '--level', '1', '--rule', 'host'], h.env).status).toBe(0);
     expect(h.pins().map((p) => p.name)).toEqual(['host-skill', 'fixture-save-learnings']);
-    const rb = gskills(['rollback'], h.env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(h.pins()).toEqual([{ name: 'host-skill' }]);
-    expect(h.st().level).toBe(0);
-    expect(install(h.src, ['--harness', 'openclaw', '--level', '1', '--rule', 'host'], h.env).status).toBe(0);
     const u = gskills(['uninstall', '--yes'], h.env);
     expect(u.status, u.out).toBe(0);
     expect(h.pins()).toEqual([{ name: 'host-skill' }]);
@@ -2228,22 +1911,17 @@ describe('levels above 0 on OpenClaw', () => {
     expect(h.pins()).toEqual([]);
   });
 
-  test('a pin record from before homes were recorded counts as written in the resolver\'s home, on uninstall from another shell and on rollback', () => {
+  test('a pin record from before homes were recorded counts as written in the resolver\'s home, on uninstall from another shell', () => {
     const h = pinHost('legacy-uninstall');
     expect(install(h.src, ['--harness', 'openclaw', '--level', '1', '--rule', 'host'], h.env).status).toBe(0);
-    const strip = (g) => { const f = path.join(g.env.GSKILLS_HOME, 'state.json'); const st = readJson(f); for (const rec of Object.values(st.openclaw_pins)) delete rec.home; fs.writeFileSync(f, JSON.stringify(st)); };
-    strip(h);
+    const f = path.join(h.env.GSKILLS_HOME, 'state.json');
+    const st = readJson(f);
+    for (const rec of Object.values(st.openclaw_pins)) delete rec.home;
+    fs.writeFileSync(f, JSON.stringify(st));
     const u = gskills(['uninstall', '--yes'], { ...h.env, GBRAIN_HOME: path.join(h.root, 'other-home') });
     expect(u.out).toContain('gbrain setup openclaw --skills-index-only');
     expect(u.out).not.toContain('skills pin remove');
     expect(h.pins()).toEqual([]);
-    const g = pinHost('legacy-rollback');
-    expect(install(g.src, ['--harness', 'openclaw', '--level', '1', '--rule', 'host'], g.env).status).toBe(0);
-    strip(g);
-    expect(install(g.src, ['--harness', 'openclaw', '--level', '1', '--rule', 'host'], g.env).status).toBe(0);
-    const rb = gskills(['rollback'], g.env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(g.pins().map((p) => p.name)).toEqual(['fixture-save-learnings']);
   });
 
   test('a pin the host adds or edits between gskills\' read and its write is left as the host set it', () => {
@@ -2292,21 +1970,6 @@ describe('levels above 0 on OpenClaw', () => {
     expect(gskills(['level', '1'], h.env).status).toBe(0);
     expect(h.pins()).toEqual([]);
     expect(Object.keys(h.st().openclaw_pins)).toEqual(['scout']);
-  });
-
-  test('a rollback whose pins cannot come out records them, and the next level change takes them out', () => {
-    const h = pinHost('rollback-retry');
-    expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
-    expect(install(h.src, ['--harness', 'openclaw', '--level', '1', '--rule', 'host'], h.env).status).toBe(0);
-    fs.writeFileSync(path.join(h.root, 'pin-fail-openclaw-scout'), '');
-    const rb = gskills(['rollback'], h.env);
-    expect(rb.status, rb.out).toBe(0);
-    expect(rb.stdout).toContain('gskills could not take out the pins this rollback undid, and tries again at the next gskills level, install or uninstall.');
-    expect(h.pins().map((p) => p.name)).toEqual(['fixture-save-learnings']);
-    fs.rmSync(path.join(h.root, 'pin-fail-openclaw-scout'));
-    const l = gskills(['level', '0'], h.env);
-    expect(l.status, l.out).toBe(0);
-    expect(h.pins()).toEqual([]);
   });
 
   test('--rule host is refused off OpenClaw, and gskills level takes only --rule host after the level', () => {
@@ -2410,7 +2073,7 @@ describe('OpenClaw first-use upgrade, schedule block, extraDirs precedence, and 
     expect(rOff.stdout).not.toContain('# gskills-mine-save:');
   });
 
-  test('end-to-end OpenClaw upgrade 3-way merges edited installed skill (waiting + mine merge + --mine-merge auto + rollback) and labels from: openclaw', () => {
+  test('end-to-end OpenClaw upgrade 3-way merges edited installed skill (waiting + mine merge + --mine-merge auto) and labels from: openclaw', () => {
     const h = host('upgrade-merge', { listing: true });
     const v1Src = path.join(h.root, 'src-v1');
     const v2Src = path.join(h.root, 'src-v2');
@@ -2493,7 +2156,7 @@ describe('OpenClaw first-use upgrade, schedule block, extraDirs precedence, and 
     expect(afterMerge).toContain('Updated upstream v2 line.');
     expect(fs.readFileSync(path.join(hostSkillDir, 'SKILL.md'), 'utf8')).toContain('Host untouched.');
 
-    // 6) Verify --mine-merge auto applies clean merge automatically during upgrade and rollback undoes it
+    // 6) Verify --mine-merge auto applies clean merge automatically during upgrade
     const v3Src = path.join(h.root, 'src-v3');
     fs.cpSync(v2Src, v3Src, { recursive: true });
     fs.writeFileSync(path.join(v3Src, 'skills', skillName, 'SKILL.md'), upstreamV2Body.replace('Updated upstream v2 line.', 'Updated upstream v3 line.'));
@@ -2507,15 +2170,11 @@ describe('OpenClaw first-use upgrade, schedule block, extraDirs precedence, and 
     expect(afterAuto).toContain('User local edit line.');
     expect(afterAuto).toContain('Updated upstream v3 line.');
 
-    const rb = install(v3Src, ['--rollback'], h.env);
-    expect(rb.status, rb.out).toBe(0);
-    const afterRb = fs.readFileSync(installedMd, 'utf8');
-    expect(afterRb).toContain('User local edit line.');
-    expect(afterRb).toContain('Updated upstream v2 line.');
-    expect(afterRb).not.toContain('Updated upstream v3 line.');
-
     // 7) Pass 1 review hardening: --decline, --apply, lock guard, and set-aside clearing pending merges
-    const upgWait3 = install(v3Src, ['--harness', 'openclaw', '--yes'], h.env);
+    const v3bSrc = path.join(h.root, 'src-v3b');
+    fs.cpSync(v3Src, v3bSrc, { recursive: true });
+    fs.writeFileSync(path.join(v3bSrc, 'skills', skillName, 'SKILL.md'), upstreamV2Body.replace('Updated upstream v2 line.', 'Updated upstream v3b line.'));
+    const upgWait3 = install(v3bSrc, ['--harness', 'openclaw', '--yes', '--mine-merge', 'ask'], h.env);
     expect(upgWait3.status, upgWait3.out).toBe(0);
     // Active install lock returns GSKILLS_MINE_BUSY on OpenClaw mine merge
     const lockPath = path.join(h.env.GSKILLS_HOME, 'install.lock');

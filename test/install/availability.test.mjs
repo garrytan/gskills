@@ -543,10 +543,9 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
       expect(e.side_effects).toBe('none');
       expect(e.retries_safe).toBe(0);
       expect(e.trace).toBeUndefined();
-      expect(e.fix).toContain('pre-install snapshots');
+      expect(e.fix).toContain('clean gskills checkout');
       expect(e.fix).not.toContain(path.join(paths.app, 'install.mjs'));
       expect(r.stderr).not.toContain('secret-canary-4242');
-      expect(r.stderr.toLowerCase()).not.toContain('rollback');
     }
     expect(snapshot(paths.gskills)).toEqual(snap1);
     fs.writeFileSync(paths.state, origState);
@@ -566,7 +565,6 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
       expect(e.fix).not.toContain(path.join(paths.app, 'install.mjs'));
       expect(e.fix).toContain('clean gskills checkout');
       expect(r.stderr).not.toContain('canary-raw-key-999');
-      expect(r.stderr.toLowerCase()).not.toContain('rollback');
     }
     expect(snapshot(paths.gskills)).toEqual(snap2);
     fs.writeFileSync(setsFile, origSets);

@@ -95,6 +95,60 @@ function readLaneLogs(stateRoot) {
   );
 }
 
+const CLOCK_IMPORT = "import './controlled-clock.mjs';";
+
+/**
+ * Put the hook, and any worker that starts with CLOCK_IMPORT, on one clock that moves only when the worker sleeps.
+ * The product's own limits still decide the outcome; the machine's speed doesn't count towards them.
+ */
+function controlClock(t, dir) {
+  writeFileSync(
+    join(dir, 'controlled-clock.mjs'),
+    [
+      "import { parentPort } from 'node:worker_threads';",
+      "const channel = new BroadcastChannel(" + JSON.stringify(dir) + ");",
+      "const sleeping = new Map();",
+      "let now = 0;",
+      "let ready = false;",
+      "let nextId = 0;",
+      "performance.now = () => now;",
+      "const post = parentPort.postMessage.bind(parentPort);",
+      "parentPort.postMessage = (m) => { if (m?.ready === true) ready = true; post(m); };",
+      "globalThis.setTimeout = (fn, ms) => { const id = nextId++; sleeping.set(id, fn); channel.postMessage({ id, ms, ready }); };",
+      "channel.onmessage = ({ data }) => { now = data.now; sleeping.get(data.id)(); };",
+    ].join('\n') + '\n',
+    'utf8',
+  );
+
+  let now = 0;
+  let turnSent;
+  let readySeen;
+  const watchWorker = (worker) => {
+    turnSent = new Promise((resolve) => {
+      const post = worker.postMessage.bind(worker);
+      worker.postMessage = (m) => { post(m); resolve(); };
+    });
+    readySeen = new Promise((resolve) => worker.on('message', (m) => { if (m?.ready === true) resolve(); }));
+  };
+  const channel = new BroadcastChannel(dir);
+  channel.onmessage = async ({ data }) => {
+    // The hook must have sent the turn, and started the turn's budget if the worker is ready, before time moves.
+    await turnSent;
+    if (data.ready) await readySeen;
+    await new Promise((resolve) => setImmediate(resolve));
+    now += data.ms;
+    t.mock.timers.tick(data.ms);
+    channel.postMessage({ id: data.id, now });
+  };
+  process.on('worker', watchWorker);
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => {
+    process.off('worker', watchWorker);
+    channel.close();
+  });
+}
+
 function cleanProdEnv(base = process.env) {
   const env = { ...base };
   delete env.GBRAIN_TEST_SKILL_LANE_DEADLINE_MS;
@@ -123,12 +177,14 @@ test('deterministic cold-worker startup + cold first-turn resolve delivers compo
     rt.paths.configFile,
     JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 } } }),
   );
+  controlClock(t, dir);
 
   const resolveUrl = import.meta.resolve('@gskills/core/resolver');
   const delayedWorker = join(dir, 'delayed-cold-worker.mjs');
   writeFileSync(
     delayedWorker,
     [
+      CLOCK_IMPORT,
       "import { parentPort } from 'node:worker_threads';",
       "import { resolveSkills } from " + JSON.stringify(resolveUrl) + ";",
       "const sleep = (ms) => new Promise((r) => setTimeout(r, ms));",
@@ -180,6 +236,8 @@ test('deterministic cold-worker startup + cold first-turn resolve delivers compo
 
   const logs = readLaneLogs(stateRoot);
   assert.equal(logs.at(-1)?.outcome, 'delivered');
+  assert.equal(logs.at(-1)?.worker_ms, 320);
+  assert.equal(logs.at(-1)?.ms, 430);
   assert.equal(loadSession(stateRoot, sessionKey('on', 'claude-code', 'cold-compose-sess-1')).turn, 1);
 });
 
@@ -194,12 +252,14 @@ test('deterministic fast-boot worker with 90 ms cold first turn delivers compose
     rt.paths.configFile,
     JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 } } }),
   );
+  controlClock(t, dir);
 
   const resolveUrl = import.meta.resolve('@gskills/core/resolver');
   const turnDelayWorker = join(dir, 'cold-turn-worker.mjs');
   writeFileSync(
     turnDelayWorker,
     [
+      CLOCK_IMPORT,
       "import { parentPort } from 'node:worker_threads';",
       "import { resolveSkills } from " + JSON.stringify(resolveUrl) + ";",
       "parentPort.postMessage({ ready: true });",
@@ -240,6 +300,7 @@ test('deterministic fast-boot worker with 90 ms cold first turn delivers compose
   assert.ok(block.includes('fixture-compose-leaf'));
   const logs = readLaneLogs(stateRoot);
   assert.equal(logs.at(-1)?.outcome, 'delivered');
+  assert.equal(logs.at(-1)?.ms, 90, 'the whole slow first turn must count towards the budget');
 });
 
 test('compose_deadline withholding all primaries reports block_reason error and lane outcome timeout instead of deduped/empty', async (t) => {
@@ -253,6 +314,7 @@ test('compose_deadline withholding all primaries reports block_reason error and 
     rt.paths.configFile,
     JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 } } }),
   );
+  controlClock(t, dir);
 
   // 1. Direct resolveSkills check
   const direct = await resolveSkills(
@@ -278,6 +340,7 @@ test('compose_deadline withholding all primaries reports block_reason error and 
   writeFileSync(
     dlWorker,
     [
+      CLOCK_IMPORT,
       "import { parentPort } from 'node:worker_threads';",
       "import { resolveSkills, ResolverError } from " + JSON.stringify(resolveUrl) + ";",
       "parentPort.postMessage({ ready: true });",
@@ -328,6 +391,7 @@ test('hook-lane preserves fail-open timeout guards on slow-start and late stalls
     rt.paths.configFile,
     JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 } } }),
   );
+  controlClock(t, dir);
 
   // 1. Large-catalog extension adds LARGE_CATALOG_DEADLINE_MS - WARM_DEADLINE_MS (+50 ms) above LANE_DEADLINE_MS
   const captureWorker = join(dir, 'capture-deadline-worker.mjs');
@@ -335,6 +399,7 @@ test('hook-lane preserves fail-open timeout guards on slow-start and late stalls
   writeFileSync(
     captureWorker,
     [
+      CLOCK_IMPORT,
       "import { writeFileSync } from 'node:fs';",
       "import { parentPort } from 'node:worker_threads';",
       "parentPort.postMessage({ ready: true });",
@@ -360,6 +425,9 @@ test('hook-lane preserves fail-open timeout guards on slow-start and late stalls
     `large catalog (> ${LARGE_CATALOG_SKILLS} skills) must extend worker deadline above LANE_DEADLINE_MS (${LANE_DEADLINE_MS} + ${expectedExtra} - reserve), got ${captured.deadlineMs}`,
   );
 
+  const productWorker = join(dir, 'product-worker.mjs');
+  writeFileSync(productWorker, `${CLOCK_IMPORT}\nimport ${JSON.stringify(new URL('../dist/resolver/hook-entry.js', import.meta.url).href)};\n`, 'utf8');
+
   // 2. slow-start stall (1500 ms > LANE_WORKER_START_MS) still fails open before worker ready
   let slowOut = '';
   let slowExit = null;
@@ -367,6 +435,7 @@ test('hook-lane preserves fail-open timeout guards on slow-start and late stalls
     runtime: rt,
     env: { ...cleanProdEnv(), GBRAIN_TEST_SKILL_LANE_STALL: 'slow-start' },
     offline: true,
+    workerEntryUrl: pathToFileURL(productWorker),
     stdin: Readable.from([JSON.stringify({ session_id: 'stall-slow', prompt: 'Please generate a QR poster report', cwd: dir })]),
     write: async (line) => { slowOut += line; },
     exit: (code) => { slowExit = code; },
@@ -385,6 +454,7 @@ test('hook-lane preserves fail-open timeout guards on slow-start and late stalls
     runtime: rt,
     env: { ...cleanProdEnv(), GBRAIN_TEST_SKILL_LANE_STALL: 'late' },
     offline: true,
+    workerEntryUrl: pathToFileURL(productWorker),
     stdin: Readable.from([JSON.stringify({ session_id: 'stall-late', prompt: 'Please generate a QR poster report', cwd: dir })]),
     write: async (line) => { lateOut += line; },
     exit: (code) => { lateExit = code; },

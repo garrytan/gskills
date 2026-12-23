@@ -4,6 +4,10 @@
 {"intent":"how do I snapshot a running AI agent brain safely without breaking WAL SQLite databases or triggering duplicate outbound messages on restore","expected_skill":"brain-backup"}
 {"intent":"verify that our encrypted agent brain backup actually restores cleanly, preserves owner recall, blocks guest privacy leaks, and stops before cutover","expected_skill":"brain-backup"}
 {"intent":"create a portable full agent-brain backup procedure that reuses archive-data and restore-data instead of building a custom backup tool","expected_skill":"brain-backup"}
+{"intent":"Back up my agent","expected_skill":"brain-backup"}
+{"intent":"make a backup of my agent","expected_skill":"brain-backup"}
+{"intent":"back my agent up","expected_skill":"brain-backup"}
+{"intent":"can you back up my agent?","expected_skill":"brain-backup"}
 {"intent":"export all markdown notes and wikilinks from my brain into a clean zip folder to share","expected_skill":"brain-export"}
 {"intent":"archive this old 40 GB video project folder off my laptop to free disk space","expected_skill":"archive-data"}
 {"intent":"bring back the archived shed project folder from my restic archive","expected_skill":"restore-data"}
@@ -14,3 +18,7 @@
 {"intent":"compare three ergonomic standing desks under $600 for a home office","expected_skill":null}
 {"intent":"write a short thank-you note to our guest speaker for joining Tuesday's panel","expected_skill":null}
 {"intent":"explain the difference between TCP and UDP congestion control in plain language","expected_skill":null}
+{"intent":"back up my photos","expected_skill":null}
+{"intent":"back up this database","expected_skill":null}
+{"intent":"back me up in this argument","expected_skill":null}
+{"intent":"send it back to my agent","expected_skill":null}
