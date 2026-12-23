@@ -2,6 +2,8 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { buildSyncLauncherScript } from '../../lib/install/schedule.mjs';
+import { gskillsPaths } from '../../lib/install/util.mjs';
 import { ALL_HARNESS_BINS, bun, filteredPath, gskills, jsonError, makeEnv, makeSource, readJson, REPO, run, shimBin, snapshot, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(120_000);
@@ -66,6 +68,31 @@ describe('installing without Bun', () => {
     expect(r.status, r.out).toBe(0);
     expect(fs.readFileSync(m.settings, 'utf8')).toContain("'" + m.homeBun + "' '--no-env-file'");
     expect(JSON.parse(gskills(['status', '--json'], m.env).stdout).harnesses['claude-code'].hooks).toBe('wired');
+  });
+
+  test('"./install.mjs" with a relative BUN_INSTALL saves commands that work from another folder', () => {
+    const m = machine('relative-bun');
+    addBun(path.join(m.src, 'toolchain', 'bin', 'bun'));
+    const r = run('./install.mjs', [...ARGS, '--harness', 'claude-code,codex,hermes,grok'], { ...m.env, BUN_INSTALL: 'toolchain' }, { cwd: m.src });
+    expect(r.status, r.out).toBe(0);
+    const elsewhere = path.join(m.root, 'elsewhere');
+    fs.mkdirSync(elsewhere);
+    const status = run(path.join(m.src, 'toolchain', 'bin', 'gskills'), ['status', '--json'], m.env, { cwd: elsewhere });
+    expect(status.status, status.out).toBe(0);
+    const hooks = Object.values(readJson(m.settings).hooks).flat().flatMap((g) => g.hooks).map((h) => h.command).filter((c) => c.includes('.gskills'));
+    expect(hooks.length).toBeGreaterThan(0);
+    for (const command of hooks) {
+      const hook = run('/bin/sh', ['-c', command], m.env, { cwd: elsewhere, input: '{}' });
+      expect(hook.status, command + '\n' + hook.out).toBe(0);
+    }
+    const saved = fs.readdirSync(m.env.HOME, { recursive: true }).map((f) => path.join(m.env.HOME, f)).filter((f) => fs.statSync(f).isFile());
+    const relative = saved.filter((f) => /(?<![/\w])toolchain\/bin/.test(fs.readFileSync(f, 'utf8')));
+    expect(relative).toEqual([]);
+  });
+
+  test('the scheduled update keeps a relative BUN_INSTALL as an absolute path', () => {
+    const env = { ...makeEnv(testDir('relative-bun-schedule')), BUN_INSTALL: 'toolchain' };
+    expect(buildSyncLauncherScript(gskillsPaths(env), env)).toContain('\nBUN_INSTALL=' + path.resolve('toolchain') + '\n');
   });
 });
 
