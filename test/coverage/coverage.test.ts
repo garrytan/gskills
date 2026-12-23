@@ -16,18 +16,18 @@ const HELD = ['data-research', 'draft-in-voice', 'media-ingest'];
 
 describe('the committed map', () => {
   const map = loadMap(MAP);
-  test('has the 26 skills that move and the 50 that stay', () => {
+  test('has the 26 skills that move and the 51 that stay', () => {
     const move = Object.entries(map.skills).filter(([, v]) => v.disposition === 'move').map(([k]) => k).sort();
     expect(move).toEqual([...MOVING].sort());
     const keep = Object.entries(map.skills).filter(([, v]) => v.disposition === 'keep').map(([k]) => k);
-    expect(keep.length).toBe(50);
+    expect(keep.length).toBe(51);
     for (const n of [...RUNTIME, ...PERSONA, ...HELD]) expect(keep).toContain(n);
   });
   test('covers every name in the GBrain manifest snapshot', () => {
     const r = checkCoverage(manifestNames(join(FIX, 'manifest-v0.60.766.0.json')), map);
     expect(r.manifestNames).toBe(76);
     expect(r.unmapped).toEqual([]);
-    expect(r.notInManifest).toEqual([]);
+    expect(r.notInManifest).toEqual(['archive-to-library']);
     expect(r.ok).toBe(true);
   });
   const root = process.env.GBRAIN_ROOT;
