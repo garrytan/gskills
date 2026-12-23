@@ -418,7 +418,7 @@ describe('--harness openclaw', () => {
     }
     fs.writeFileSync(ownCli, real);
     const uninstall = jsonError(run(process.execPath, [ownCli, 'uninstall', '--json'], b.env));
-    expect(uninstall.fix).toMatch(new RegExp('^GSKILLS_HOME=' + b.env.GSKILLS_HOME + ' \\S+ ' + path.join(b.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs') + ' uninstall --yes$'));
+    expect(uninstall.fix).toMatch(new RegExp('^GSKILLS_HOME=' + b.env.GSKILLS_HOME + ' \\S+ --no-env-file --config=/dev/null --tsconfig-override=/dev/null --env-file=/dev/null ' + path.join(b.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs') + ' uninstall --yes$'));
   });
 
   test('a set change through another home\'s command runs that home\'s own copy of gskills', () => {
