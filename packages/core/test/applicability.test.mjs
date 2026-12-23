@@ -40,7 +40,6 @@ import {
   resolveSkills,
   sessionKey,
   setSessionActiveTaskStatus,
-  stripContrastiveNonActionClauses,
   stripInlineWorkspacePaths,
   validateWildcardPhrase,
   wantsSkipChecks,
@@ -1332,7 +1331,7 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
     assert.equal(r.output.suggestions[0]?.id, expectedId, 'FM-4 positive control must keep ' + expectedId + ' on ' + q);
   }
 
-  // --- FM-5 (Gap 3 & Gap 4): Domain-agnostic commerce-vs-creation + structural non-action & contrastive stripping ---
+  // --- FM-5 (Gap 3 & Gap 4): Domain-agnostic commerce-vs-creation + structural non-action framing ---
   assert.equal(hasCatalogCommerceIntent('buy a folding chair'), true);
   assert.equal(hasCatalogCommerceIntent('cheapest online PCB prototype fab coupon code for hobby boards'), true);
   assert.equal(hasCatalogCommerceIntent('compare no-contract prepaid cell phone plans with 5G data'), true);
@@ -1345,8 +1344,6 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   assert.equal(hasNonActionFraming('Leave the format alone; find what is wrong, fix it, and show me a replay'), false, 'real multi-clause task must not trigger non-action framing');
   assert.equal(hasNonActionFraming('audit this skill folder without executing scripts'), false, 'task-scoped constraint qualifier must not trigger non-action framing');
   assert.equal(hasNonActionFraming("Find docs even if they don't call it daylight saving time."), false, 'subordinate don\'t call it must not trigger non-action framing');
-  assert.equal(stripContrastiveNonActionClauses('We decided against running render-pdf on this draft.').text, '');
-  assert.equal(stripContrastiveNonActionClauses('Instead of a slide deck, make a scannable qr code PNG for https://example.org').text, 'make a scannable qr code PNG for https://example.org');
   assert.equal(
     evaluateCatalogDomainAndCommerceVeto({ id: 'chair-mechanism-review', name: 'chair-mechanism-review', summary: 'Mechanical design review' }, 'buy a folding chair', { explicit: false }).vetoed,
     true,
@@ -1359,11 +1356,6 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
     { runtime: rt, catalogs: ['fm-cat'], offline: true },
   );
   assert.deepEqual(nonAction.output.suggestions, [], 'FM-5b non-action framing must abstain');
-  const invertedReject = await resolveSkills(
-    { message: 'We decided against running render-pdf on this draft.', harness: 'openclaw' },
-    { runtime: rt, catalogs: ['fm-cat'], offline: true },
-  );
-  assert.deepEqual(invertedReject.output.suggestions, [], 'FM-5b contrastive rejection must abstain');
   const contrastiveReplace = await resolveSkills(
     { message: 'Instead of render-pdf, make a scannable qr code PNG for https://example.org', harness: 'openclaw' },
     { runtime: rt, catalogs: ['fm-cat'], offline: true },
@@ -1795,7 +1787,7 @@ test('OpenClaw path-length invariance: block selection and 4-slot capacity stay 
   );
 });
 
-test('Generalized non-action, observational, reported-speech, and contrastive stripping with weak_top_match/no_match parity', async (t) => {
+test('Generalized non-action, observational, and reported-speech framing with weak_top_match/no_match parity', async (t) => {
   // 1. General non-action, observational, and reported-speech framing
   assert.equal(hasNonActionFraming('Writing dialogue for a short thriller script about a security audit'), true);
   assert.equal(hasNonActionFraming('Purely noting that the deployment pipeline ran overnight.'), true);
@@ -1808,33 +1800,7 @@ test('Generalized non-action, observational, reported-speech, and contrastive st
   assert.equal(hasNonActionFraming('Inspect the staging logs and just noting any timeout spikes.'), false);
   assert.equal(hasNonActionFraming('Our security analyst noted an SSRF bug. Audit src/fetch.ts now.'), false);
 
-  // 2. Contrastive, deferral, institutional rejection, and external-ownership stripping
-  assert.equal(stripContrastiveNonActionClauses('The steering committee shelved the slide deck project.').text, '');
-  assert.equal(stripContrastiveNonActionClauses('Hold off on generating the quarterly PDF report.').text, '');
-  assert.equal(stripContrastiveNonActionClauses("We're not looking for a QR code generator right now.").text, '');
-  assert.equal(
-    stripContrastiveNonActionClauses("The security team already handles audits; don't run a scan.").text,
-    '',
-  );
-  assert.equal(
-    stripContrastiveNonActionClauses('Instead of a slide deck, generate a scannable QR code PNG for https://example.org').text,
-    'generate a scannable QR code PNG for https://example.org',
-  );
-  // Attributive participles, stop-prevent-from, and double-negation positive imperatives MUST survive
-  assert.equal(
-    stripContrastiveNonActionClauses('Audit the rejected pages and summarize the canceled experiments.').text,
-    'Audit the rejected pages and summarize the canceled experiments.',
-  );
-  assert.equal(
-    stripContrastiveNonActionClauses('Stop the container from leaking memory during PDF rendering.').text,
-    'Stop the container from leaking memory during PDF rendering.',
-  );
-  assert.equal(
-    stripContrastiveNonActionClauses("Don't forget to run a security audit on the webhook handler.").text,
-    "Don't forget to run a security audit on the webhook handler.",
-  );
-
-  // 3. End-to-end weak_top_match vs no_match parity
+  // 2. End-to-end weak_top_match vs no_match parity
   const root = tmpDir('gskills-m2-parity-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const skillsDir = path.join(root, 'skills');
@@ -1864,9 +1830,6 @@ test('Generalized non-action, observational, reported-speech, and contrastive st
   await buildSkillIndex({ catalog: 'm2-cat', dirs: [skillsDir] }, { runtime: rt });
 
   for (const q of [
-    'The committee decided against generating a PDF report.',
-    'Hold off on running a security audit until next quarter.',
-    "The security team already handles audits; don't run a scan.",
     'Purely noting that the quarterly PDF export finished yesterday.',
   ]) {
     const r = await resolveSkills({ message: q, harness: 'openclaw' }, { runtime: rt, catalogs: ['m2-cat'], offline: true });
@@ -2080,7 +2043,7 @@ test('Unified open-subject status continuity and strict 4-boundary enforcement',
   assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', sTopic), clock + 500), null);
 });
 
-test('PR 3a Round-1 review regressions: rejected skill lists stay intact, subjectless negative preferences abstain, and deep-root applicability=off restores legacy OpenClaw rendering', async (t) => {
+test('PR 3a Round-1 review regressions: skills refused by name stay out, and deep-root applicability=off restores legacy OpenClaw rendering', async (t) => {
   const tmp = tmpDir('app-r1-reg-');
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -2141,51 +2104,36 @@ triggers:
     applicabilityLayer: 'on',
   };
 
-  // 1. Hyphenated slugs in comma-separated rejected lists must NOT split into positive imperatives
-  const listStrip = stripContrastiveNonActionClauses('We decided against using qr-code, render-pdf, and slide-deck.');
-  assert.equal(listStrip.text, '', 'comma-separated rejected skill list must strip in full');
-  const listTurn = await resolveSkills(
-    { message: 'We decided against using qr-code, render-pdf, and slide-deck.', harness: 'openclaw', session_id: 'r1-list-1' },
-    optsNormal,
-  );
-  assert.deepEqual(listTurn.output.suggestions, [], 'rejected skill list must not leak render-pdf via comma split');
-  assert.equal(listTurn.output.block, '');
-  assert.equal(listTurn.output.no_skill, true);
-
-  // Positive replacement after comma must still survive
-  const replTurn = await resolveSkills(
-    { message: 'We decided against using qr-code, draw an architecture diagram in excalidraw instead.', harness: 'openclaw', session_id: 'r1-list-2' },
-    optsNormal,
-  );
-  assert.ok(replTurn.output.suggestions.some(s => s.id === 'excalidraw'), 'positive replacement clause must survive');
-  assert.ok(!replTurn.output.suggestions.some(s => s.id === 'qr-code'), 'rejected skill must stay suppressed');
-
-  // 2. Subjectless negative preferences must abstain cleanly end-to-end (including $slug mentions)
-  for (const [idx, msg] of [
-    'Prefer not to use $render-pdf today.',
-    'Would rather not use $render-pdf right now.',
-    'Rather not render a PDF today.',
-    'No longer need to use $render-pdf.',
-    'Not interested in using $render-pdf.',
-    'Not looking to run $render-pdf today.',
-  ].entries()) {
-    assert.equal(stripContrastiveNonActionClauses(msg).text, '', `subjectless negative preference must strip: ${msg}`);
-    const res = await resolveSkills(
-      { message: msg, harness: 'openclaw', session_id: `r1-subj-${idx}` },
-      optsNormal,
-    );
-    assert.deepEqual(res.output.suggestions, [], `subjectless negative preference must abstain: ${msg}`);
-    assert.equal(res.output.block, '');
-    assert.equal(res.output.no_skill, true);
+  // 1. A skill named only to refuse it is not suggested; one named for any other reason still is
+  const idsFor = async (message) =>
+    (await resolveSkills({ message, harness: 'openclaw' }, optsNormal)).output.suggestions.map(s => s.id);
+  for (const message of [
+    'Render this report as a clean PDF without render-pdf.',
+    'Render this report as a clean PDF. Skip $render-pdf.',
+    "I'd rather not use render-pdf. Render this report as a clean PDF.",
+    "I'm not going to use `render-pdf`. Render this report as a clean PDF.",
+    'Prefer not to use $render-pdf today. Render this report as a clean PDF.',
+  ]) {
+    assert.ok(!(await idsFor(message)).includes('render-pdf'), `refused by name: ${message}`);
+  }
+  for (const message of [
+    "Don't skip render-pdf. Render this report as a clean PDF.",
+    "Don't forget to use render-pdf when you render this report.",
+    "I'm not sure how to use render-pdf. Render this report as a clean PDF.",
+    'Why not use render-pdf to render this report?',
+    "I don't want render-pdf to add a cover. Render this report as a clean PDF.",
+    'Render this report without render-pdf defaults, but with render-pdf.',
+  ]) {
+    assert.ok((await idsFor(message)).includes('render-pdf'), `not refused: ${message}`);
   }
   const subjRepl = await resolveSkills(
     { message: 'Prefer not to use $render-pdf today, use $excalidraw instead.', harness: 'openclaw', session_id: 'r1-subj-repl' },
     optsNormal,
   );
-  assert.ok(subjRepl.output.suggestions.some(s => s.id === 'excalidraw'), 'subjectless rejection + positive replacement must select replacement');
-  assert.ok(!subjRepl.output.suggestions.some(s => s.id === 'render-pdf'), 'subjectless rejected skill must remain prohibited');
+  assert.ok(subjRepl.output.suggestions.some(s => s.id === 'excalidraw'), 'refusal + positive replacement must select replacement');
+  assert.ok(!subjRepl.output.suggestions.some(s => s.id === 'render-pdf'), 'refused skill must stay out');
 
-  // 3. Deep-root OpenClaw rendering with applicabilityLayer='off' restores legacy target-only budgeting
+  // 2. Deep-root OpenClaw rendering with applicabilityLayer='off' restores legacy target-only budgeting
   const deepLines = [
     { id: 'qr-code', name: 'qr-code', summary: 'Generate QR codes from URLs or text strings.', path: path.join(deepSkillsDir, 'qr-code', 'SKILL.md') },
     { id: 'render-pdf', name: 'render-pdf', summary: 'Render documents and HTML reports into clean PDF files.', path: path.join(deepSkillsDir, 'render-pdf', 'SKILL.md') },

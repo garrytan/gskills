@@ -81,7 +81,6 @@ import {
   isPurchaseOnly,
   matchOptInSetDescriptor,
   openAndVerifyApplicabilitySidecar,
-  stripContrastiveNonActionClauses,
   stripInlineWorkspacePaths,
   wantsSkipChecks,
   type ApplicabilityMode,
@@ -127,6 +126,15 @@ const PROHIB_SIGIL_RE = /(?<=^|[\s(,;'"`‘’“”—–])[$@]([\p{L}\p{N}_-][
 const PROHIB_SKILL_POST_RE = /(?<=^|[\s(,;'"`‘’“”—–])[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])[`"'‘’“”]?[ \t]+(?![ \t])skills?\b/giu;
 const PROHIB_SKILL_PRE_RE = /\bskills?[ \t]+(?![ \t])[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
 const LOCAL_NEG_BEFORE_INVOKE_RE = /\b(?:not|never|no|without|avoid|skip|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|mustn['’]t|don['’]t|doesn['’]t|didn['’]t|refuse(?:s|d|ing)?|rather\s+than|instead\s+of)\b(?![^.;!?]*\b(?:but|actually|instead(?!\s+of)|however)\b)/i;
+
+/** Text that refuses the skill named right after it: "skip X", "I'd rather not use X", "I'm not going to use X". */
+const REFUSES_NEXT_RE = /(?<!-|-do\s|\b(?:why|not|never)\s|n['’]t\s)\b(?:not|never|without|avoid|skip|don['’]t)\s+(?:(?:(?:going|want|need)\s+)?to\s+)?(?:(?:use|using|run|running|load|loading)\s+)?(?:the\s+)?[$@\/`"']?$/;
+
+/** True when the message only ever names the skill to refuse it. */
+function isRefusedByName(message: string, id: string): boolean {
+  const mentions = [...message.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_-])${id}(?![\\p{L}\\p{N}_/\\\\-])`, 'gu'))];
+  return mentions.length > 0 && mentions.every(m => REFUSES_NEXT_RE.test(message.slice(Math.max(0, m.index - 64), m.index)));
+}
 
 function stripTrailingColonDot(raw: string): string {
   let start = 0;
@@ -1537,14 +1545,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // Strip prohibitive negation clauses ONCE up front before starting vector retrieval
     // or lexical ranking so pure/polite prohibitions (e.g. "Please do not run the PDF builder.")
     // never embed negated phrasing or fall back to resurrecting the cancelled prior task.
-    const { text: basePositiveMessage, prohibited: baseProhibitedNegations } = stripNegatedClausesDetailed(input.message);
-    const contrastiveStrip = appActive
-      ? stripContrastiveNonActionClauses(basePositiveMessage, { hadPriorNegation: Boolean(baseProhibitedNegations) })
-      : null;
-    const positiveMessage = contrastiveStrip ? contrastiveStrip.text : basePositiveMessage;
-    const prohibitedNegations = contrastiveStrip?.prohibited
-      ? (baseProhibitedNegations ? `${baseProhibitedNegations} ; ${contrastiveStrip.prohibited}` : contrastiveStrip.prohibited)
-      : baseProhibitedNegations;
+    const { text: positiveMessage, prohibited: prohibitedNegations } = stripNegatedClausesDetailed(input.message);
     const strippedNonAction = Boolean(appActive && prohibitedNegations);
     // The work part of a mixed turn, plus any skill the purchase part names.
     const workPart = (residual: string, full: string): string => {
@@ -1759,6 +1760,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (fallbackPrevProhibited) {
       for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrev?.part ?? ''}`, loaded, check, undefined, isProhibSuppressedDoc)) {
         prohibitedIds.add(id);
+      }
+    }
+    if (appActive) {
+      const said = input.message.normalize('NFKC').toLowerCase();
+      for (const id of new Set(said.match(/[\p{L}\p{N}][\p{L}\p{N}_-]*/gu) ?? [])) {
+        if (loaded.some(l => l.ix.docOfId(id, check) >= 0) && isRefusedByName(said, id)) prohibitedIds.add(id);
       }
     }
     const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...(opts.preloaded ?? [])]);
