@@ -2,14 +2,23 @@
 
 ## Go back to an earlier release
 
-Install the release you had, from your gskills checkout:
+Run these from your home folder, with the release you had in place of `<tag>`, for example `v1.1.0`:
 
 ```bash
-cd ~/gskills && git fetch --tags && git checkout <tag>
-~/gskills/install.mjs --release <tag> --expect-commit "$(git rev-parse '<tag>^{commit}')"
+git clone --sparse --depth 1 --branch <tag> https://github.com/garrytan/gskills.git ~/gskills-back
+git -C ~/gskills-back sparse-checkout set --no-cone '/*' '!/bench/results/'
+~/gskills-back/install.mjs --release <tag> --expect-commit "$(git -C ~/gskills-back rev-parse HEAD)" --yes
 ```
 
-This runs that release's own installer, so gskills' program goes back along with its skills and hooks. Skills you edited are kept, as on any upgrade ([Install a named release](install.md#install-a-named-release)). Use the same `--harness` as before.
+This runs that release's own installer, so gskills' program goes back along with its skills and hooks. The skills you edited, your own skills and the ones you turned off stay as they are ([Install a named release](install.md#install-a-named-release)). If you set `--harness` or `GSKILLS_HOME` when you installed, give them to `install.mjs` again. Afterwards you can delete `~/gskills-back`.
+
+**Going back to v1.0.2 or older?** Take gskills out of your tools first, naming each one you use it with:
+
+```bash
+gskills uninstall --harness claude-code,codex,gemini --yes
+```
+
+Those releases don't recognise the newer hook lines in your tools' settings. Without this step they add their own next to them, and leave the newer ones behind when you uninstall. This step keeps your skills and what you turned off.
 
 `--expect-commit` also keeps you there: the scheduled `gskills sync` then only says that a newer release is out. When you want updates again, run `gskills sync` yourself, or install a newer release.
 
