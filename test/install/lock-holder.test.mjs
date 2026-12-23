@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { lockStale } from '../../lib/follow/follows.mjs';
-import { isOtherProgram, lockHeld, parsePs, procStartTime } from '../../lib/install/lock-holder.mjs';
+import { isOtherProgram, lockHeld, parsePs, processStart } from '../../lib/install/lock-holder.mjs';
 import { takeLock } from '../../lib/install/main.mjs';
 import { acquireSyncLock } from '../../lib/install/sync-state.mjs';
 import { gskillsPaths } from '../../lib/install/util.mjs';
@@ -66,7 +66,7 @@ describe('a lock whose process number belongs to another program now', () => {
     leftBehind(lock, other + '\n\nstart 1\n', 0);
     takeLock(paths)();
     expect(fs.existsSync(lock)).toBe(false);
-    leftBehind(lock, other + '\n\nstart ' + procStartTime(other) + '\n');
+    leftBehind(lock, other + '\n\nstart ' + processStart(other) + '\n');
     expect(() => takeLock(paths)).toThrow('is running (process ' + other + ')');
   });
 
