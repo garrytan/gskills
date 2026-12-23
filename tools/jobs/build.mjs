@@ -10,7 +10,7 @@ import { CATALOG } from "../catalog/build.mjs";
 
 export const JOBS = "docs/jobs.md";
 export const SOURCE = "tools/jobs/jobs.json";
-export const INSTALL = "git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes";
+export const INSTALL = "git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes";
 export const UPGRADE = "cd ~/gskills && git pull && ./install.mjs";
 export const EXTRACTION_OFF = "gbrain config set facts.extraction_enabled false";
 export const CONNECTOR_OFF = "gbrain config set cycle.extract_atoms.connector_pages false";

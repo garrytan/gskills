@@ -22,7 +22,7 @@ const FINGERPRINT_RE = /^sha256:[0-9a-f]{64}$/;
 const UTC_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const SAFE_CODE_RE = /^GSKILLS_[A-Z0-9_]{1,48}$/;
 const SAFE_SUMMARY_RE = /^[a-z0-9:._+,-]{1,96}$/i;
-const GENERATED_SUMMARY_RE = /^(?:level-\d+:skills-\d+|mine:(?:GSKILLS_[A-Z0-9_]{1,48}|saved:\d+|notice)|follow:updates|held:codex:\d+|sync:(?:pending|staged|failing|stale):\d+|brief|mine|follow|held|sync)$/;
+const GENERATED_SUMMARY_RE = /^(?:level-\d+:skills-\d+|mine:(?:GSKILLS_[A-Z0-9_]{1,48}|saved:\d+|notice)|follow:updates|held:codex:\d+|sync:(?:pending|staged|failing|stale|paused):\d+|brief|mine|follow|held|sync)$/;
 const OPAQUE_TOKEN_RE = /[A-Za-z0-9]{24,}/;
 const GIT_SHA_RE = /^[0-9a-f]{40,64}$/i;
 const LOCK_ATTEMPTS = 5;
@@ -106,7 +106,7 @@ export function heldSummaryKey(count) {
 }
 
 export function syncSummaryKey(status, count) {
-  const kind = status === 'staged' || status === 'failing' || status === 'stale' ? status : 'pending';
+  const kind = status === 'staged' || status === 'failing' || status === 'stale' || status === 'paused' ? status : 'pending';
   const n = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
   return 'sync:' + kind + ':' + n;
 }

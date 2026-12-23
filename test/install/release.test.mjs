@@ -225,7 +225,7 @@ test('the drill: install a release, upgrade, restore the older one and keep an e
   expect(d.status).toBe('ok');
   expect(d.counts.mine).toBe(1);
   const u = updates(env).u;
-  expect(u).toMatchObject({ status: 'newer', installed: { tag: 'v1.0.0' }, stable: { tag: 'v2.0.0' }, upgrade: 'install.mjs --release v2.0.0 --origin ' + v1.origin + ' --expect-commit ' + v2.commit });
+  expect(u).toMatchObject({ status: 'newer', installed: { tag: 'v1.0.0' }, stable: { tag: 'v2.0.0' }, upgrade: 'install.mjs --release v2.0.0 --origin ' + v1.origin });
   expect(gskills(['updates'], env).stdout).toContain('The stable release is v2.0.0');
 
   expect(updates({ ...env, GSKILLS_UPDATE_CHECK: 'off' }).u).toMatchObject({ status: 'disabled', stable: null });
@@ -261,7 +261,7 @@ test('gskills updates reports an install from a checkout, an origin with no stab
   expect(updates(withOrigin).u).toMatchObject({ status: 'stale', reason: 'no-stable-release', origin: v1.origin, stable: null });
   git(v1.origin, 'tag', 'stable', 'v1.0.0^{}');
   expect(updates(withOrigin).u).toMatchObject({ status: 'stale', reason: 'not-a-release', installed: { tag: null, commit: head, from: 'checkout' }, stable: { tag: 'v1.0.0', commit: v1.commit } });
-  expect(gskills(['updates'], withOrigin).stdout).toContain('install.mjs --release v1.0.0 --origin ' + v1.origin + ' --expect-commit ' + v1.commit);
+  expect(gskills(['updates'], withOrigin).stdout).toContain('install.mjs --release v1.0.0 --origin ' + v1.origin);
   const dashed = gskills(['updates', '--json'], { ...env, GSKILLS_ORIGIN: '--upload-pack=true:' });
   expect(jsonError(dashed)).toMatchObject({ code: 'GSKILLS_USAGE' });
   fs.rmSync(gskillsPaths(env).receipt);
@@ -453,7 +453,7 @@ describe('origin precedence, verified tree equality, fetchBranch, and bounded an
       target: { branch: 'main', commit: pub.commit },
     });
     expect(onMain.sync_command).toContain('--channel main');
-    expect(onMain.sync_command).toContain(pub.commit);
+    expect(onMain.sync_command).not.toContain('--expect-commit');
   });
 
   test('fetchVerifiedTree resolves stable -> manifest/vX.Y.Z, enforces exact bidirectional manifest file equality, and gates installer_min', () => {
@@ -491,6 +491,60 @@ describe('origin precedence, verified tree equality, fetchBranch, and bounded an
       expect(allowed.manifest.installer_min).toBe(999);
     } finally {
       allowed.cleanup();
+    }
+  });
+
+  test('published benchmark results are checked against the manifest but never written to disk', () => {
+    const root = testDir('results-unwritten');
+    const RESULT = 'bench/results/run-1/scores.json';
+    const v1 = publish(root, 'v1.0.0', 'skills-v1', {
+      edit: (dir) => {
+        fs.mkdirSync(path.join(dir, 'bench', 'results', 'run-1'), { recursive: true });
+        fs.writeFileSync(path.join(dir, RESULT), '{"score": 1}\n');
+        fs.writeFileSync(path.join(dir, 'bench', 'results', 'run-1', 'rerun.sh'), '#!/bin/sh\necho ok\n', { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, 'bench', 'results-notes.md'), 'Not a result.\n');
+        fs.writeFileSync(path.join(dir, 'sets.json'), JSON.stringify({ schema_version: 1, sets: { default: { description: 'Default skills.', skills: [] } } }, null, 2) + '\n');
+      },
+    });
+    const listed = JSON.parse(git(v1.origin, 'cat-file', 'blob', 'manifest/v1.0.0'));
+    expect(listed.files.map((f) => f.path)).toContain(RESULT);
+
+    const publishManifest = (edit) => {
+      const m = structuredClone(listed);
+      edit(m);
+      const file = path.join(root, 'edited-manifest.json');
+      fs.writeFileSync(file, JSON.stringify(m, null, 2) + '\n');
+      git(v1.origin, 'tag', '-f', 'manifest/v1.0.0', git(v1.origin, 'hash-object', '-w', file));
+    };
+    const fetch = (extra = {}) => fetchVerifiedTree({ tag: 'v1.0.0', origin: v1.origin, env: process.env, ...extra });
+
+    publishManifest(() => {});
+    for (const got of [fetch(), fetchBranch({ branch: 'main', origin: v1.origin, expectCommit: v1.commit, env: process.env })]) {
+      try {
+        expect(fs.existsSync(path.join(got.dir, 'bench', 'results'))).toBe(false);
+        expect(fs.existsSync(path.join(got.dir, 'bench', 'results-notes.md'))).toBe(true);
+        expect(fs.existsSync(path.join(got.dir, 'skills'))).toBe(true);
+      } finally {
+        got.cleanup();
+      }
+    }
+
+    const entry = (m) => m.files.find((f) => f.path === RESULT);
+    const tampered = {
+      'a different digest': (m) => { entry(m).sha256 = '0'.repeat(64); },
+      'a different size': (m) => { entry(m).bytes += 1; },
+      'a different executable bit': (m) => { entry(m).executable = true; },
+      'a result the manifest does not list': (m) => { m.files = m.files.filter((f) => f.path !== RESULT); },
+      'a listed result the release does not hold': (m) => { m.files.push({ ...entry(m), path: 'bench/results/run-2/scores.json' }); },
+    };
+    for (const [name, edit] of Object.entries(tampered)) {
+      publishManifest(edit);
+      for (const allowIncompatible of [false, true]) {
+        let error = null;
+        try { fetch({ allowIncompatible }).cleanup(); } catch (e) { error = e; }
+        expect({ name, code: error?.code }).toEqual({ name, code: 'GSKILLS_RELEASE_DIGEST_MISMATCH' });
+        expect(error.message).toContain('bench/results/run-');
+      }
     }
   });
 

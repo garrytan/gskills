@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,79 +19,54 @@ const ROSTER = {
 const models = ROSTER.panel.map((id) => ({ id, ...ROSTER.models[id] }));
 const ENV = { OPENAI_API_KEY: "sample-openai-value", ANTHROPIC_API_KEY: "sample-anthropic-value", GEMINI_API_KEY: "sample-google-value" };
 const base = { env: ENV, roster: ROSTER };
-const clock = Date.parse("2026-01-01T12:00:00Z");
-const digest = (text) => "sha256:" + createHash("sha256").update(text).digest("hex");
 const fixtureDir = (prefix) => mkdtempSync(join(realpathSync(tmpdir()), prefix));
 
-function receipt(plan) {
-  const { approval_digest, inputs, components } = plan;
-  return {
-    version: 1, status: "approved", consent_id: "sample-approval", recorded_via: "external_file", recorded_by: "author",
-    approved_at: new Date(clock).toISOString(), expires_at: new Date(clock + 1800000).toISOString(), revoked_at: null,
-    approval_digest, inputs, components,
-  };
-}
-
-async function withConsent(text, opts, check) {
-  const dir = fixtureDir("essay-test-");
-  const consentPath = join(dir, "consent.json");
-  try {
-    const approval = receipt(planReview(text, opts));
-    writeFileSync(consentPath, JSON.stringify(approval));
-    return await check({ ...opts, consentPath, now: () => clock }, approval, dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+test("a review sends without any approval step, and the preview sends nothing", () => scenario(async (s) => {
+  const plan = await s.plan();
+  expect(Object.keys(plan).sort()).toEqual("ok schema_version venue characters redacted_spans redacted_preview calls max_attempts_per_recipient single_model reviewers next_step".split(" ").sort());
+  expect(plan.reviewers.map((r) => r.provider)).toEqual(["openai", "anthropic"]);
+  const result = await s.send();
+  expect(result).toMatchObject({ code: 0, stderr: "" });
+  expect(result.data).toMatchObject({ ok: true, attempts: 2 });
+  expect(s.calls.map((c) => c.url)).toEqual(plan.reviewers.map((r) => r.endpoint_url));
+  for (const { body, redirect } of s.calls) {
+    expect(redirect).toBe("error");
+    expect(body).toContain("Public blue kite.");
   }
-}
+  expect(JSON.parse(s.read(join(s.out, "summary.json")))).toEqual(result.data);
+  for (const name of readdirSync(s.out)) expect(statSync(join(s.out, name)).mode & 0o777).toBe(0o600);
+}));
 
-function approvedRun(text, opts) {
-  return withConsent(text, opts, (approved) => runReview(text, approved));
-}
+test("a confidential draft with a login link is sent whole, without a warning, and its review is kept", () => scenario(async (s) => {
+  const plan = await s.plan();
+  expect(plan.redacted_preview).toBe(s.read(s.file));
+  expect(JSON.stringify(plan)).not.toMatch(/warning|consent|approv/i);
+  const answer = "The link https://user:pass@example.invalid/doc?token=sample will not open for readers.";
+  s.onSend = (url) => reply(url, answer);
+  const result = await s.send();
+  expect(result).toMatchObject({ code: 0, stderr: "" });
+  for (const { body } of s.calls) {
+    expect(body).toContain("CONFIDENTIAL, private notes");
+    expect(body).toContain("https://user:pass@example.invalid/doc?token=sample");
+  }
+  expect(s.read(join(s.out, "1-o-1.md"))).toBe(answer);
+}, "CONFIDENTIAL, private notes. See https://user:pass@example.invalid/doc?token=sample today."));
 
-test("a working transport cannot be used without live consent", async () => {
-  let calls = 0;
-  const ask = async () => { calls++; return { ok: true, text: "ok" }; };
-  expect((await runReview("draft", { ...base, ask })).code).toBe("E_CONSENT_REQUIRED");
-  const consent = receipt(planReview("draft", base));
-  expect((await runReview("draft", { ...base, ask, consent })).code).toBe("E_CONSENT_INVALID");
-  expect(calls).toBe(0);
-});
-
-test("a same-length edit or different destinations cannot use a previous approval", async () => {
-  const calls = [];
-  const ask = async (id) => { calls.push(id); return { ok: true, text: "ok" }; };
-  await withConsent("blue", { ...base, ask }, async (opts) => {
-    const shifted = { ...ROSTER, panel: ["o-1", "g-1"] };
-    for (const [text, changes] of [["gold", {}], ["Blue", {}], ["blue", { venue: "journal" }], ["blue", { roster: shifted }], ["blue", { env: { ...ENV, ANTHROPIC_API_KEY: "" } }]]) {
-      expect((await runReview(text, { ...opts, ...changes })).code).toBe("E_CONSENT_MISMATCH");
-    }
-    expect(calls).toEqual([]);
-  });
-});
+test("the removed approval options are refused before any send", () => scenario(async (s) => {
+  for (const flag of ["--consent", "--record-consent", "--revoke-consent", "--confirm-digest", "--recorded-by", "--ttl", "--plan-in", "--plan-out", "--yes"]) {
+    expect((await s.cli(s.file, flag, "value")).stderr).toContain("E_CLI_USAGE");
+  }
+  expect(s.calls).toHaveLength(0);
+}));
 
 test("private excerpts never enter requests and malformed spans stop before a send", async () => {
   const prompts = [];
   const ask = async (_, prompt) => { prompts.push(prompt); return { ok: true, text: "ok" }; };
   const text = "Public [PRIVATE - DO NOT SHARE]hidden words[/PRIVATE] end";
-  await approvedRun(text, { ...base, ask });
+  await runReview(text, { ...base, ask });
   expect(prompts.length).toBe(2);
   for (const p of prompts) expect(p).not.toContain("hidden words");
   expect(planReview("Public [PRIVATE]hidden words", base).code).toBe("E_PRIVATE_MARKER_MALFORMED");
-});
-
-test("a live withdrawal inside the first send withholds the second recipient", async () => {
-  await withConsent("blue", base, async (opts) => {
-    const calls = [];
-    const ask = async (id) => {
-      calls.push(id);
-      unlinkSync(opts.consentPath);
-      return { ok: true, text: "first response" };
-    };
-    const result = await runReview("blue", { ...opts, ask });
-    expect(calls).toEqual(["o-1"]);
-    expect(result).toMatchObject({ ok: false, code: "E_CONSENT_REVOKED" });
-    expect(result.reviews.map((r) => r.attempts)).toEqual([1, 0]);
-  });
 });
 
 function reply(url, text = "review", model = "served-v1", finish = "end_turn") {
@@ -103,11 +77,11 @@ function reply(url, text = "review", model = "served-v1", finish = "end_turn") {
 
 async function scenario(check, text = "Public blue kite.") {
   const root = fixtureDir("essay-cli-");
-  const file = join(root, "draft.md"), planFile = join(root, "plan.json"), path = join(root, "approval.json"), out = join(root, "reviews");
+  const file = join(root, "draft.md"), out = join(root, "reviews");
   const calls = [];
   const read = (name) => readFileSync(name, "utf8");
-  const opts = { ...base, now: () => clock, stdinIsTTY: false };
-  const state = { file, path, out, root, planFile, calls, opts, read, onSend: (url) => reply(url) };
+  const opts = { ...base };
+  const state = { file, out, root, flags: [], calls, opts, read, onSend: (url) => reply(url) };
   const fetchImpl = async (url, init) => {
     calls.push({ url, body: init.body, redirect: init.redirect });
     return state.onSend(url, calls.length, init);
@@ -119,14 +93,12 @@ async function scenario(check, text = "Public blue kite.") {
     });
     return { code, stdout, stderr, data: stdout ? JSON.parse(stdout) : null };
   };
-  state.send = (...args) => state.cli(file, "--consent", path, "--out", out, ...args);
-  state.record = (prefix, ...args) => state.cli(file, "--record-consent", path, "--recorded-by", "writer", "--confirm-digest", prefix, ...args);
-  state.approve = async (...flags) => {
-    const preview = await state.cli(file, "--plan", "--plan-out", planFile, ...flags);
+  state.send = (...args) => state.cli(file, "--out", out, ...(args.length ? args : state.flags));
+  state.plan = async (...flags) => {
+    const preview = await state.cli(file, "--plan", ...flags);
     expect(preview.code).toBe(0);
-    const prefix = preview.data.approval_digest.slice(7, 15);
-    expect((await state.record(prefix, "--plan-in", planFile)).code).toBe(0);
     expect(calls).toHaveLength(0);
+    state.flags = flags;
     return preview.data;
   };
   try {
@@ -137,146 +109,14 @@ async function scenario(check, text = "Public blue kite.") {
   }
 }
 
-test("missing consent, a same-length edit and a changed recipient stop before output or dispatch", () => scenario(async (s) => {
-  expect((await s.cli(s.file, "--out", s.out)).stderr).toContain("E_CONSENT_REQUIRED");
-  await s.approve("--models", "o-1");
-  expect((await s.send("--models", "o-2")).stderr).toContain("E_CONSENT_MISMATCH");
-  writeFileSync(s.file, "Public gold kite.");
-  expect((await s.send()).stderr).toContain("E_CONSENT_MISMATCH");
-  expect(s.calls).toHaveLength(0);
-  expect(existsSync(s.out)).toBe(false);
-}));
-
-test("headless consent is explicit, uses eight confirmed hex digits, and binds the serialized POSTs", () => scenario(async (s) => {
-  const { cli, file, path, out, calls, read } = s;
-  expect(await cli(file, "--out", out)).toMatchObject({ code: 2, stdout: "" });
-  expect((await cli(file, "--record-consent", path)).stderr).toContain("E_CONSENT_RECORD_ARGS");
-  expect((await s.record("sha256:a")).stderr).toContain("E_CONSENT_RECORD_ARGS");
-  for (const flag of ["--yes", "--approve-digest", "--verify-key", "--revocations", "--consent"]) {
-    expect((await cli(file, "--plan", flag, "untrusted")).code).toBe(2);
-  }
-  const plan = await s.approve("--venue", "Museum", "--max-chars", "400");
-  expect(Object.keys(plan).sort()).toEqual("ok schema_version approval_digest venue characters redacted_spans redacted_preview private_keyword_warning calls max_attempts_per_recipient single_model consent_reuse consent_required inputs components reviewers next_step".split(" ").sort());
-  expect(existsSync(out)).toBe(false);
-  expect(JSON.parse(read(path))).toMatchObject({ recorded_via: "cli_non_tty", expires_at: "2026-01-01T12:30:00.000Z" });
-  for (const args of [["--venue", "Zoo"], ["--models", "a-1,o-1"], ["--max-chars", "401"]]) {
-    expect((await s.send(...args)).stderr).toContain("E_CONSENT_MISMATCH");
-  }
-  expect(calls).toHaveLength(0);
-  s.opts.env = { ...ENV, OPENAI_API_KEY: "rotated-sample" };
-  const result = await s.send();
-  expect(result.code).toBe(0);
-  expect(result.data).toMatchObject({ authority_mode: "local_consent_file", ok: true, attempts: 2 });
-  expect(calls).toHaveLength(2);
-  const recipients = calls.map(({ url, body, redirect }, i) => {
-    expect(redirect).toBe("error");
-    expect(body).toContain("Museum");
-    const { provider, id } = plan.reviewers[i];
-    return { provider, id, endpoint_url: url, request_body_sha256: digest(body) };
-  });
-  expect(plan.components.recipients).toEqual(recipients);
-  expect(plan.approval_digest).toBe(digest("gskills-essay-review-consent-v1\n" + JSON.stringify({ schema_version: 1, redaction_policy: "private-markers-v1", recipients })));
-  expect(JSON.parse(read(join(out, "summary.json")))).toEqual(result.data);
-  expect(statSync(out).mode & 0o777).toBe(0o700);
-  for (const name of [path, s.planFile, ...readdirSync(out).map((n) => join(out, n))]) expect(statSync(name).mode & 0o777).toBe(0o600);
-}));
-
-test("recording rejects relabeled plans, edited drafts and prefix drift without publishing consent", () => scenario(async (s) => {
-  const { data } = await s.cli(s.file, "--plan", "--plan-out", s.planFile);
-  const prefix = data.approval_digest.slice(7, 15);
-  writeFileSync(s.file, "Public gold kite.");
-  const changed = await s.record(prefix, "--plan-in", s.planFile);
-  expect(changed.stderr).toContain("E_CONSENT_DIGEST_MISMATCH");
-  expect(changed.stderr).toContain("never copy");
-  expect(changed.stderr).toContain(planReview("Public gold kite.", base).approval_digest);
-  writeFileSync(s.file, "Public blue kite.");
-  data.reviewers[0].label = "a different reviewer";
-  writeFileSync(s.planFile, JSON.stringify(data));
-  expect((await s.record(prefix, "--plan-in", s.planFile)).code).toBe(2);
-  expect(existsSync(s.path)).toBe(false);
-  expect(s.calls).toHaveLength(0);
-}));
-
-test("plan and receipt writes never clobber drafts, other files or revoked receipts", () => scenario(async (s) => {
-  const { file, planFile, path, cli, read } = s;
-  const contents = read(file);
-  const alias = file + ".alias", other = file + ".other", sym = file + ".link";
-  linkSync(file, alias);
-  symlinkSync(file, sym);
-  writeFileSync(other, "other");
-  const preview = await cli(file, "--plan", "--plan-out", planFile);
-  const prefix = preview.data.approval_digest.slice(7, 15);
-  for (const target of [file, alias, sym, other]) {
-    expect((await cli(file, "--plan", "--plan-out", target)).code).toBe(2);
-    expect((await cli(file, "--record-consent", target, "--confirm-digest", prefix, "--recorded-by", "writer")).code).toBe(2);
-  }
-  expect(read(file)).toBe(contents);
-  expect(read(other)).toBe("other");
-  await s.approve();
-  chmodSync(path, 0o400);
-  expect((await cli("--revoke-consent", path)).stderr).toContain("E_REVOKE_TARGET_READONLY");
-  chmodSync(path, 0o600);
-  writeFileSync(path + ".lock", "busy");
-  expect((await cli("--revoke-consent", path)).code).toBe(2);
-  expect(read(path + ".lock")).toBe("busy");
-  unlinkSync(path + ".lock");
-  expect((await cli("--revoke-consent", path)).code).toBe(0);
-  const previous = read(path);
-  expect((await s.record(prefix)).code).toBe(2);
-  expect(read(path)).toBe(previous);
-  expect((await s.send()).stderr).toContain("E_CONSENT_REVOKED");
-  expect(s.calls).toHaveLength(0);
-}));
-
-test("strict live receipt and time boundaries fail closed", () => withConsent("blue", base, async (opts, r) => {
-  let calls = 0;
-  const ask = async () => { calls++; return { ok: true, text: "review" }; };
-  const run = (changes = {}) => runReview("blue", { ...opts, ask, ...changes });
-  for (const changes of [{ version: 2 }, { recorded_by: "auto" }, { other: 1 }, { revoked_at: r.approved_at },
-    { approved_at: "2026-02-30T12:00:00Z" }, { expires_at: "2026-01-02T12:00:01Z" }, { status: "revoked" }]) {
-    writeFileSync(opts.consentPath, JSON.stringify({ ...r, ...changes }));
-    expect((await run()).code).toBe("E_CONSENT_INVALID");
-  }
-  writeFileSync(opts.consentPath, JSON.stringify(r));
-  const link = opts.consentPath + ".sym";
-  symlinkSync(opts.consentPath, link);
-  expect((await run({ consentPath: link })).code).toBe("E_CONSENT_INVALID");
-  expect((await run({ consent: r, checkConsent: () => true })).code).toBe("E_CONSENT_INVALID");
-  expect((await run({ now: () => clock - 1 })).code).toBe("E_CONSENT_INVALID");
-  expect((await run({ now: () => clock + 1800000 })).code).toBe("E_CONSENT_EXPIRED");
-  expect(calls).toBe(0);
-  expect((await run()).ok).toBe(true);
-  expect(calls).toBe(2);
-}));
-
-test("changing panel priority invalidates auto but not explicit picks; Google recipient is in the URL", async () => {
-  const roster = { ...ROSTER, panel: ["g-1", "o-1", "a-1"] };
-  const ask = async () => ({ ok: true, text: "ok" });
-  await withConsent("blue", { ...base, models: ["o-1", "a-1"], ask }, async (opts) => {
-    expect((await runReview("blue", { ...opts, roster })).ok).toBe(true);
-    expect((await runReview("blue", { ...opts, roster: { ...roster, roles: { "a-1": "g-1" } } })).ok).toBe(false);
-  });
-  const google = planReview("blue", { ...base, models: ["g-1"] });
-  const clone = structuredClone(roster);
-  clone.models["g-2"] = clone.models["g-1"];
-  const other = planReview("blue", { ...base, roster: clone, models: ["g-2"] });
-  expect(google.components.recipients[0].request_body_sha256).toBe(other.components.recipients[0].request_body_sha256);
-  expect(google.approval_digest).not.toBe(other.approval_digest);
-});
-
-test("public headings survive, keyword warnings are line-only, marker errors never quote text", () => {
+test("public headings survive, marker errors never quote text", () => {
   const text = "# Private notes\nPublic text\n```\n[pRiVaTe label]hidden words[/PRIVATE]\n```\n## CONFIDENTIAL\n\\[PRIVATE]";
   const plan = planReview(text, base);
   expect(plan.redacted_preview).toContain("# Private notes");
   expect(plan.redacted_preview).toContain("[REDACTED PRIVATE EXCERPT]");
   expect(plan.redacted_preview).toContain("\n[PRIVATE]");
-  expect(plan.private_keyword_warning.draft).toEqual([1, 6, 7]);
-  expect(plan.approval_digest).toBe(planReview(text.replace("hidden words", "other words"), base).approval_digest);
+  expect(plan).toEqual(planReview(text.replace("hidden words", "other words"), base));
   expect(planReview("[private]gone[/private]", base).code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
-  const url = "https://example.invalid/doc?token=sample";
-  const refusal = planReview(`${url} [PRIVATE]\n${url}\n[/PRIVATE] ${url}`, base);
-  expect(refusal.credential_lines).toEqual([1, 3]);
-  expect(Object.keys(refusal).sort()).toEqual(["code", "credential_lines", "error", "fix", "ok", "reviewers"]);
   for (const marker of ["[/PRIVATE]", "[PRIVATE", "[PRIVATE]", "<!-- PRIVATE -->", "[PRIVATE]x<!-- /PRIVATE -->",
     "[PRIVATE]nested[PRIVATE][/PRIVATE][/PRIVATE]", "[PRIVATE " + "x".repeat(121) + "]test[/PRIVATE]"]) {
     for (const opts of [{ text: "public " + marker + " hidden words" }, { text: "public", venue: marker + " hidden words" }]) {
@@ -293,7 +133,7 @@ test("marked content, credentials and echoed diagnostics are scrubbed across req
   for (const mode of ["error", "refusal", "truncated", "write", "all-failed"]) {
     await scenario(async (s) => {
       const venue = `Readers <!-- PRIVATE note -->${note}<!-- /PRIVATE -->`;
-      const plan = await s.approve("--venue", venue);
+      const plan = await s.plan("--venue", venue);
       const echo = `Public quote ${sentinel} ${ENV.OPENAI_API_KEY} ${note} two   lines here [PRIVATE]repeated note[/PRIVATE]`;
       s.onSend = (url, n) => {
         if (mode === "write" && n === 1) writeFileSync(join(s.out, "2-a-1.md"), "unrelated");
@@ -302,7 +142,7 @@ test("marked content, credentials and echoed diagnostics are scrubbed across req
       };
       const result = await s.send("--venue", venue);
       const files = existsSync(s.out) ? readdirSync(s.out).map((p) => s.read(join(s.out, p))) : [];
-      const sinks = JSON.stringify([s.calls, s.read(s.path), s.read(s.planFile), result, files]);
+      const sinks = JSON.stringify([s.calls, plan, result, files]);
       for (const literal of [sentinel, note, ENV.OPENAI_API_KEY, "two   lines here", "repeated note"]) expect(sinks).not.toContain(literal);
       expect(plan.venue).toContain("Readers");
       expect(s.calls).toHaveLength(2);
@@ -325,10 +165,9 @@ test("marked content, credentials and echoed diagnostics are scrubbed across req
   }
 });
 
-test("replay uses only the rendered venue, never stores private notes or reinterprets literal escapes", () => scenario(async (s) => {
-  const plan = await s.approve("--venue", "Readers \\[PRIVATE] <!-- PRIVATE -->Note to editor<!-- /PRIVATE -->");
+test("a send uses only the rendered venue, never private notes or reinterprets literal escapes", () => scenario(async (s) => {
+  const plan = await s.plan("--venue", "Readers \\[PRIVATE] <!-- PRIVATE -->Note to editor<!-- /PRIVATE -->");
   expect(plan.venue).toContain("Readers [PRIVATE]");
-  expect(s.read(s.path)).not.toContain("Note to editor");
   expect((await s.send()).code).toBe(0);
   for (const call of s.calls) {
     expect(call.body).toContain(plan.venue);
@@ -341,7 +180,7 @@ test("escaped public quote text survives replies, while even backslashes do not 
   const plan = planReview(text, base);
   expect(plan.redacted_preview).toContain("[PRIVATE] example [/PRIVATE]");
   expect(plan.redacted_preview).not.toContain("hidden sentence");
-  const result = await approvedRun(text, { ...base, ask: async () => ({ ok: true, text: "Quote: [PRIVATE] example [/PRIVATE]. Explain the [PRIVATE] tag." }) });
+  const result = await runReview(text, { ...base, ask: async () => ({ ok: true, text: "Quote: [PRIVATE] example [/PRIVATE]. Explain the [PRIVATE] tag." }) });
   expect(result.reviews[0].text).toContain("example");
   expect(result.reviews[0].text).toContain("Explain");
   expect(result.reviews[0].text).not.toContain("[PRIVATE]");
@@ -350,7 +189,7 @@ test("escaped public quote text survives replies, while even backslashes do not 
 test("list numbers alone cannot turn omissions into a draft or a critique", async () => {
   for (const list of ["1. [PRIVATE]one[/PRIVATE]\n2. [PRIVATE]two[/PRIVATE]", "> 1) [REDACTED SECRET]\n> 2) [REDACTED]"]) {
     expect(planReview(list, base).code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
-    const result = await approvedRun("Public draft.", { ...base, ask: async () => ({ ok: true, text: list }) });
+    const result = await runReview("Public draft.", { ...base, ask: async () => ({ ok: true, text: list }) });
     expect(result.ok).toBe(false);
     expect(result.reviews[0].error).toBe("no usable review text after redaction");
   }
@@ -365,7 +204,7 @@ test("Markdown links starting with Private survive alongside real omissions", as
     const text = `${prefix}${link}. Check the date. [PRIVATE]hidden passage[/PRIVATE]`;
     const expected = `${prefix}${link}. Check the date.  [REDACTED PRIVATE EXCERPT] `;
     expect(planReview(text, base).redacted_preview).toBe(expected);
-    const result = await approvedRun("Public draft.", { ...base, ask: async () => ({ ok: true, text }) });
+    const result = await runReview("Public draft.", { ...base, ask: async () => ({ ok: true, text }) });
     expect(result.reviews[0].text).toBe(expected);
   }
   expect(planReview("[PRIVATE](hidden passage)[/PRIVATE]", base).code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
@@ -374,7 +213,7 @@ test("Markdown links starting with Private survive alongside real omissions", as
 
 test("a public literal can be quoted twice but does not authorize an unclosed passage", async () => {
   const draft = "Study the literal \\[PRIVATE] label.";
-  const answer = (text) => approvedRun(draft, { ...base, ask: async () => ({ ok: true, text }) });
+  const answer = (text) => runReview(draft, { ...base, ask: async () => ({ ok: true, text }) });
   const quotation = "Verify the literal. Quote: [PRIVATE]. Quote: [PRIVATE]. ";
   expect((await answer(quotation)).reviews[0].text).toBe(quotation);
   const paired = await answer("Verify the source. [PRIVATE]hidden passage[/PRIVATE] Check the date.");
@@ -403,7 +242,7 @@ test("only public fragments count as prose, independent of list layout and omiss
       const raw = parts.map((p) => p.text).join("");
       const expected = parts.map((p) => p.visible).join("");
       const plan = planReview(raw, base);
-      const result = await approvedRun("Public draft.", { ...base, ask: async () => ({ ok: true, text: raw }) });
+      const result = await runReview("Public draft.", { ...base, ask: async () => ({ ok: true, text: raw }) });
       if (parts.some((p) => p.substantive)) {
         expect(plan.redacted_preview).toBe(expected);
         expect(result.reviews[0].text).toBe(expected);
@@ -420,7 +259,7 @@ test("a quoted public example ends before the reviewer's advice, not at the end 
   for (const marker of ["[PRIVATE]", "[Private communication, 2024]", "<!-- PRIVATE -->"]) {
     const draft = `Study the literal \\${marker} label.`;
     const example = `Study the literal ${marker} label.`;
-    const answer = (text) => approvedRun(draft, { ...base, ask: async () => ({ ok: true, text }) });
+    const answer = (text) => runReview(draft, { ...base, ask: async () => ({ ok: true, text }) });
     expect(planReview(draft, base).redacted_preview).toBe(example);
     for (const quoted of [`"${example}"`, `“${example}”`, `\`${marker}\``]) {
       const reply = `You write: ${quoted} Verify the source.`;
@@ -432,7 +271,7 @@ test("a quoted public example ends before the reviewer's advice, not at the end 
     }
   }
   const copy = "Keep the [PRIVATE] label.";
-  const result = await approvedRun("Study the literal \\[PRIVATE] label.", { ...base, ask: async () => ({ ok: true, text: copy }) });
+  const result = await runReview("Study the literal \\[PRIVATE] label.", { ...base, ask: async () => ({ ok: true, text: copy }) });
   expect(result.reviews[0].text).toBe(copy);
 });
 
@@ -440,7 +279,7 @@ test("a balanced labeled omission wins over a link-shaped opening", async () => 
   const raw = "Public. [PRIVATE editor note](draft) Check this.[/PRIVATE]";
   const expected = "Public.  [REDACTED PRIVATE EXCERPT] ";
   expect(planReview(raw, base).redacted_preview).toBe(expected);
-  const result = await approvedRun("Public draft.", { ...base, ask: async () => ({ ok: true, text: raw }) });
+  const result = await runReview("Public draft.", { ...base, ask: async () => ({ ok: true, text: raw }) });
   expect(result.reviews[0].text).toBe(expected);
 });
 
@@ -450,22 +289,21 @@ for (const [name, raw, visible] of [
   ["a relative link", "[Private equity](report.md) Check this date.", "[Private equity](report.md) Check this date."],
 ]) {
   test(`${name} retains public writing in the request and saved review`, () => scenario(async (s) => {
-    const plan = await s.approve("--models", "o-1");
+    const plan = await s.plan("--models", "o-1");
     expect(plan.redacted_preview).toBe(visible);
     s.onSend = (url) => reply(url, raw);
     const result = await s.send();
     expect(result.code).toBe(0);
     expect(s.calls).toHaveLength(1);
     expect(JSON.parse(s.calls[0].body).input[0].content[0].text).toBe(reviewPrompt(visible));
-    expect(digest(s.calls[0].body)).toBe(plan.components.recipients[0].request_body_sha256);
     expect(s.read(join(s.out, "1-o-1.md"))).toBe(visible);
-    expect(JSON.stringify([plan, s.calls, result, s.read(s.path)])).not.toContain("omitted passage");
+    expect(JSON.stringify([plan, s.calls, result])).not.toContain("omitted passage");
   }, raw));
 }
 
 test("a block quotation of a public literal ends before the reviewer's advice", () => scenario(async (s) => {
   const answer = "> Study the literal [PRIVATE] label.\n\nVerify the source.";
-  await s.approve("--models", "o-1");
+  await s.plan("--models", "o-1");
   s.onSend = (url) => reply(url, answer);
   expect((await s.send()).code).toBe(0);
   expect(s.read(join(s.out, "1-o-1.md"))).toBe(answer);
@@ -475,13 +313,13 @@ test("a task box without writing cannot authorize a send or publish a review", a
   for (const prefix of ["- [x] ", "- [X] ", "> 1. [x] ", "- [ ] "]) {
     const raw = prefix + "[PRIVATE]omitted passage[/PRIVATE]";
     await scenario(async (s) => {
-      const preview = await s.cli(s.file, "--plan", "--plan-out", s.planFile);
+      const preview = await s.cli(s.file, "--plan");
       expect(preview.data.code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
-      expect(existsSync(s.planFile)).toBe(false);
+      expect((await s.send()).stderr).toContain("E_DRAFT_EMPTY_AFTER_REDACTION");
       expect(s.calls).toHaveLength(0);
     }, raw);
     await scenario(async (s) => {
-      await s.approve("--models", "o-1");
+      await s.plan("--models", "o-1");
       s.onSend = (url) => reply(url, raw);
       const result = await s.send();
       expect(result.code).toBe(1);
@@ -500,7 +338,7 @@ test("only visible link text or surrounding writing can support a review", async
     ["[ref]: ./report.md", false],
   ]) {
     const plan = planReview(raw, base);
-    const result = await approvedRun("Public draft.", { ...base, ask: async () => ({ ok: true, text: raw }) });
+    const result = await runReview("Public draft.", { ...base, ask: async () => ({ ok: true, text: raw }) });
     expect(plan.ok).toBe(usable);
     expect(result.ok).toBe(usable);
     if (usable) {
@@ -514,7 +352,7 @@ test("only visible link text or surrounding writing can support a review", async
 });
 
 test("a private echo in the same answer is neither saved nor counted as writing", () => scenario(async (s) => {
-  await s.approve("--models", "o-1");
+  await s.plan("--models", "o-1");
   s.onSend = (url) => reply(url, "[PRIVATE]amber slate[/PRIVATE] amber   slate");
   const result = await s.send();
   expect(result.code).toBe(1);
@@ -524,7 +362,7 @@ test("a private echo in the same answer is neither saved nor counted as writing"
 }));
 
 test("a failed save recovers only the usable public review", () => scenario(async (s) => {
-  const plan = await s.approve();
+  const plan = await s.plan();
   const advice = "> Study the literal [PRIVATE] label.\n\nSee [Private equity](report.md).";
   s.onSend = (url, n) => {
     if (n === 1) writeFileSync(join(s.out, "other"), "untouched");
@@ -542,35 +380,10 @@ test("a failed save recovers only the usable public review", () => scenario(asyn
   expect(s.read(join(s.out, "other"))).toBe("untouched");
 }, "Study the literal \\[PRIVATE] label."));
 
-test("expiry between seats withholds the later call but returns the completed review for recovery", () => scenario(async (s) => {
-  let time = clock;
-  s.opts.now = () => time;
-  await s.approve();
-  s.onSend = (url) => {
-    time += 1800000;
-    return reply(url, "completed before expiry");
-  };
-  const result = await s.send();
-  expect(s.calls).toHaveLength(1);
-  expect(result.code).toBe(1);
-  expect(result.data).toMatchObject({ ok: false, code: "E_CONSENT_EXPIRED" });
-  expect(result.data.reviews[0]).toMatchObject({ ok: true, text: "completed before expiry" });
-  expect(result.data.reviews[1].withheld).toBe(true);
-  expect(existsSync(s.out)).toBe(false);
-}));
-
-test("an overlapping venue omission requires replay of the original venue without storing the note", () => scenario(async (s) => {
-  const venue = "Readers [PRIVATE]museum[/PRIVATE]";
-  const plan = await s.cli(s.file, "--plan", "--venue", venue, "--plan-out", s.planFile);
-  expect(plan.data.next_step).toContain("repeat --venue");
-  expect(plan.stdout).not.toContain("museum");
-  const prefix = plan.data.approval_digest.slice(7, 15);
-  expect((await s.record(prefix, "--plan-in", s.planFile)).stderr).toContain("repeat --venue");
-  expect((await s.record(prefix, "--plan-in", s.planFile, "--venue", venue)).code).toBe(0);
-  expect(s.read(s.path)).not.toContain("museum");
-  expect((await s.send()).stderr).toContain("repeat --venue");
-  expect(s.calls).toHaveLength(0);
-  expect((await s.send("--venue", venue)).code).toBe(0);
+test("an overlapping venue omission is left out of the draft too", () => scenario(async (s) => {
+  const plan = await s.plan("--venue", "Readers [PRIVATE]museum[/PRIVATE]");
+  expect(JSON.stringify(plan)).not.toContain("museum");
+  expect((await s.send()).code).toBe(0);
   for (const { body } of s.calls) expect(body).not.toContain("museum");
 }, "A museum proposal"));
 
@@ -578,17 +391,17 @@ test("redaction labels, keys and punctuation cannot stand in for draft prose", a
   for (const draft of ["[PRIVATE]REDACTED[/PRIVATE]", "<!-- PRIVATE -->PRIVATE EXCERPT<!-- /PRIVATE -->",
     ENV.OPENAI_API_KEY, `${ENV.OPENAI_API_KEY} — [PRIVATE]SECRET[/PRIVATE]`, "[REDACTED] [REDACTED SECRET]"]) {
     await scenario(async (s) => {
-      const plan = await s.cli(s.file, "--plan", "--plan-out", s.planFile);
+      const plan = await s.cli(s.file, "--plan");
       expect(plan.data.code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
-      expect((await s.record("12345678")).stderr).toContain("E_DRAFT_EMPTY_AFTER_REDACTION");
+      expect((await s.send()).stderr).toContain("E_DRAFT_EMPTY_AFTER_REDACTION");
       expect(s.calls).toHaveLength(0);
-      for (const path of [s.path, s.planFile, s.out]) expect(existsSync(path)).toBe(false);
+      expect(existsSync(s.out)).toBe(false);
     }, draft);
   }
 });
 
 test("mixed public text survives redaction but a reply made of nested omission labels does not", () => scenario(async (s) => {
-  const plan = await s.approve();
+  const plan = await s.plan();
   expect(plan.redacted_preview.trim()).toBe("雪  [REDACTED PRIVATE EXCERPT]  [REDACTED SECRET]");
   s.onSend = (url, n) => reply(url, n === 1 ? "[PRIVATE]omitted[/PRIVATE]" : "Clear opening. [PRIVATE]omitted[/PRIVATE]");
   const result = await s.send();
@@ -603,7 +416,7 @@ test("mixed public text survives redaction but a reply made of nested omission l
 }, `雪 [PRIVATE]REDACTED[/PRIVATE] ${ENV.OPENAI_API_KEY}`));
 
 test("private text spanning a literal redaction label is still scrubbed", () => scenario(async (s) => {
-  const plan = await s.approve();
+  const plan = await s.plan();
   expect(plan.redacted_preview).not.toContain("synthetic");
   s.onSend = (url) => reply(url, "Good. synthetic [REDACTED] phrase");
   const result = await s.send();
@@ -658,7 +471,7 @@ for (const [provider, complete, interrupted] of [
       await scenario(async (s) => {
         s.opts.roster = { models: { sample: { provider, label: "Sample" } }, panel: ["sample"] };
         s.opts.env = { ...ENV, XAI_API_KEY: "sample-xai-value" };
-        await s.approve("--models", "sample");
+        await s.plan("--models", "sample");
         s.onSend = () => Response.json(data);
         const result = await s.send();
         const ok = data === complete;
@@ -680,7 +493,7 @@ for (const [provider, complete, interrupted] of [
 test("an unfinished response vetoes plausible text even when its message completed", async () => {
   for (const status of ["failed", "cancelled", "incomplete", "in_progress"]) {
     await scenario(async (s) => {
-      await s.approve("--models", "o-1");
+      await s.plan("--models", "o-1");
       s.onSend = () => Response.json({ status, output: [{ type: "message", status: "completed",
         content: [{ type: "output_text", text: "Plausible but partial." }] }] });
       const result = await s.send();
@@ -696,7 +509,7 @@ test("an unfinished response vetoes plausible text even when its message complet
 test("one unfinished message vetoes its whole reviewer, not another lab's completed review", async () => {
   for (const status of ["failed", "cancelled", "incomplete"]) {
     await scenario(async (s) => {
-      await s.approve();
+      await s.plan();
       s.onSend = (url, n) => n === 2 ? reply(url) : Response.json({ status: "completed", output: [
         { type: "message", status: "completed", content: [{ type: "output_text", text: "Partial text." }] },
         { type: "message", status, content: [{ type: "output_text", text: "Plausible ending." }] },
@@ -713,7 +526,7 @@ test("one unfinished message vetoes its whole reviewer, not another lab's comple
 test("completed, refused and token-limited responses keep their distinct outcomes", async () => {
   for (const [reason, code] of [["content_filter", "E_REFUSED"], ["max_output_tokens", "E_TRUNCATED"], [null, undefined]]) {
     await scenario(async (s) => {
-      await s.approve("--models", "o-1");
+      await s.plan("--models", "o-1");
       const status = reason ? "incomplete" : "completed";
       s.onSend = () => Response.json({ status, incomplete_details: reason && { reason },
         output: [{ type: "message", status, content: [{ type: "output_text", text: "An observation." }] }] });
@@ -726,9 +539,9 @@ test("completed, refused and token-limited responses keep their distinct outcome
 });
 
 test("only usable review text counts: malformed parts and fully scrubbed replies save no file", async () => {
-  for (const text of [{ problem: "not text" }, "See https://example.org/?token=example", "\u0001", "[PRIVATE]private reply[/PRIVATE]"]) {
+  for (const text of [{ problem: "not text" }, "\u0001", "[PRIVATE]private reply[/PRIVATE]"]) {
     await scenario(async (s) => {
-      await s.approve();
+      await s.plan();
       s.onSend = (url) => reply(url, text);
       const result = await s.send();
       expect(result.data.reviews.map((r) => r.ok)).toEqual([false, false]);
@@ -739,76 +552,10 @@ test("only usable review text counts: malformed parts and fully scrubbed replies
   }
 });
 
-test("an approval expiring during a live check never reaches the transport", async () => {
-  let time = clock + 1799999, checks = 0, calls = 0;
-  const consent = receipt(planReview("draft", base));
-  const result = await runReview("draft", {
-    ...base, consent, now: () => time,
-    checkConsent: () => { if (++checks === 2) time += 2; return true; },
-    fetchImpl: async (url) => { calls++; return reply(url); },
-  });
-  expect(calls).toBe(0);
-  expect(result.code).toBe("E_CONSENT_EXPIRED");
-});
-
-test("receipt replacement, deletion and revocation latch before the next POST and before saving", async () => {
-  for (const action of ["replace", "delete", "revoke", "malformed", "late"]) {
-    await scenario(async (s) => {
-      await s.approve();
-      const r = JSON.parse(s.read(s.path));
-      s.onSend = (url, n) => {
-        if (n === (action === "late" ? 2 : 1)) {
-          if (action === "delete") unlinkSync(s.path);
-          else if (action === "replace") writeFileSync(s.path, JSON.stringify({ ...r, consent_id: "different" }));
-          else if (action === "malformed") writeFileSync(s.path, "{");
-          else writeFileSync(s.path, JSON.stringify({ ...r, status: "revoked", revoked_at: r.approved_at }));
-        }
-        return reply(url, "withdrawn output");
-      };
-      const result = await s.send();
-      expect(result.code).toBe(1);
-      expect(result.data).toMatchObject({ ok: false, code: "E_CONSENT_REVOKED" });
-      expect(result.data.reviews[0]).toMatchObject({ attempts: 1, side_effects: "sent" });
-      if (action !== "late") expect(result.data.reviews[1]).toMatchObject({ attempts: 0, side_effects: "withheld" });
-      expect(s.calls.length).toBe(action === "late" ? 2 : 1);
-      expect(result.stdout).not.toContain("withdrawn output");
-      expect(existsSync(s.out)).toBe(false);
-    });
-  }
-});
-
-test("consent gates retries; expiry alone does not discard completed reviews", async () => {
-  for (const action of ["delete", "expire", "slow", "ok"]) {
-    await scenario(async (s) => {
-      let time = clock;
-      s.opts.now = () => time;
-      await s.approve();
-      s.onSend = (url, n) => {
-        if (n === 2) {
-          if (action === "delete") unlinkSync(s.path);
-          if (action === "expire" || action === "slow") time = clock + 1800000;
-          if (action !== "slow") return new Response(null, { status: 503 });
-        }
-        return reply(url);
-      };
-      const result = await s.send();
-      expect(s.calls.length).toBe(action === "ok" ? 3 : 2);
-      if (action === "ok") expect(s.calls[2]).toEqual(s.calls[1]);
-      if (action === "ok" || action === "slow") expect(result.code).toBe(0);
-      else {
-        expect(result.code).toBe(1);
-        expect(result.data.code).toBe(action === "delete" ? "E_CONSENT_REVOKED" : "E_CONSENT_EXPIRED");
-        expect(result.data.attempts).toBe(2);
-        expect(existsSync(s.out)).toBe(false);
-      }
-    });
-  }
-});
-
 test("ambiguous outcomes are never retried and safe transient statuses allow one retry", async () => {
   for (const status of [408, 409, 500, 502, 504, "timeout", "redirect", 429, 503, 529]) {
     await scenario(async (s) => {
-      await s.approve("--models", "o-1");
+      await s.plan("--models", "o-1");
       s.onSend = () => {
         if (status === "timeout") throw new DOMException("timed out", "TimeoutError");
         if (status === "redirect") throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
@@ -825,17 +572,13 @@ test("ambiguous outcomes are never retried and safe transient statuses allow one
   }
 });
 
-test("a single-seat retry requires a new live read and aborted fetch or JSON work cannot publish", async () => {
-  for (const stage of ["retry", "fetch", "json"]) {
+test("aborted fetch or JSON work never saves a review", async () => {
+  for (const stage of ["fetch", "json"]) {
     await scenario(async (s) => {
-      await s.approve("--models", "o-1");
+      await s.plan("--models", "o-1");
       const control = new AbortController();
       s.opts.signal = control.signal;
       s.onSend = (url) => {
-        if (stage === "retry") {
-          unlinkSync(s.path);
-          return new Response(null, { status: 503 });
-        }
         if (stage === "fetch") {
           control.abort();
           return reply(url);
@@ -845,51 +588,39 @@ test("a single-seat retry requires a new live read and aborted fetch or JSON wor
       const result = await s.send();
       expect(s.calls).toHaveLength(1);
       expect(result.code).toBe(1);
-      expect(result.data.code).toBe("E_CONSENT_REVOKED");
-      expect(result.data.reviews[0]).toMatchObject({ revoked: true, revoked_in_flight: stage !== "retry", attempts: 1 });
+      expect(result.data.reviews[0]).toMatchObject({ ok: false, attempts: 1, side_effects: "unknown" });
       expect(existsSync(s.out)).toBe(false);
     });
   }
 });
 
-test("the exported API observes a deleted file even when a caller has a valid snapshot", async () => {
-  await withConsent("draft", { ...base, models: ["o-1"] }, async (opts, consent) => {
-    const calls = [];
-    const fetchImpl = async (url) => {
-      calls.push(url);
-      unlinkSync(opts.consentPath);
-      return new Response(null, { status: 503 });
-    };
-    const result = await runReview("draft", { ...opts, fetchImpl });
-    expect(result.code).toBe("E_CONSENT_REVOKED");
-    expect(calls).toHaveLength(1);
-    for (const checkConsent of [() => false, () => { throw new Error("not available"); }]) {
-      const checked = await runReview("draft", { ...base, now: () => clock, consent, checkConsent, fetchImpl });
-      expect(checked.code).toBe("E_CONSENT_REVOKED");
-    }
-    expect(calls).toHaveLength(1);
-  });
+test("a run aborted before its first call sends nothing and says so", async () => {
+  let calls = 0;
+  const result = await runReview("draft", { ...base, signal: AbortSignal.abort(), fetchImpl: async (url) => { calls++; return reply(url); } });
+  expect(calls).toBe(0);
+  expect(result).toMatchObject({ ok: false, attempts: 0 });
+  expect(result.reviews.map((r) => r.side_effects)).toEqual(["none", "none"]);
 });
 
 test("the model roster cannot redirect an already prepared second request", () => scenario(async (s) => {
   s.opts.roster = structuredClone(ROSTER);
-  const plan = await s.approve();
+  const plan = await s.plan();
   s.onSend = (url) => {
     s.opts.roster.models["a-1"].provider = "google";
     return reply(url);
   };
   expect((await s.send()).code).toBe(0);
-  expect(s.calls.map((c) => c.url)).toEqual(plan.components.recipients.map((r) => r.endpoint_url));
+  expect(s.calls.map((c) => c.url)).toEqual(plan.reviewers.map((r) => r.endpoint_url));
 }));
 
 test("a directory link with trailing separators is refused before chmod, writing or sending", () => scenario(async (s) => {
-  await s.approve();
+  await s.plan();
   const target = join(s.root, "empty");
   mkdirSync(target);
   chmodSync(target, 0o755);
   symlinkSync(target, s.out);
   for (const suffix of ["/", "///", "/.", ""]) {
-    const result = await s.cli(s.file, "--consent", s.path, "--out", s.out + suffix);
+    const result = await s.cli(s.file, "--out", s.out + suffix);
     expect(result.stderr).toContain("E_OUT_SYMLINK_OR_LOCKED");
     expect(s.calls).toHaveLength(0);
     expect(statSync(target).mode & 0o777).toBe(0o755);
@@ -898,12 +629,12 @@ test("a directory link with trailing separators is refused before chmod, writing
 }));
 
 test("a linked ancestor is refused even before creating missing descendants", () => scenario(async (s) => {
-  await s.approve();
+  await s.plan();
   const target = join(s.root, "empty");
   mkdirSync(target);
   symlinkSync(target, s.out);
   for (const suffix of ["/new/review/", "/../other"]) {
-    const result = await s.cli(s.file, "--consent", s.path, "--out", s.out + suffix);
+    const result = await s.cli(s.file, "--out", s.out + suffix);
     expect(result.code).toBe(2);
     expect(s.calls).toHaveLength(0);
     expect(readdirSync(target)).toEqual([]);
@@ -911,10 +642,10 @@ test("a linked ancestor is refused even before creating missing descendants", ()
   }
 }));
 
-test("a fresh nested output with a trailing slash still saves the approved review", () => scenario(async (s) => {
-  await s.approve();
+test("a fresh nested output with a trailing slash still saves the review", () => scenario(async (s) => {
+  await s.plan();
   const out = join(s.out, "fresh");
-  expect((await s.cli(s.file, "--consent", s.path, "--out", out + "/")).code).toBe(0);
+  expect((await s.cli(s.file, "--out", out + "/")).code).toBe(0);
   expect(s.calls).toHaveLength(2);
   expect(statSync(out).mode & 0o777).toBe(0o700);
   expect(readdirSync(out).sort()).toEqual(["1-o-1.md", "2-a-1.md", "summary.json"]);
@@ -923,7 +654,7 @@ test("a fresh nested output with a trailing slash still saves the approved revie
 test("symlinked output and a lost lock both fail without overwriting the other writer", async () => {
   for (const target of ["symlink", "lock"]) {
     await scenario(async (s) => {
-      await s.approve();
+      await s.plan();
       const lock = join(s.out, ".review-run.lock");
       const sentinel = join(s.root, "prior-lock");
       writeFileSync(sentinel, "belongs to another run");
@@ -960,7 +691,7 @@ describe("essay-review", () => {
 
   test("runs both reviewers and records a refusal separately", async () => {
     const ask = async (id) => (id === "o-1" ? { ok: true, model: id, text: "1. FACTUAL ERRORS: none" } : { ok: false, refused: true, model: id, reason: "declined" });
-    const r = await approvedRun("draft", { env: ENV, roster: ROSTER, ask });
+    const r = await runReview("draft", { env: ENV, roster: ROSTER, ask });
     expect(r.ok).toBe(true);
     expect(r.single_model).toBe(true);
     expect(r.reviews[1]).toMatchObject({ model: "a-1", ok: false, refused: true, error: "declined" });
@@ -974,7 +705,7 @@ describe("essay-review", () => {
 
   test("a thrown provider error is recorded, not fatal", async () => {
     const ask = async (id) => { if (id === "a-1") throw new Error("boom"); return { ok: true, text: "ok" }; };
-    const r = await approvedRun("draft", { env: ENV, roster: ROSTER, ask });
+    const r = await runReview("draft", { env: ENV, roster: ROSTER, ask });
     expect(r.reviews.map((x) => x.ok)).toEqual([true, false]);
     expect(r.reviews[1].error).toBe("boom");
   });
@@ -988,7 +719,7 @@ describe("essay-review", () => {
   test("explicit models run only when named, and must be in the roster", async () => {
     const seen = [];
     const ask = async (id) => { seen.push(id); return { ok: true, text: "ok" }; };
-    const r = await approvedRun("draft", { env: ENV, roster: ROSTER, ask, models: ["g-1"] });
+    const r = await runReview("draft", { env: ENV, roster: ROSTER, ask, models: ["g-1"] });
     expect(r.ok).toBe(true);
     expect(seen).toEqual(["g-1"]);
     expect((await runReview("draft", { env: ENV, roster: ROSTER, ask, models: ["nope"] })).error).toBe("not in the model roster: nope");
@@ -1005,7 +736,7 @@ describe("essay-review: cross-lab enforcement, planning and CLI safety", () => {
     const plan = planReview("draft", { env: ENV, roster: ROSTER });
     expect(plan.ok).toBe(true);
     expect(plan.reviewers.map((r) => r.provider)).toEqual(["openai", "anthropic"]);
-    const r = await approvedRun("draft", { env: ENV, roster: ROSTER, ask: async (id) => ({ ok: true, served: id + "-v1", text: "ok" }) });
+    const r = await runReview("draft", { env: ENV, roster: ROSTER, ask: async (id) => ({ ok: true, served: id + "-v1", text: "ok" }) });
     expect(r.reviews.map((x) => x.served)).toEqual(["o-1-v1", "a-1-v1"]);
     expect(parseCliArgs(["--out", "dir", "draft.md", "--plan"]).opts).toMatchObject({ file: "draft.md", out: "dir", plan: true });
     expect(parseCliArgs(["--models"]).error).toContain("requires a value");
@@ -1028,22 +759,18 @@ describe("essay-review: loop-2 hardening (empty draft, two-lab default, --out pr
     expect(prepareOutDir(fresh)).toMatchObject({ ok: false, code: 2 });
   });
 
-  test("loop-3 hardening: empty --models fails closed, blocks credential-bearing URLs before dispatch", async () => {
+  test("loop-3 hardening: empty --models fails closed, and diagnostics still hide credential-bearing URLs", async () => {
     const { parseCliArgs, planReview, findCredentialUrls } = await import("../../../skills/essay-review/scripts/review.mjs");
     expect(parseCliArgs(["draft.md", "--models", ""]).error).toContain("non-empty");
     expect(parseCliArgs(["draft.md", "--models", " , "]).error).toContain("non-empty");
     expect(planReview("draft", { env: ENV, roster: ROSTER, models: [] }).ok).toBe(false);
     expect(findCredentialUrls("See https://example.org/doc?assessment=4")).toEqual([]);
-    const cred = planReview("See https://example.org/doc?api_key=secret123", { env: ENV, roster: ROSTER });
-    expect(cred.ok).toBe(false);
-    expect(cred.error).toContain("credential-bearing URL");
-    // Review-fix: HTML entity &amp; and IPv6 bracket hosts with secret query params are blocked
-    const htmlCred = planReview('<a href="https://example.org/doc?a=1&amp;access_token=tok_html_99">link</a>', { env: ENV, roster: ROSTER });
-    expect(htmlCred.ok).toBe(false);
-    expect(htmlCred.error).toContain("credential-bearing URL");
-    const ipv6Cred = planReview("See https://[2001:db8::1]:8443/doc?access_token=tok_v6_99", { env: ENV, roster: ROSTER });
-    expect(ipv6Cred.ok).toBe(false);
-    expect(ipv6Cred.error).toContain("credential-bearing URL");
+    for (const url of ["https://example.org/doc?api_key=sample123", "https://example.org/doc?a=1&amp;access_token=sample99", "https://[2001:db8::1]:8443/doc?access_token=sample99"]) {
+      expect(findCredentialUrls("See " + url)).toHaveLength(1);
+      expect(planReview("See " + url, base).ok).toBe(true);
+      const failed = await runReview("draft", { ...base, ask: async () => ({ ok: false, error: "failed at " + url }) });
+      expect(JSON.stringify(failed)).not.toContain(url);
+    }
   });
 });
 
@@ -1061,7 +788,7 @@ describe("essay-review: complete vs interrupted review evidence (offline)", () =
         { status: 200, headers: { "content-type": "application/json" } },
       );
 
-    const complete = await approvedRun("Fictional complete draft.", {
+    const complete = await runReview("Fictional complete draft.", {
       env: ENV,
       roster: ROSTER,
       ask: (id, prompt, opts) => askModel(id, prompt, { ...opts, fetchImpl: okFetch(id), retries: 0 }),
@@ -1072,7 +799,7 @@ describe("essay-review: complete vs interrupted review evidence (offline)", () =
     expect(complete.reviews.map((r) => r.refused)).toEqual([false, false]);
     expect(complete.reviews.map((r) => r.served)).toEqual(["o-1-v1", "a-1-v1"]);
 
-    const partialTrunc = await approvedRun("Fictional draft with truncated second reviewer.", {
+    const partialTrunc = await runReview("Fictional draft with truncated second reviewer.", {
       env: ENV,
       roster: ROSTER,
       ask: (id, prompt, opts) => {
@@ -1097,7 +824,7 @@ describe("essay-review: complete vs interrupted review evidence (offline)", () =
     expect(partialTrunc.reviews[1]).toMatchObject({ model: "a-1", ok: false, refused: false });
     expect(partialTrunc.reviews[1].error).toContain("token limit");
 
-    const allInterrupted = await approvedRun("Fictional draft where both providers fail.", {
+    const allInterrupted = await runReview("Fictional draft where both providers fail.", {
       env: ENV,
       roster: ROSTER,
       ask: (id, prompt, opts) => {
@@ -1153,7 +880,7 @@ describe("essay-review: complete vs interrupted review evidence (offline)", () =
 });
 
 describe("essay-review: metadata sanitizer isolation and linear-time redaction", () => {
-  test("draft echoes do not break bundled model selection, default --out, --recorded-by, or numbered lists", async () => {
+  test("draft echoes do not break bundled model selection, default --out, or numbered lists", async () => {
     const { planReview, runReview } = await import("../../../skills/essay-review/scripts/review.mjs");
     for (const draft of [
       "Public thesis with [PRIVATE]5[/PRIVATE] redacted.",
@@ -1173,7 +900,7 @@ describe("essay-review: metadata sanitizer isolation and linear-time redaction",
     expect(numberedPlan.redacted_preview).toContain("1. First argument.");
     expect(numberedPlan.redacted_preview).toContain("2. Second argument.");
     expect(numberedPlan.redacted_preview).not.toContain("Project-Alpha");
-    const numberedRun = await approvedRun(numberedDraft, {
+    const numberedRun = await runReview(numberedDraft, {
       env: ENV,
       roster: ROSTER,
       ask: async (id) => ({ ok: true, served: id, text: "1. FACTUAL ERRORS: none\n2. WEAK ARGUMENTS: Project-Alpha detail." }),
@@ -1189,18 +916,10 @@ describe("essay-review: metadata sanitizer isolation and linear-time redaction",
       const prevCwd = process.cwd();
       process.chdir(s.root);
       try {
-        const planned = await s.cli(s.file, "--plan", "--plan-out", s.planFile);
-        expect(planned.code).toBe(0);
-        const prefix = planned.data.approval_digest.slice(7, 15);
-        const badBy = await s.cli(s.file, "--record-consent", s.path, "--plan-in", s.planFile, "--confirm-digest", prefix, "--recorded-by", ENV.OPENAI_API_KEY);
-        expect(badBy.code).toBe(2);
-        expect(badBy.stderr).toContain("E_CONSENT_INVALID");
-        const rec = await s.cli(s.file, "--record-consent", s.path, "--plan-in", s.planFile, "--confirm-digest", prefix, "--recorded-by", "writer");
-        expect(rec.code).toBe(0);
-        const badOut = await s.cli(s.file, "--consent", s.path, "--out", ENV.OPENAI_API_KEY);
+        const badOut = await s.cli(s.file, "--out", ENV.OPENAI_API_KEY);
         expect(badOut.code).toBe(2);
         expect(badOut.stderr).toContain("E_OUT_SYMLINK_OR_LOCKED");
-        const shipped = await s.cli(s.file, "--consent", s.path);
+        const shipped = await s.cli(s.file);
         expect(shipped.code).toBe(0);
         expect(shipped.data.ok).toBe(true);
         expect(existsSync(join(s.root, "review", "summary.json"))).toBe(true);
@@ -1209,7 +928,7 @@ describe("essay-review: metadata sanitizer isolation and linear-time redaction",
       }
     }, cliDraft);
 
-    const exactServed = await approvedRun("Public draft [PRIVATE]5[/PRIVATE].", {
+    const exactServed = await runReview("Public draft [PRIVATE]5[/PRIVATE].", {
       env: ENV,
       ask: async (id) => ({ ok: true, served: id, text: "1. FACTUAL ERRORS: clear prose." }),
     });

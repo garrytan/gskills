@@ -6,10 +6,12 @@ gskills gives AI coding and personal agents 183 tested `SKILL.md` workflows (PDF
 
 **Prerequisites:** Git, [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11+ (Node.js 22+ or Bun to embed `@gskills/core`), and at least one supported harness on `PATH` (`claude`, `codex`, `hermes`, `gemini`, `grok`, initialized `muse`, or `pi` via `--harness pi`). Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.849.0+ for the 45 brain-required skills. No API keys are needed for standalone install or offline routing.
 
+**Before you install:** on Claude Code 2.1.332+ and Codex 0.172.0+, the default level makes your agent ask you before it uses any of the [MCP tools that send, spend, delete or publish](docs/guarded-tools.md). In runs with nobody there to answer, such as `claude -p` or `codex exec`, those calls are refused and the run still exits 0. Add `--level 1` to install without this ([The guard](docs/guard.md)).
+
 Clone and install into every supported harness found on `PATH`:
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 Without GBrain, this installs 113 default standalone skills (leaving 25 opt-in-only skills off unless selected) and builds a local offline index. The installer writes `gskills` to `~/.bun/bin` (add it to `PATH` if prompted) and registers a 6-hour background sync schedule unless you pass `--no-schedule` ([Automatic sync](docs/sync.md)). In Codex, approve new hooks via `/hooks` before starting a session. Pass `--harness <name>` to target one harness, `--set <name>` to narrow a standalone install, or `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` for a pinned release ([Install and upgrade](docs/install.md)).
@@ -108,7 +110,7 @@ With every set installed, requests for the optional sets' own skills got the rig
 
 This public repository starts at `v1.0.0` as a single clean export from a private development repository; pre-export hashes (`c3b76aa`, `b4da61e`, `4301af5`) in [bench/](bench/README.md) and [cases/](cases/README.md) are archived provenance labels rather than commits in this repository.
 
-- **Reproducible here:** `bun bench/recount.ts` reproduces every routing table above from [bench/results/](bench/results/), `node tools/cases/recount-phase1.mjs --check` verifies Phase 1 receipts in [cases/phase1-results/](cases/phase1-results/), and [bench/README.md](bench/README.md#run-it) explains running fresh measurements.
+- **Reproducible here:** `bun bench/recount.ts` reproduces every routing table above from [bench/results/](bench/results/) (the install command leaves that folder out; run `git sparse-checkout disable` first), `node tools/cases/recount-phase1.mjs --check` verifies Phase 1 receipts in [cases/phase1-results/](cases/phase1-results/), and [bench/README.md](bench/README.md#run-it) explains running fresh measurements.
 - **Not in this export:** pre-export commits, 60 pre-launch removed rows ([amendment 21](bench/PREREG.md#amendment-21-2026-11-28)), and sealed evaluation sets.
 - **Paid linked-GBrain picker checkpoint:** a separate archived checkpoint on linked GBrain `0.60.794.0` using the optional paid model picker passed both the 70% and 20% bars across all four setups ([checkpoint-794-picker](bench/results/checkpoint-794-picker/summary.md), [checkpoint-794-picker-all-sets](bench/results/checkpoint-794-picker-all-sets/summary.md), [amendment 22](bench/PREREG.md#amendment-22-2026-12-02)); that measured the paid linked picker, not the free offline standalone default.
 

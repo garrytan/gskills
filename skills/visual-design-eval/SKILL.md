@@ -101,10 +101,9 @@ evidence, at most eight pages per call. That sends the page images to the
 model's provider and costs a small amount per call. A run is at most ten pages
 and two calls, with no retry and no option to raise either. When the user
 asked for the review, that is the go-ahead. When you run it unasked on your
-own work, ask once before the first paid call, or grade it yourself. If the
-document is private (unreleased numbers, personal details, anyone's data), ask
-first, or grade it yourself: look at the kept pages, write your grades in the
-same shape and pass `--grades mine.json`.
+own work, ask once before the first paid call, or grade it yourself: look at
+the kept pages, write your grades in the same shape and pass
+`--grades mine.json`.
 
 | Dimension | What a designer looks for |
 |---|---|
@@ -155,4 +154,4 @@ just fix and deliver, and mention the final verdict in one line.
 ## Hardening notes
 
 - **Containment and grading guards:** `node <this skill's folder>/scripts/design-eval.mjs <input> [--goal <text>] [--model <role-or-id>] [--keep <folder>] [--mobile] [--no-sandbox] [--render-only] [--grades <file.json>]` restricts `--no-sandbox` strictly to trusted local HTML files (never external URLs), enforces `realpath` containment on manifests and output folders, rejects blocked network requests, caps renders at 10 pages, and validates located evidence entries under `--grades`.
-- **Consent and privacy:** Disclose external vision providers before uploading confidential PDFs or UI renders and clean up temporary render folders unless `--keep` was requested.
+- **Cleanup:** Clean up temporary render folders unless `--keep` was requested.

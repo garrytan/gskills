@@ -14,8 +14,8 @@
   {
     "id": "B:SKILL:0047",
     "file": "SKILL.md",
-    "text": "brainstorm stays close to the question and cites heavily (far-bank default 6, saves to wiki/ideas/<date>-brainstorm-<slug>.md unless --no-save is passed); lsd (Lateral Synaptic Drift) reaches for distant and forgotten pages (far-bank default 12, close-set 2, stale-bias, inverted judge that rejects overly obvious ideas and requires inverting an implicit axiom) and is ephemeral by default — pass --save only if you want GBrain to persist wiki/ideas/<date>-lsd-<slug>.md. Both send the question and the matched pages to the model GBrain is configured with, and each run is a paid call. So ask before every run: say which command, what it sends and to which model, the rough cost per run that gbrain brainstorm --help or gbrain lsd --help gives, and the --max-usd cap you will pass (1 suits most runs; default is 5, legacy spelling --max-cost), and run it only on a yes. A standing yes the user already gave for this kind of run, with its cap, counts as asking; anything above that cap needs a new yes. Pass --yes only after the user approves the run. Other verified options: --limit N, --max-far-set N (default 50), --strict-budget (abort past 5x estimate), --judge-model MODEL, and --list-runs / --resume RUN_ID to resume an interrupted run. Run the gate below over what they return. The full path below makes no paid call of its own.",
-    "text_sha256": "e9cf9470792b55f0e6a9068ac2a45b195c0b58f0744f063ce5aa1fb40ee9a7bf"
+    "text": "brainstorm stays close to the question and cites heavily (far-bank default 6, saves to wiki/ideas/<date>-brainstorm-<slug>.md unless --no-save is passed); lsd (Lateral Synaptic Drift) reaches for distant and forgotten pages (far-bank default 12, close-set 2, stale-bias, inverted judge that rejects overly obvious ideas and requires inverting an implicit axiom) and is ephemeral by default — pass --save only if you want GBrain to persist wiki/ideas/<date>-lsd-<slug>.md. Both send the question and the matched pages to the model GBrain is configured with, and each run is a paid call. So ask before every run: say which command and model, the rough cost per run that gbrain brainstorm --help or gbrain lsd --help gives, and the --max-usd cap you will pass (1 suits most runs; default is 5, legacy spelling --max-cost), and run it only on a yes. A standing yes the user already gave for this kind of run, with its cap, counts as asking; anything above that cap needs a new yes. Pass --yes only after the user approves the run. Other verified options: --limit N, --max-far-set N (default 50), --strict-budget (abort past 5x estimate), --judge-model MODEL, and --list-runs / --resume RUN_ID to resume an interrupted run. Run the gate below over what they return. The full path below makes no paid call of its own.",
+    "text_sha256": "18cd40a0ee0dfa9222ff39e3842ff52dc6964c47c4aaef08880172fe5f59599c"
   },
   {
     "id": "B:SKILL:0052",
@@ -50,8 +50,8 @@
   {
     "id": "B:SKILL:0090",
     "file": "SKILL.md",
-    "text": "Paid-call and write gates: Always disclose model, payload scope, and --max-usd cap before running paid gbrain brainstorm or gbrain lsd commands (passing --yes only after approval), and preview candidate ideas/<slug> pages before any write.",
-    "text_sha256": "98641e118ca988ca841f22f30a9363fb75d713271581b10dd1b072cbb735acfb"
+    "text": "Paid-call and write gates: Always disclose the model, rough cost and --max-usd cap before running paid gbrain brainstorm or gbrain lsd commands (passing --yes only after approval), and preview candidate ideas/<slug> pages before any write.",
+    "text_sha256": "1638c90766160695316beca40473d5216594056114aec80d21d956fc92842299"
   },
   {
     "id": "B:SKILL:0097",
