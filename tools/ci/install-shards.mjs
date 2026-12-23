@@ -19,7 +19,7 @@ export const DEFAULT_SECONDS = 100;
 // in install workflow run 47432312521. Only the ratios matter.
 export const SECONDS = {
   "test/install/mine-install.test.mjs": 796,
-  "test/install/resume.test.mjs": 659,
+  "test/install/run-again.test.mjs": 659,
   "test/install/install.test.mjs": 525,
   "test/install/plugin-edit.test.mjs": 417,
   "test/install/guard.test.mjs": 408,
@@ -53,14 +53,10 @@ export const SECONDS = {
   "test/install/reconcile-status.test.mjs": 15,
   "test/install/propose.test.mjs": 15,
   "test/install/outbound-firewall.test.mjs": 5,
-  "test/install/journal-state-machine.test.mjs": 3,
-  "test/install/catalog-rollback.test.mjs": 3,
-  "test/install/openclaw-plugin-rollback.test.mjs": 2,
+  "test/install/openclaw-plugin-ownership.test.mjs": 2,
   "test/install/guard-check-run.test.mjs": 1,
   "test/install/hook.test.mjs": 1,
   "test/install/pin-lines.test.mjs": 1,
-  "test/install/rollback.test.mjs": 1,
-  "test/install/rollback-options.test.mjs": 1,
 };
 
 export const TEST_FILE = /[._](test|spec)\.[cm]?[jt]sx?$/;

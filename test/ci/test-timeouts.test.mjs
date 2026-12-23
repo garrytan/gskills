@@ -273,7 +273,6 @@ describe("subprocess test timeout coverage", () => {
     expect(checkedSubprocess).toContain("test/install/load-check.test.mjs");
     expect(checkedSubprocess).toContain("test/install/hook.test.mjs");
     expect(checkedSubprocess).toContain("test/install/harnesses.test.mjs");
-    expect(checkedSubprocess).toContain("test/install/rollback-options.test.mjs");
     expect(checkedSubprocess).toContain("test/ci/install-plan.test.mjs");
     expect(checkedSubprocess).toContain("test/ci/install-shards.test.mjs");
     expect(checkedSubprocess).toContain("test/skills/composable-evals-parity.test.mjs");

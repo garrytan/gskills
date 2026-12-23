@@ -208,8 +208,8 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
     expect(JSON.parse(docOk.stdout).doctor.status).toBe('ok');
   });
 
-  test('CAS rollback preserves concurrent user edits to settings.json while removing gskills hooks and include_dir_added', () => {
-    const root = testDir('t18-gemini-cas-rollback');
+  test('uninstall preserves user edits to settings.json while removing gskills hooks and include_dir_added', () => {
+    const root = testDir('t18-gemini-cas-uninstall');
     const src = makeStandaloneSource(root, 'skills-v1');
     const bin = makeGeminiBin(root, '0.68.0');
     const gemHome = path.join(root, 'gem-cas');
@@ -229,8 +229,8 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
     s.userConcurrentSetting = 'keep-me';
     writeJson(path.join(gemHome, '.gemini', 'settings.json'), s);
 
-    const rb = install(src, ['--rollback'], env);
-    expect(rb.status).toBe(0);
+    const rb = gskills(['uninstall', '--harness', 'gemini', '--yes'], env);
+    expect(rb.status, rb.out).toBe(0);
     const afterRb = readJson(path.join(gemHome, '.gemini', 'settings.json'));
     expect(afterRb.theme).toBe('dark');
     expect(afterRb.userConcurrentSetting).toBe('keep-me');
@@ -410,7 +410,7 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
 
   });
 
-  test('regression: --config-plan preserves active record, literal includeDir removal keeps user symlink alias, surgical reinstall rollback preserves prior hooks, and installedRoots uses recorded gemini_home', () => {
+  test('regression: --config-plan preserves active record, literal includeDir removal keeps user symlink alias, a reinstall keeps settings edits, and installedRoots uses recorded gemini_home', () => {
     const root = testDir('t18-gemini-regressions');
     const src = makeStandaloneSource(root);
     const gemA = path.join(root, 'gem-a');
@@ -440,15 +440,15 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
     const { roots } = installedRoots(env);
     expect(roots.some((r) => r.harness === 'gemini' && path.resolve(r.dir) === path.resolve(path.join(gemA, '.gemini', 'skills')))).toBe(true);
 
-    // 4. Surgical rollback after reinstall + concurrent settings edit preserves both user edit and prior hooks/includeDir
+    // 4. A reinstall over an edited settings file keeps the edit, and the hooks and includeDir
     const reIns = install(src, ['--harness', 'gemini', '--gemini-home', gemA, '--standalone', '--yes', '--no-schedule'], env);
     expect(reIns.status).toBe(0);
     const sfA = path.join(gemA, '.gemini', 'settings.json');
     const docAfterRe = readJson(sfA);
     docAfterRe.userPref = 'keep-me';
     writeJson(sfA, docAfterRe);
-    const rbRe = install(src, ['--rollback'], env);
-    expect(rbRe.status, rbRe.stderr + '\n' + rbRe.stdout).toBe(0);
+    const rbRe = install(src, ['--harness', 'gemini', '--gemini-home', gemA, '--standalone', '--yes', '--no-schedule'], env);
+    expect(rbRe.status, rbRe.out).toBe(0);
     const docAfterRb = readJson(sfA);
     expect(docAfterRb.userPref).toBe('keep-me');
     expect(inspectGeminiHealth(gskillsPaths({ ...env, GEMINI_CLI_HOME: gemA }), readJson(paths.state).harnesses.gemini).wired).toBe(true);

@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { bun, configSnapshot, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource, readJson, run, snapshot, testDir } from './helpers.mjs';
+import { bun, install, jsonError, makeLinkedEnv as makeEnv, makeSource, readJson, run, snapshot, testDir } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
 
@@ -123,31 +123,6 @@ for (const h of ['claude-code', 'codex']) {
       expect(fs.lstatSync(mine).isSymbolicLink()).toBe(true);
       expect(runScript(copies(h, env).gskills, env).about).toBe('Linked roster two.');
       expect(runScript(copies(h, env).plugin, env).about).toBe('Linked roster two.');
-    });
-
-    test('rollback removes the helpers and roster the install added, and restores the earlier ones after an upgrade', () => {
-      const root = testDir(h + '-librb');
-      const env = makeEnv(root);
-      expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
-      const empty = configSnapshot(env);
-      expect(install(makeSource(root, 'skills-v1', EXTRA), ['--yes', '--harness', h], env).status).toBe(0);
-      const first = configSnapshot(env);
-      expect(Object.keys(first)).toContain('.gskills/lib/env.mjs');
-      expect(Object.keys(first)).toContain('.gskills/config/models.json');
-      const undo = gskills(['rollback'], env);
-      expect(undo.status, undo.out).toBe(0);
-      expect(configSnapshot(env)).toEqual(empty);
-      expect(fs.existsSync(path.join(env.HOME, '.gskills', 'lib'))).toBe(false);
-      expect(fs.existsSync(path.join(env.HOME, '.gskills', 'config'))).toBe(false);
-
-      expect(install(makeSource(root, 'skills-v1', EXTRA), ['--yes', '--harness', h], env).status).toBe(0);
-      const second = configSnapshot(env);
-      expect(install(sourceWithRoster(root, 'up', 'A newer roster.'), ['--harness', h], env).status).toBe(0);
-      expect(runScript(copies(h, env).gskills, env).about).toBe('A newer roster.');
-      const back = gskills(['rollback'], env);
-      expect(back.status, back.out).toBe(0);
-      expect(configSnapshot(env)).toEqual(second);
-      expect(runScript(copies(h, env).gskills, env).about).toBe(UPSTREAM.about);
     });
   });
 }

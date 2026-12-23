@@ -23,4 +23,4 @@ The [catalog](catalog.md) lists every skill in every set. Each set's skills and 
 
 ## Your edits are safe
 
-Removing a set never deletes a skill you edited without asking: it stops and asks, even when that edit is saved in your history. Before they change anything, `gskills add` and `gskills remove` save your own skills with `gskills mine` (see [Your own skills](install.md#your-own-skills)). With no terminal to ask in, it changes nothing and tells you to choose: `--keep-mine` keeps your edited copy and `--take-upstream` lets it go. `gskills rollback` undoes the last install, add or remove.
+Removing a set never deletes a skill you edited without asking: it stops and asks, even when that edit is saved in your history. Before they change anything, `gskills add` and `gskills remove` save your own skills with `gskills mine` (see [Your own skills](install.md#your-own-skills)). With no terminal to ask in, it changes nothing and tells you to choose: `--keep-mine` keeps your edited copy and `--take-upstream` lets it go. To undo an add or a remove, run the other one.

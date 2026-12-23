@@ -93,11 +93,6 @@ for (const h of ['claude-code', 'codex']) {
       expect(resolverFinds(h, env, 'fixture-extra-two')).toBe(false);
       expect(fs.readFileSync(mine, 'utf8')).toContain('My own note.');
       expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).sets).toEqual(['default']);
-
-      const back = gskills(['rollback'], env);
-      expect(back.status, back.out).toBe(0);
-      expect(visible(h, env)).toEqual([...V1, 'fixture-extra-one', 'fixture-extra-three', 'fixture-extra-two'].sort());
-      expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).sets).toEqual(['default', 'reading']);
     });
 
     test('--all installs every set and keeps doing so on upgrade; unknown or default sets are refused', () => {
@@ -191,19 +186,6 @@ describe('set changes after a plain install', () => {
     expect(fs.existsSync(lock)).toBe(false);
   });
 
-  test('--resume finishes an interrupted add with the set it was adding', () => {
-    const root = testDir('sets-resume');
-    const env = makeEnv(root);
-    const v1 = source(root, 'v1', { reading: ['fixture-extra-one'] });
-    expect(install(v1, ['--yes', '--harness', h], env).status).toBe(0);
-    const j = readJson(home(env, 'install-journal.json'));
-    fs.writeFileSync(home(env, 'install-journal.json'), JSON.stringify({ ...j, id: j.id + '-add', status: 'failed', failed_step: 'skills', argv: ['--set', 'reading', '--harness', h], steps: ['gbrain-brain', 'runtime'], touched: [] }));
-    const r = install(v1, ['--resume'], env);
-    expect(r.status, r.out).toBe(0);
-    expect(visible(h, env)).toContain('fixture-extra-one');
-    expect(readJson(home(env, 'state.json')).sets).toEqual(['default', 'reading']);
-  });
-
   test('a set skill whose file was swapped for a link counts as edited, so remove asks first', () => {
     const root = testDir('sets-link');
     const env = makeEnv(root);
@@ -240,33 +222,15 @@ describe('set changes keep their scope across later commands', () => {
     expect(visible(h, env)).toEqual([...V1, 'fixture-extra-one', 'fixture-other-one'].sort());
   });
 
-  test('--resume of an interrupted remove keeps its --take-upstream to the set being removed', () => {
-    const root = testDir('sets-resume-scope');
-    const env = makeEnv(root);
-    const v1 = source(root, 'v1', { reading: ['fixture-extra-one'] });
-    expect(install(v1, ['--yes', '--harness', h, '--set', 'reading'], env).status).toBe(0);
-    const other = home(env, 'skills', V1[0], 'SKILL.md');
-    fs.appendFileSync(other, '\nMy note on a default skill.\n');
-    const j = readJson(home(env, 'install-journal.json'));
-    fs.writeFileSync(home(env, 'install-journal.json'), JSON.stringify({ ...j, id: j.id + '-remove', status: 'failed', failed_step: 'skills', argv: ['--remove-set', 'reading', '--harness', h, '--take-upstream'], from_installed: true, steps: ['gbrain-brain', 'runtime'], touched: [] }));
-    const r = install(v1, ['--resume'], env);
-    expect(r.status, r.out).toBe(0);
-    expect(visible(h, env)).toEqual(V1);
-    expect(fs.readFileSync(other, 'utf8')).toContain('My note on a default skill.');
-  });
-
-  test('gskills rollback and level wait for a running install', () => {
+  test('gskills level waits for a running install', () => {
     const root = testDir('sets-lock-cli');
     const env = makeEnv(root);
     const v1 = source(root, 'v1', { reading: ['fixture-extra-one'] });
     expect(install(v1, ['--yes', '--harness', h], env).status).toBe(0);
     fs.writeFileSync(home(env, 'install.lock'), process.pid + '\n');
-    for (const args of [['rollback', '--json'], ['level', '1', '--json']]) {
-      const r = gskills(args, env);
-      expect(r.status, r.out).toBe(2);
-      expect(jsonError(r).message).toContain('Another gskills command');
-    }
-    expect(readJson(home(env, 'install-journal.json')).status).toBe('complete');
+    const r = gskills(['level', '1', '--json'], env);
+    expect(r.status, r.out).toBe(2);
+    expect(jsonError(r).message).toContain('Another gskills command');
   });
 });
 
