@@ -55,6 +55,48 @@ describe('an install killed part way through each step', () => {
   });
 });
 
+test('finishing a killed install stops on an edit made in the copy Claude Code loads after the kill, and keeps an edit made before it', () => {
+  const dir = testDir('resume-edit');
+  const env = makeEnv(dir);
+  expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
+  expect(install(makeSource(dir, 'skills-v1'), ['--yes', '--harness', BOTH], env).status).toBe(0);
+  const home = path.join(env.HOME, '.gskills');
+  const loaded = path.join(home, 'claude-marketplace', 'plugins', 'gsk', 'skills');
+  const [early, late] = V1.filter((n) => fs.existsSync(path.join(loaded, n, 'SKILL.md')));
+  fs.appendFileSync(path.join(loaded, early, 'SKILL.md'), '\nEdited before.\n');
+  const [both] = V1.filter((n) => n !== early && n !== late && fs.existsSync(path.join(loaded, n, 'SKILL.md')));
+  for (const d of [loaded, path.join(home, 'skills')]) fs.appendFileSync(path.join(d, both, 'SKILL.md'), '\nEdited in both.\n');
+  const src = makeSource(dir, 'skills-v2');
+  expect(interrupted(src, ['--yes', '--harness', BOTH, '--take-upstream-skill', both], env, 'claude-plugin', 'start').status).toBeNull();
+  fs.appendFileSync(path.join(loaded, late, 'SKILL.md'), '\nEdited after.\n');
+
+  const stopped = install(src, ['--resume', '--json'], env);
+  expect(jsonError(stopped)?.code, stopped.out).toBe('GSKILLS_PLUGIN_EDIT_CONFLICT');
+  expect(jsonError(stopped).message).toContain(late);
+  expect(fs.readFileSync(path.join(loaded, late, 'SKILL.md'), 'utf8')).toContain('Edited after.');
+
+  fs.cpSync(path.join(loaded, late), path.join(home, 'skills', late), { recursive: true });
+  expect(interrupted(src, ['--resume'], env, 'claude-plugin', 'touch').status).toBeNull();
+  const added = fs.readdirSync(path.join(home, 'skills')).find((n) => !V1.includes(n) && fs.existsSync(path.join(home, 'skills', n, 'SKILL.md')));
+  const editAdded = (line) => {
+    fs.rmSync(path.join(loaded, added), { recursive: true, force: true });
+    fs.cpSync(path.join(home, 'skills', added), path.join(loaded, added), { recursive: true });
+    fs.appendFileSync(path.join(loaded, added, 'SKILL.md'), '\n' + line + '\n');
+  };
+  editAdded('First edit while it was being built.');
+  expect(interrupted(src, ['--resume'], env, 'claude-plugin', 'touch').status).toBeNull();
+  editAdded('Second edit while it was being built.');
+  const resumed = install(src, ['--resume'], env);
+  expect(resumed.status, resumed.out).toBe(0);
+  expect(fs.readFileSync(path.join(loaded, late, 'SKILL.md'), 'utf8')).toContain('Edited after.');
+  expect(fs.readFileSync(path.join(loaded, early, 'SKILL.md'), 'utf8')).toContain('Edited before.');
+  expect(fs.readFileSync(path.join(loaded, both, 'SKILL.md'), 'utf8')).not.toContain('Edited in both.');
+  expect(gskills(['rollback'], env).status).toBe(0);
+  const kept = fs.readdirSync(env.HOME).filter((n) => n.startsWith('gskills-kept-')).map((d) => path.join(env.HOME, d, loaded, added, 'SKILL.md')).filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f, 'utf8')).join('');
+  expect(kept).toContain('First edit while it was being built.');
+  expect(kept).toContain('Second edit while it was being built.');
+});
+
 // The -e and -c flags below are util-linux's; macOS's BSD script has neither.
 const utilLinuxScript = whichReal('script') && /util-linux/.test(spawnSync('script', ['--version'], { encoding: 'utf8' }).stdout ?? '');
 

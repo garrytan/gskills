@@ -12,7 +12,7 @@ import { gskillsPaths, readJson, which, writeJson } from '../../lib/install/util
 import { installHermes, rollbackHermesStructural } from '../../lib/install/hermes.mjs';
 import { Gbrain } from '../../lib/install/gbrain.mjs';
 import { editHermesConfigFile, inspectHermesAllowlist, inspectHermesConfig } from '../../lib/core/hooks.js';
-import { bun, gskills, install, jsonError, makeEnv, makeLinkedEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
+import { bun, gskills, install, jsonError, git, makeEnv, makeLinkedEnv, makeSource, publish, REPO, run, shimBin, testDir } from './helpers.mjs';
 
 setDefaultTimeout(120_000);
 
@@ -1124,6 +1124,34 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(readJson(fp.records).sources[plan.key].harnesses).toContain('claude-code');
     const stAfter = readJson(path.join(env.HOME, '.gskills', 'state.json'));
     expect(stAfter.pending_detach?.['claude-code']).toBeTruthy();
+  });
+
+  test('gskills sync finishes a killed update of a resolver-only install, whose flags it passes again', () => {
+    const root = testDir('hermes-sync-killed');
+    const env = hermesEnv(root);
+    const release = (tag, fixture) => {
+      const r = publish(root, tag, fixture, {
+        edit: (dir) => {
+          const names = fs.readdirSync(path.join(dir, 'skills')).filter((n) => fs.existsSync(path.join(dir, 'skills', n, 'SKILL.md')));
+          fs.writeFileSync(path.join(dir, 'brain-modes.json'), JSON.stringify({ skills: Object.fromEntries(names.map((n) => [n, { brain_mode: 'none' }])) }) + '\n');
+          fs.writeFileSync(path.join(dir, 'sets.json'), JSON.stringify({ schema_version: 1, sets: { default: { description: 'Default skills.', skills: [] } } }) + '\n');
+        },
+      });
+      git(r.origin, 'tag', '-f', 'stable', tag + '^{}');
+      return r;
+    };
+    const v1 = release('v1.0.0', 'skills-v1');
+    const first = install(makeHermesSource(root), ['--release', 'v1.0.0', '--origin', v1.origin, '--harness', 'hermes', '--resolver-only', '--yes'], env);
+    expect(first.status, first.out).toBe(0);
+    const v2 = release('v1.1.0', 'skills-v2');
+    const killed = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: 'verify', GSKILLS_TEST_INTERRUPT_AT: 'start' });
+    expect(killed.status, killed.out).not.toBe(0);
+    const paths = gskillsPaths(env);
+    expect(readJson(paths.journal)).toMatchObject({ status: 'running', current_step: 'verify' });
+    const again = gskills(['sync'], env);
+    expect([0, 4, 6], again.out).toContain(again.status);
+    expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+    expect(readJson(paths.state).harnesses.hermes.resolver_only).toBe(true);
   });
 
   test('--resolver-only keeps skills.external_dirs empty, emits path: + read_file, tracks read_file activations, persists across upgrade, and switches cleanly', () => {
