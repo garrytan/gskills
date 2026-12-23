@@ -3,7 +3,7 @@
 ## What you need
 
 - One or more supported harnesses on your PATH: Claude Code (`claude`), Codex (`codex`), Hermes Agent (`hermes`, tested `>=2026.8.3`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), Muse Code (`muse`, tested `>=1.4.25 <2.0.0`), Gemini CLI (`gemini`, tested `>=0.68.0 <2.0.0`), or Pi (`pi`, tested `>=1.5.0 <2.0.0`, explicit `--harness pi`).
-- [Bun](https://bun.sh). GBrain and gskills both run on it. The installer checks for it first and tells you the command if it is missing.
+- [Bun](https://bun.sh). GBrain and gskills both run on it. The installer checks for it first and tells you the command if it is missing. It uses `~/.bun/bin/bun` when Bun is installed there but isn't on your PATH.
 - [Node.js](https://nodejs.org) 20.11 or newer. The skills' own commands run as `node skills/...`.
 - Git, to download gskills.
 - Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.849.0 or newer for brain-backed skills. See [Upgrade GBrain](#upgrade-gbrain) if yours is older.
