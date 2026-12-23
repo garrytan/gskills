@@ -6,6 +6,8 @@
 
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
 
+- On OpenClaw with skills copied into the workspace, finishing a stopped update no longer replaces a copy you edited after it stopped. `gskills sync` keeps your version and names the skill. It also names the files it kept copies of when the new release changes gskills' own code.
+
 - If you change skills or settings while an update is running, or after one stopped part way, gskills now copies them before it finishes that update, rolls it back or goes over them with `gskills rollback --force`. The copies go to a `gskills-kept-` folder in your home folder, and it prints where. If it can't make a copy, it stops before it replaces that file.
 - Don't save skills or settings while `gskills rollback` is running. A file saved at the moment gskills replaces it, or while Grok's or Muse's own command replaces its copy, can be lost for good. Changes to gskills' own lines in Hermes' `config.yaml` are also dropped by a rollback.
 
