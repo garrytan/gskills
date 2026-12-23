@@ -140,7 +140,7 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     // takeLock shares the exact same .reap mutex + (dev, ino, body) ownership protocol as tryNonBlockingLock
     fs.writeFileSync(lockFile, '999999999\nstale-takeLock\n');
     const releaseMain = takeLock(paths, env);
-    expect(fs.readFileSync(lockFile, 'utf8').trim()).toBe(String(process.pid));
+    expect(fs.readFileSync(lockFile, 'utf8').split('\n')).toEqual([String(process.pid), '', expect.stringMatching(/^start .+/), '']);
     expect(tryNonBlockingLock(paths)).toBeNull();
     fs.rmSync(lockFile, { force: true });
     fs.writeFileSync(lockFile, replacementBody);

@@ -135,21 +135,16 @@ describe('a lock that is still held', () => {
     expect(install(h.src, ARGS, h.env).status).toBe(0);
   });
 
-  test('when gskills can\'t tell, it refuses and names the command that ends the lock', () => {
+  test('when gskills can\'t tell, it refuses and says how to end the lock', () => {
     const h = installed('lock-unknown-holder');
     const other = program().pid;
     fs.writeFileSync(h.lock, other + '\n');
     const r = install(h.src, ARGS, h.env);
     expect(r.status, r.out).toBe(2);
     expect(r.out).toContain('may still be running');
-    const fix = /Fix: +See what process \d+ is: (.+?)   If it is not a gskills command, run: (grep .+? && rm .+?)   Then/;
-    const [, look, end] = r.out.split('\n').find((l) => l.includes('Fix:')).match(fix);
+    const [, look, file] = r.out.match(/This shows what process \d+ is: (.+?)   If it is not a gskills command, remove the lock file (.+?) and run this command again/);
     expect(run('sh', ['-c', look], h.env).out).toContain('sleep');
-    fs.writeFileSync(h.lock, '1\n');
-    expect(run('sh', ['-c', end], h.env).status).toBe(1);
-    expect(fs.readFileSync(h.lock, 'utf8')).toBe('1\n');
-    fs.writeFileSync(h.lock, other + '\n');
-    expect(run('sh', ['-c', end], h.env).status).toBe(0);
+    fs.rmSync(file);
     expect(install(h.src, ARGS, h.env).status).toBe(0);
   });
 
@@ -157,7 +152,7 @@ describe('a lock that is still held', () => {
     const other = (command, program = '/usr/bin/node') => isOtherProgram({ command, program });
     expect(['openclaw gateway run', 'openclaw-gateway', 'node /srv/node_modules/openclaw/dist/index.js gateway', 'node openclaw.mjs gateway'].map((c) => other(c))).toEqual([true, true, true, true]);
     expect(other('python3 worker.py', '/usr/bin/python3.12')).toBe(true);
-    expect(['bun /home/me/.gskills/app/lib/install/cli.mjs sync', 'node ./install.mjs', 'node setup.mjs --harness openclaw', 'maintenance', ''].map((c) => other(c))).toEqual([false, false, false, false, false]);
+    expect(['bun /home/me/.gskills/app/lib/install/cli.mjs sync', 'node ./install.mjs', 'node setup.mjs --harness openclaw', 'bun ./openclaw-setup.mjs', 'maintenance', ''].map((c) => other(c))).toEqual([false, false, false, false, false, false]);
     expect(other('sh /home/me/.gskills/bin/gskills-mine-save', '/bin/sh')).toBe(false);
     expect(other('worker', '')).toBe(false);
   });
