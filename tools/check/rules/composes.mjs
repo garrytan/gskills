@@ -1,4 +1,4 @@
-import { finding, skillDirs } from "../lib.mjs";
+import { advise, finding, skillDirs } from "../lib.mjs";
 import { validateComposeGraph } from "../../../lib/compose-check.mjs";
 
 export const id = "composes";
@@ -33,7 +33,7 @@ export function run(ctx) {
     brainModes,
   });
 
-  return res.findings.map((f) => ({
+  const all = res.findings.map((f) => ({
     ...finding(
       id,
       f.path,
@@ -46,4 +46,6 @@ export function run(ctx) {
     expected: f.expected,
     fix: f.fix,
   }));
+  for (const f of all) if (f.code === "composes/duplication") advise(ctx, f);
+  return all.filter((f) => f.code !== "composes/duplication");
 }

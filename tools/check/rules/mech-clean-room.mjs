@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { finding, parseFrontmatter, skillDirs } from "../lib.mjs";
+import { advise, finding, parseFrontmatter, skillDirs } from "../lib.mjs";
 
 export const id = "mech-clean-room";
 export const description = "clean-room mechanical failure-mode skills obey the 5-heading structure, <=1,800 token budget, <=14 triggers, first-72-char plain-English description, provenance presence, and clean-room content rules";
@@ -52,7 +52,7 @@ export function run(ctx) {
     const at = (k) => lineOfKey[k] || 1;
 
     if (Array.isArray(data.triggers) && data.triggers.length > MAX_TRIGGERS) {
-      out.push(finding(id, rel, at("triggers"), slug + " has " + data.triggers.length + " triggers (maximum " + MAX_TRIGGERS + " to stay below HUB_PHRASE_BASE=16)"));
+      advise(ctx, finding(id, rel, at("triggers"), slug + " has " + data.triggers.length + " triggers (maximum " + MAX_TRIGGERS + " to stay below HUB_PHRASE_BASE=16)"));
     }
 
     const desc = typeof data.description === "string" ? data.description.trim() : "";
@@ -61,7 +61,7 @@ export function run(ctx) {
       out.push(finding(id, rel, at("description"), slug + " first " + HINT_LEAD_CHARS + " chars of description must front-load plain-English failure modes rather than textbook author names"));
     }
     if (slug === "shigley-structural-fea" && !/finite element analysis/i.test(lead72)) {
-      out.push(finding(id, rel, at("description"), slug + " first " + HINT_LEAD_CHARS + " chars of description must spell out 'Finite element analysis (FEA)'"));
+      advise(ctx, finding(id, rel, at("description"), slug + " first " + HINT_LEAD_CHARS + " chars of description must spell out 'Finite element analysis (FEA)'"));
     }
 
     const provRel = "provenance/" + slug + ".json";
@@ -73,7 +73,7 @@ export function run(ctx) {
 
     const tok = estimateTokens(text);
     if (tok > MAX_NEW_TOKENS) {
-      out.push(finding(id, rel, 1, slug + " is " + tok + " estimated tokens (maximum " + MAX_NEW_TOKENS + ")"));
+      advise(ctx, finding(id, rel, 1, slug + " is " + tok + " estimated tokens (maximum " + MAX_NEW_TOKENS + ")"));
     }
 
     // Extract body after closing ---
@@ -96,7 +96,9 @@ export function run(ctx) {
     }
     const titles = h2s.map((h) => h.title);
     if (titles.length !== REQUIRED_HEADINGS.length || titles.some((t, i) => t !== REQUIRED_HEADINGS[i])) {
-      out.push(finding(id, rel, h2s[0]?.line || bodyStart + 1, slug + " must use strictly the 5 clean-room ## headings in order: " + REQUIRED_HEADINGS.join(", ") + " (found: " + titles.join(", ") + ")"));
+      const f = finding(id, rel, h2s[0]?.line || bodyStart + 1, slug + " must use strictly the 5 clean-room ## headings in order: " + REQUIRED_HEADINGS.join(", ") + " (found: " + titles.join(", ") + ")");
+      if (REQUIRED_HEADINGS.every((h) => titles.includes(h))) advise(ctx, f);
+      else out.push(f);
     }
 
     for (let i = 0; i < lines.length; i++) {

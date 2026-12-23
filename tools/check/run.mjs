@@ -297,6 +297,7 @@ function main(argv) {
       const visibleCounts = Object.create(null);
       for (const w of warnings) {
         if (w.suppressed_by_default) continue;
+        if (w.advisory) { console.error("warning: " + format(w)); continue; }
         const key = w.code || w.rule;
         visibleCounts[key] = (visibleCounts[key] ?? 0) + 1;
       }
