@@ -114,6 +114,7 @@ test('doctor warns about a skill file that is a link to a file outside git, unti
   fs.mkdirSync(noted, { recursive: true });
   fs.symlinkSync(target, path.join(noted, 'SKILL.md'));
   fs.symlinkSync('SKILL.md', path.join(noted, 'same.md'));
+  fs.mkdirSync(path.join(noted, 'closed'), { mode: 0o000 });
 
   const first = doctor(env).warnings;
   expect(first.map((w) => [w.kind, w.path])).toEqual([['folder_not_in_git', noted], ['linked_file_not_in_git', target]]);
@@ -123,4 +124,5 @@ test('doctor warns about a skill file that is a link to a file outside git, unti
   expect(doctor(env).warnings.map((w) => w.kind)).toEqual(['linked_file_not_in_git']);
   sh('git -C "' + notes + '" add . && git -C "' + notes + '" commit -qm notes', env);
   expect(doctor(env)).toEqual({ status: 0, warnings: [] });
+  fs.chmodSync(path.join(noted, 'closed'), 0o700);
 });
