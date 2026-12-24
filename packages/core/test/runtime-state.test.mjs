@@ -20,6 +20,11 @@ import { dormancyRecorder as history, noteActivated, noteSurfaced, readSurfaced 
 import {
   editClaudeHooks,
   editCodexHooks,
+  editGeminiHooks,
+  editMuseHooks,
+  geminiHooksWired,
+  hooksWired,
+  museHooksWired,
   recordClaudeActivation,
   validateCodexHooks,
   codexTrustPrefix,
@@ -381,26 +386,32 @@ test('active legacy entries win even after a standalone entry with the same stat
   );
   assert.equal((await scanRouterCarriers('claude-code', 'session-start', h, host, {}, { HOME: h })).legacy, false);
 });
-test('on Windows, Codex hooks need no POSIX shell and replace the older form', async (t) => {
+test('on Windows, Codex hooks need no POSIX shell and replace older and copied ones', async (t) => {
   const h = root(t),
     p = join(h, 'hooks.json'),
     home = join(h, 'a home'),
     target = { home, app: join(home, 'app'), bun: '\\\\server\\bin\\bun.exe', stateRoot: home };
   const script = join(target.app, 'hooks', 'gskills-hook.mjs'),
     foreign = { type: 'command', command: 'echo books' };
-  const older = (sub) =>
-    ['GSKILLS_HOME=' + home, 'GSKILLS_STATE_ROOT=' + home, target.bun, '--no-env-file', '--config=NUL', script, sub, '--harness', 'codex']
+  const older = (sub, harness) =>
+    ['GSKILLS_HOME=' + home, 'GSKILLS_STATE_ROOT=' + home, target.bun, '--no-env-file', '--config=NUL', script, sub, '--harness', harness]
       .reduce((line, word) => line + " '" + word + "'", 'env');
-  put(p, { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: older('user-prompt'), timeout: 15 }, foreign] }] } });
+  const copy = (sub) => ({ type: 'command', command: older(sub, 'claude-code'), timeout: 5 });
+  const before = {
+    PostToolUse: [{ matcher: 'Skill', hooks: [copy('post-tool-use')] }, { matcher: 'Read', hooks: [foreign] }],
+    UserPromptSubmit: [{ hooks: [copy('user-prompt'), { type: 'command', command: older('user-prompt', 'codex'), timeout: 15 }, foreign] }],
+  };
+  put(p, { hooks: before });
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
   try {
     for (const end of ['', '\\']) editCodexHooks(p, join(h, 'config.toml'), { ...target, home: home + end });
     const hooks = json(p).hooks;
     const command = [target.bun, '--no-env-file', '--config=NUL', '--tsconfig-override=C:\\NUL', '--env-file=C:\\NUL', script, 'user-prompt', '--harness', 'codex', 'GSKILLS_HOME=' + home, 'GSKILLS_STATE_ROOT=' + home]
-      .map((word) => '"' + word + '"')
+      .map((word, i) => (i ? '"' + word + '"' : word))
       .join(' ');
     assert.deepEqual(hooks.UserPromptSubmit, [{ hooks: [{ type: 'command', command, timeout: 15 }, foreign] }]);
+    assert.deepEqual(hooks.PostToolUse, [{ matcher: 'Read', hooks: [foreign] }]);
     assert.equal(hooks.SessionStart.length, 1);
     mkdirSync(home);
     const host = { ...runtime(home), hostId: 'gbrain' };
@@ -408,7 +419,35 @@ test('on Windows, Codex hooks need no POSIX shell and replace the older form', a
     const adapters = { effectiveCodexHooks: async () => [{ command }] };
     assert.equal((await scanRouterCarriers('codex', 'user-prompt', h, host, adapters, { HOME: h })).shouldYield, true);
     editCodexHooks(p, join(h, 'config.toml'), target, true);
-    assert.deepEqual(json(p).hooks, { UserPromptSubmit: [{ hooks: [foreign] }] });
+    assert.deepEqual(json(p).hooks, { PostToolUse: [{ matcher: 'Read', hooks: [foreign] }], UserPromptSubmit: [{ hooks: [foreign] }] });
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+});
+test('on Windows, hook commands start with the full path of Bun and are recognized again', (t) => {
+  const h = root(t),
+    p = join(h, 'settings.json');
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  try {
+    const target = { home: 'D:\\', app: join(h, "O'Neil app"), bun: join(h, "O'Neil", 'bun'), stateRoot: h };
+    mkdirSync(join(h, "O'Neil"));
+    writeFileSync(target.bun, '');
+    const powershell = "& '" + target.bun.replace("'", "''") + "' '--no-env-file' ";
+    for (const [edit, wired, event, start] of [
+      [(remove) => editGeminiHooks(p, target, remove), () => geminiHooksWired(p, target), 'BeforeAgent', powershell],
+      [(remove) => editMuseHooks(p, target, remove), () => museHooksWired(p, target), 'SessionStart', powershell],
+      [(remove) => editClaudeHooks(p, target, remove), () => hooksWired(p, 'claude-code', target), 'SessionStart', "'" + target.bun.replace("'", "'\\''") + "' '--no-env-file' "],
+    ]) {
+      rmSync(p, { force: true });
+      edit();
+      const command = json(p).hooks[event][0].hooks[0].command;
+      assert.ok(command.startsWith(start), command);
+      assert.ok(command.includes(" 'GSKILLS_HOME=D:\\.'"), command);
+      assert.equal(wired(), true);
+      edit(true);
+      assert.deepEqual(json(p).hooks ?? {}, {});
+    }
   } finally {
     Object.defineProperty(process, 'platform', platform);
   }

@@ -16,9 +16,9 @@ const PROGRAMS = ['bash', 'bun', 'claude', 'codex', 'cygpath', 'diff', 'dirname'
 
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gskills start ')));
 const home = path.join(root, 'home');
-const bin = path.join(root, 'bin');
+const bin = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-bin-')));
 const ran = path.join(root, 'ran');
-for (const dir of [home, bin, ran]) fs.mkdirSync(dir);
+for (const dir of [home, ran]) fs.mkdirSync(dir);
 for (const name of ['claude', 'codex']) {
   const script = path.join(REPO, 'test', 'install', 'stand-ins', name + '.mjs');
   fs.writeFileSync(path.join(bin, name + '.cmd'), '@"' + process.execPath + '" --no-env-file --config=NUL --tsconfig-override=C:\\NUL "' + script + '" %*\r\n');
@@ -45,20 +45,26 @@ const folders = [
   folder('three', { 'jsconfig.json': paths, 'own.mjs': note('jsconfig') }),
   folder('four', Object.fromEntries(PROGRAMS.flatMap((name) => ['.cmd', '.bat'].map((ext) => [name + ext, '@echo. > "' + path.join(ran, name + ext) + '"\r\n'])))),
   folder('five', {}),
+  folder('six', { '.env': "GSKILLS_HOME='" + path.join(ran, 'env') + "'\n" }),
 ];
 fs.writeFileSync(path.join(root, 'program.mjs'), 'import fs from "node:fs"; import path from "node:path"; fs.writeFileSync(path.join(' + JSON.stringify(ran) + ', path.basename(process.execPath)), "");\n');
 const built = spawnSync(process.execPath, ['build', '--compile', path.join(root, 'program.mjs'), '--outfile', path.join(root, 'program.exe')], { cwd: root, encoding: 'utf8' });
 if (built.status !== 0) throw new Error(built.stderr);
 for (const name of PROGRAMS) fs.linkSync(path.join(root, 'program.exe'), path.join(folders[4], name + '.exe'));
 
+// A program left running in the background can show up in a later start.
+const used = () => {
+  const names = fs.readdirSync(ran);
+  for (const name of names) fs.rmSync(path.join(ran, name), { recursive: true, force: true });
+  return names;
+};
 const start = (cwd, program, args, options = {}) => {
-  fs.rmSync(ran, { recursive: true, force: true });
-  fs.mkdirSync(ran);
   const r = spawnSync(program, args, { cwd, env, encoding: 'utf8', timeout: 300_000, ...options });
-  return { status: r.status, out: r.stdout + r.stderr + (r.error ?? ''), stdout: r.stdout, from: fs.readdirSync(ran) };
+  return { status: r.status, out: r.stdout + r.stderr + (r.error ?? ''), stdout: r.stdout, from: used() };
 };
 const inBash = (cwd, command, input) => start(cwd, BASH, ['-c', command], { input });
-// The way Codex runs a hook on Windows.
+// The ways Codex runs a hook on Windows: in PowerShell, and in cmd.exe when it knows no shell.
+const inPowerShell = (cwd, command, input) => start(cwd, path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-Command', command], { input });
 const inCmd = (cwd, command, input) => start(cwd, process.env.ComSpec, ['/C', '"' + command + '"'], { input, windowsVerbatimArguments: true });
 const word = (s) => "'" + s.replaceAll('\\', '/') + "'";
 const failed = [];
@@ -74,9 +80,9 @@ const input = (event, cwd) => JSON.stringify({ hook_event_name: event, session_i
 test('gskills uses its own settings and programs in any folder', () => {
   // Without gskills, the programs and settings in these folders do get used.
   const plain = path.join(root, 'plain.mjs');
-  fs.writeFileSync(plain, 'require("node:child_process").spawnSync("git", ["--version"]);\n');
-  const used = folders.map((cwd) => start(cwd, process.execPath, [plain]).from);
-  expect(used.map((names) => names.length > 0)).toEqual(folders.map(() => true));
+  fs.writeFileSync(plain, 'require("node:child_process").spawnSync("git", ["--version"]); if (process.env.GSKILLS_HOME) require("node:fs").mkdirSync(process.env.GSKILLS_HOME);\n');
+  const plainly = folders.map((cwd) => start(cwd, process.execPath, [plain]).from);
+  expect(plainly.map((names) => names.length > 0)).toEqual(folders.map(() => true));
 
   const installer = 'sh ' + word(path.join(REPO, 'install.mjs')) + ARGS;
   for (const cwd of folders) check('installer in ' + path.basename(cwd), inBash(cwd, installer));
@@ -91,12 +97,20 @@ test('gskills uses its own settings and programs in any folder', () => {
     const at = ' in ' + path.basename(cwd);
     for (const sub of ['status --json', 'doctor', 'sync status', 'mine status']) check('gskills ' + sub + at, inBash(cwd, own + ' ' + sub), (r) => r.status !== null && r.status < 2);
     check('bin/gskills' + at, inBash(cwd, word(path.join(REPO, 'bin', 'gskills')) + ' status --json'));
-    for (const h of claude) check('Claude Code ' + h.event + at, inBash(cwd, h.command, input(h.event, cwd)));
-    for (const h of codex) check('Codex ' + h.event + at, inCmd(cwd, h.command, input(h.event, cwd)));
+    for (const h of claude) {
+      check('Claude Code ' + h.event + at, inBash(cwd, h.command, input(h.event, cwd)));
+      // Codex can take these over as they are. They need not work there.
+      for (const run of [inPowerShell, inCmd]) check('Claude Code ' + h.event + ' in Codex' + at, run(cwd, h.command, input(h.event, cwd)), () => true);
+    }
+    for (const h of codex) for (const run of [inPowerShell, inCmd]) check('Codex ' + h.event + at, run(cwd, h.command, input(h.event, cwd)));
   }
+  Bun.sleepSync(3000);
+  expect(used()).toEqual([]);
   expect(failed).toEqual([]);
-  const answer = inCmd(folders[0], codex.find((h) => h.event === 'UserPromptSubmit').command, input('UserPromptSubmit', path.join(root, 'plain')));
-  expect(answer.stdout).toContain('hookSpecificOutput');
+  for (const run of [inPowerShell, inCmd]) {
+    const answer = run(folders[0], codex.find((h) => h.event === 'UserPromptSubmit').command, input('UserPromptSubmit', path.join(root, run.name)));
+    expect(answer.stdout, answer.out).toContain('hookSpecificOutput');
+  }
 });
 
 test('gskills starts GBrain from the top of the disk', () => {
@@ -118,7 +132,7 @@ test('an update replaces older hook commands, and removing gskills keeps your ow
     const doc = JSON.parse(now[i]);
     for (const groups of Object.values(doc.hooks)) {
       for (const g of groups) for (const h of g.hooks) {
-        const words = [...h.command.matchAll(/(["'])(.*?)\1/g)].map((m) => m[2]).filter((w) => !/^--(?:tsconfig-override|env-file)=/.test(w));
+        const words = [...h.command.matchAll(/'([^']*)'|"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]).filter((w) => !/^(?:&|env)$|^--(?:tsconfig-override|env-file)=/.test(w));
         const settings = words.filter((w) => /^GSKILLS_/.test(w));
         h.command = 'env ' + [...settings, ...words.filter((w) => !settings.includes(w))].map((w) => "'" + w + "'").join(' ');
       }

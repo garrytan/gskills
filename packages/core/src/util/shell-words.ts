@@ -1,6 +1,9 @@
 export function shellWords(command: string): string[] | null {
-  // The hook commands gskills writes for cmd.exe, where a backslash is only a backslash.
-  if (process.platform === 'win32' && /^"[^"]*"(?: "[^"]*")*$/.test(command)) return command.slice(1, -1).split('" "');
+  // The hook commands gskills writes for PowerShell and cmd.exe, where a backslash is only a backslash.
+  if (process.platform === 'win32') {
+    if (/^[\w:\\.~-]+(?: "[^"]*")+$/.test(command)) return command.slice(0, -1).split(/" "| "/);
+    if (/^&(?: '(?:[^']|'')*')+$/.test(command)) return [...command.matchAll(/ '((?:[^']|'')*)'/g)].map((m) => m[1]!.replaceAll("''", "'"));
+  }
   const words: string[] = [];
   let word: string | null = null;
   for (let i = 0; i < command.length; i++) {
