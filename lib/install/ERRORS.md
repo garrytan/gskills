@@ -689,7 +689,7 @@ Not a problem: a skill of your own, one gskills doesn't ship, is no longer in `~
 
 ## gskills_doctor_missing
 
-The install wrote this skill, and its folder is gone. See gskills_doctor_mismatch.
+The install wrote this skill, and its folder or its `SKILL.md` is gone. See gskills_doctor_mismatch.
 
 ## gskills_doctor_unknown_folder
 

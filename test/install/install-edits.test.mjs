@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { atomicReplaceSlot } from '../../lib/install/folder-host.mjs';
+import { atomicReplaceSlot, inspectFolderInventory, inventoryDigest } from '../../lib/install/folder-host.mjs';
 import { digestAt, recoverSwaps, swapFolder } from '../../lib/install/install-run.mjs';
 import { bun, gskills, install, jsonError, makeEnv as makeBareEnv, makeLinkedEnv as makeEnv, makeSource, readJson, REPO, run, shimBin, testDir, whichReal } from './helpers.mjs';
 
@@ -669,6 +669,193 @@ describe('edited while an install runs, or after a kill', () => {
     expect(fs.readdirSync(parent).sort()).toEqual(['.a-folder.new-1234', 'a-folder']);
     expect(s.find('my own skill')).toContain('notes.md');
     expect(fs.existsSync(path.join(s.gskills, 'swap'))).toBe(false);
+  });
+
+  // Kills the program right after it deleted SKILL.md in the folder that matches
+  // STOP_IN, whatever order the disk lists the files in. With NO_MOVE, a folder
+  // that matches that can't be moved.
+  const stopInDelete = (dir) => {
+    const file = path.join(dir, 'stop-in-delete.mjs');
+    fs.writeFileSync(file, `import fs from 'node:fs';
+import path from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
+const { rmSync, renameSync } = fs;
+const [stopIn, noMove] = [process.env.STOP_IN, process.env.NO_MOVE].map((r) => r && new RegExp(r));
+fs.rmSync = (p, ...rest) => {
+  const at = String(p);
+  const [whole, part] = [stopIn.test(at), stopIn.test(path.dirname(at))];
+  if (!(whole || (part && path.basename(at) === 'SKILL.md')) || !fs.lstatSync(at, { throwIfNoEntry: false })) return rmSync(p, ...rest);
+  rmSync(whole ? path.join(at, 'SKILL.md') : at, { force: true });
+  process.kill(process.pid, 'SIGKILL');
+};
+fs.renameSync = (from, to) => {
+  if (noMove && (noMove.test(String(from)) || (noMove.test(String(to)) && path.dirname(String(from)) !== path.dirname(String(to))))) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+  renameSync(from, to);
+};
+syncBuiltinESMExports();
+`);
+    return file;
+  };
+  const stopped = (dir, args, env) => {
+    const r = run(bun(), ['--preload', stopInDelete(dir), ...args], { ...process.env, ...env });
+    expect(r.status, r.out).toBeNull();
+  };
+  const whole = { 'SKILL.md': 'before\n', 'notes.md': 'my notes\n', 'scripts/run.sh': 'run\n' };
+  const write = (dir, files) => { for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); } };
+  const read = (dir) => Object.fromEntries(fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).map((p) => [path.relative(dir, p), fs.readFileSync(p, 'utf8')]).sort());
+  const skillToSwap = (name) => {
+    const gskills = testDir(name);
+    const dest = path.join(gskills, 'skills', 'a-skill');
+    write(dest, whole);
+    const script = path.join(gskills, 'swap.mjs');
+    fs.writeFileSync(script, 'import { digestAt, swapFolder } from ' + JSON.stringify(path.join(REPO, 'lib', 'install', 'install-run.mjs')) + ";\nimport { atomicReplaceSlot } from " + JSON.stringify(path.join(REPO, 'lib', 'install', 'folder-host.mjs')) + ';\nconst [gskills, dest] = process.argv.slice(2);\n' + 'DO\n');
+    return { gskills, dest, stop: (act, env) => { fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace('DO', act)); stopped(gskills, [script, gskills, dest], env); } };
+  };
+
+  test.each([
+    ['nothing else happens', {}, whole],
+    ['someone saves a new file there', { 'mine.md': 'my own skill\n' }, { ...whole, 'mine.md': 'my own skill\n' }],
+    ['someone saves the deleted file again', { 'SKILL.md': 'my own skill\n' }, { ...whole, 'SKILL.md': 'my own skill\n' }],
+  ])('a stop while a folder that cannot be moved is deleted, and %s', (_, saved, after) => {
+    const s = skillToSwap('stopped-delete');
+    s.stop("swapFolder({ gskills }, dest, digestAt(dest), (to) => { fs.mkdirSync(to); fs.writeFileSync(to + '/SKILL.md', 'after'); });\nimport fs from 'node:fs';", { STOP_IN: '/skills/a-skill$', NO_MOVE: '/skills/a-skill$' });
+    expect(fs.existsSync(path.join(s.dest, 'SKILL.md'))).toBe(false);
+    write(s.dest, saved);
+    const lines = [];
+    recoverSwaps({ gskills: s.gskills }, (l) => lines.push(l));
+    expect(read(s.dest)).toEqual(after);
+    expect(fs.readdirSync(path.dirname(s.dest))).toEqual(['a-skill']);
+    expect(fs.existsSync(path.join(s.gskills, 'swap'))).toBe(false);
+    if (Object.keys(saved).length) expect(read(lines.join().split(COPY)[1].replace(/\.$/, ''))).toEqual(whole);
+    else expect(lines).toEqual([]);
+  });
+
+  test('a stop while the old copy of a skill that is taken away is deleted never puts part of it back', () => {
+    const s = skillToSwap('stopped-removal');
+    s.stop('swapFolder({ gskills }, dest, digestAt(dest));', { STOP_IN: '/swap/[^/]+/old$' });
+    recoverSwaps({ gskills: s.gskills });
+    expect(fs.existsSync(s.dest)).toBe(false);
+    expect(fs.existsSync(path.join(s.gskills, 'swap'))).toBe(false);
+  });
+
+  test('a stop while a workflow that cannot be moved is replaced leaves all of the old one', () => {
+    const s = skillToSwap('stopped-slot');
+    s.stop("const file = (t) => ({ content: Buffer.from(t), mode: 0o644 });\natomicReplaceSlot(dest, { 'SKILL.md': file('after'), 'new.md': file('new') }, { rootAbs: gskills + '/skills', rootReal: gskills + '/skills', fallbackStageParent: gskills });", { STOP_IN: '/skills/a-skill$', NO_MOVE: '/skills/a-skill$' });
+    recoverSwaps({ gskills: s.gskills });
+    expect(read(s.dest)).toEqual(whole);
+  });
+
+  test.each([
+    [false, { 'draft.md': 'my draft\n' }],
+    [true, { 'draft.md': 'my draft\n' }],
+    [false, { 'SKILL.md': 'my own skill\n', 'notes.md': 'my own notes\n' }],
+    [true, { 'SKILL.md': 'my own skill\n', 'notes.md': 'my own notes\n' }],
+  ])('files saved where a folder was, after a stop just before the new one takes its place (on another disk: %s, saved: %j)', (otherDisk, saved) => {
+    const s = skillToSwap('stopped-before-new');
+    const slot = "const file = { content: Buffer.from('after'), mode: 0o644 };\nimport { inventoryDigest, inspectFolderInventory } from " + JSON.stringify(path.join(REPO, 'lib', 'install', 'folder-host.mjs')) + ";\nimport fs from 'node:fs';\nconst rename = fs.renameSync;\nfs.renameSync = (from, to) => { if (to === dest && fs.existsSync(gskills + '/swap')) process.kill(process.pid, 'SIGKILL'); rename(from, to); };\n";
+    s.stop(slot + "atomicReplaceSlot(dest, { 'SKILL.md': file, 'notes.md': file }, { rootAbs: gskills + '/skills', rootReal: gskills + '/skills', fallbackStageParent: gskills, expectedBeforeDigest: inventoryDigest(inspectFolderInventory(dest)) });", { STOP_IN: '^nothing$', NO_MOVE: otherDisk ? '/(swap|\\.gskills-stage-).*/(old|prev|next|new)$' : '/skills/a-skill$' });
+    write(s.dest, saved);
+    recoverSwaps({ gskills: s.gskills });
+    expect(read(s.dest)).toEqual({ ...whole, ...saved });
+    expect(fs.readdirSync(path.dirname(s.dest))).toEqual(['a-skill']);
+  });
+
+  test.each([false, true])('a file saved just before the new folder takes its place on another disk (then stopped: %s)', (stop) => {
+    const s = skillToSwap('saved-before-new');
+    const act = `import fs from 'node:fs';
+const { renameSync, rmSync } = fs;
+const inside = (p) => String(p).startsWith(gskills + '/skills/');
+let failed = false;
+fs.renameSync = (from, to) => {
+  if (inside(from) !== inside(to)) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+  if (to === dest) { fs.mkdirSync(dest); fs.writeFileSync(dest + '/draft.md', 'my draft\\n'); failed = true; }
+  renameSync(from, to);
+};
+fs.rmSync = (p, ...rest) => { rmSync(p, ...rest); if (process.env.STOP && failed && String(p).includes('/.a-skill.new-')) process.kill(process.pid, 'SIGKILL'); };
+const file = (t) => ({ content: Buffer.from(t), mode: 0o644 });
+atomicReplaceSlot(dest, { 'SKILL.md': file('after'), 'other.md': file('after') }, { rootAbs: gskills + '/skills', rootReal: gskills + '/skills', fallbackStageParent: gskills });`;
+    const script = path.join(s.gskills, 'swap.mjs');
+    fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace('DO', () => act));
+    const r = run(bun(), [script, s.gskills, s.dest], { ...process.env, ...(stop ? { STOP: '1' } : {}) });
+    expect(r.status, r.out).toBe(stop ? null : 0);
+    recoverSwaps({ gskills: s.gskills });
+    expect(read(s.dest)).toEqual({ ...whole, 'draft.md': 'my draft\n' });
+    expect(fs.readdirSync(path.dirname(s.dest))).toEqual(['a-skill']);
+  });
+
+  test('a file saved while a stopped delete is undone is not replaced by the link that was there', () => {
+    const s = skillToSwap('stopped-link');
+    fs.renameSync(path.join(s.dest, 'SKILL.md'), path.join(s.dest, 'text.md'));
+    fs.symlinkSync('text.md', path.join(s.dest, 'SKILL.md'));
+    s.stop('swapFolder({ gskills }, dest, digestAt(dest));', { STOP_IN: '/skills/a-skill$', NO_MOVE: '/skills/a-skill$' });
+    const file = path.join(s.dest, 'SKILL.md');
+    expect(fs.lstatSync(file, { throwIfNoEntry: false })).toBeFalsy();
+    const save = (real, from, to, ...rest) => { const done = real(from, to, ...rest); if (String(from).endsWith('/SKILL.md')) fs.writeFileSync(file, 'my own skill'); return done; };
+    failing({ cpSync: save }, () => recoverSwaps({ gskills: s.gskills }));
+    if (!fs.existsSync(file)) fs.writeFileSync(file, 'my own skill');
+    expect(fs.readFileSync(file, 'utf8')).toBe('my own skill');
+    expect(fs.existsSync(path.join(s.dest, 'text.md'))).toBe(true);
+  });
+
+  test.each(['draft.md', 'notes.md'])('%s, saved just before a workflow that cannot be moved is replaced, stays', (name) => {
+    const s = skillToSwap('saved-before-delete');
+    const file = (text) => ({ content: Buffer.from(text), mode: 0o644 });
+    const real = { renameSync: fs.renameSync, rmSync: fs.rmSync, writeFileSync: fs.writeFileSync };
+    const save = (p) => { if (String(p).startsWith(s.dest) && path.basename(String(p)) !== name) { Object.assign(fs, { rmSync: real.rmSync, writeFileSync: real.writeFileSync }); write(s.dest, { [name]: 'my own notes\n' }); } };
+    fs.renameSync = (from, to) => { if (from === s.dest) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' }); return real.renameSync(from, to); };
+    fs.rmSync = (p, o) => { save(p); return real.rmSync(p, o); };
+    fs.writeFileSync = (p, ...rest) => { save(p); return real.writeFileSync(p, ...rest); };
+    const skills = path.dirname(s.dest);
+    try {
+      atomicReplaceSlot(s.dest, { 'SKILL.md': file('after'), 'other.md': file('new') }, { rootAbs: skills, rootReal: fs.realpathSync(skills), fallbackStageParent: s.gskills, expectedBeforeDigest: inventoryDigest(inspectFolderInventory(s.dest)) });
+    } finally { Object.assign(fs, real); }
+    expect(read(s.dest)[name]).toBe('my own notes\n');
+    expect(fs.existsSync(path.join(s.dest, 'SKILL.md'))).toBe(true);
+  });
+
+  test('an update killed while it deletes a skill that cannot be moved finishes when it is run again', () => {
+    const m = installed('codex', 'killed-in-delete');
+    const [skill, other] = ['fixture-plain-helper', 'fixture-save-learnings'].map((n) => inHome(m, 'skills', n));
+    const src = source(m.root, 'skills-v2');
+    fs.appendFileSync(path.join(src, 'skills', path.basename(skill), 'SKILL.md'), '\nThe new release.\n');
+    stopped(m.root, [path.join(src, 'install.mjs'), ...m.args], { ...m.env, STOP_IN: '/skills/fixture-plain-helper$', NO_MOVE: '/\\.gskills/skills/[^/.][^/]*$' });
+    expect(fs.existsSync(path.join(skill, 'SKILL.md'))).toBe(false);
+    const again = install(src, m.args, m.env);
+    expect(again.status, again.out).toBe(0);
+    expect(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toBe(fs.readFileSync(path.join(src, 'skills', path.basename(skill), 'SKILL.md'), 'utf8'));
+    expect(fs.existsSync(path.join(other, 'SKILL.md'))).toBe(true);
+    const doctor = gskills(['doctor'], m.env);
+    expect(doctor.status, doctor.out).toBe(0);
+    expect(doctor.out).toContain(' 0 kept with your edits');
+  });
+
+  test('a skill of gskills without its SKILL.md is not an edit: doctor says so, and the next install puts it back', () => {
+    const m = installed('codex', 'no-skill-md');
+    const skill = inHome(m, 'skills', 'fixture-plain-helper');
+    fs.appendFileSync(path.join(skill, 'SKILL.md'), '\nmy change\n');
+    expect(gskills(['mine', 'autosave', 'off'], m.env).status).toBe(0);
+    expect(install(m.src, m.args, m.env).status).toBe(0);
+    fs.rmSync(path.join(skill, 'SKILL.md'));
+    fs.writeFileSync(path.join(skill, 'mine.md'), 'my own notes\n');
+    const doctor = gskills(['doctor'], m.env);
+    expect(doctor.status, doctor.out).toBe(1);
+    expect(doctor.out).toContain('fixture-plain-helper: missing');
+    const again = install(m.src, m.args, m.env);
+    expect(again.status, again.out).toBe(0);
+    keeps(again, m.env, 'my own notes', null);
+    expect(fs.existsSync(path.join(skill, 'SKILL.md'))).toBe(true);
+    expect(gskills(['doctor'], m.env).status).toBe(0);
+  });
+
+  test('a new file next to a deleted SKILL.md in the copy Claude Code loads stays, in a skill whose edits are saved', () => {
+    const m = installed('claude-code', 'loaded-no-skill-md');
+    const loaded = inHome(m, ...PLUGIN, 'skills', 'fixture-plain-helper');
+    fs.appendFileSync(path.join(loaded, 'SKILL.md'), '\nmy change\n');
+    expect(gskills(['mine', 'save'], m.env).status).toBe(0);
+    expect(install(m.src, m.args, m.env).status).toBe(0);
+    fs.rmSync(path.join(loaded, 'SKILL.md'));
+    fs.writeFileSync(path.join(loaded, 'mine.md'), 'my own notes\n');
+    keeps(install(m.src, m.args, m.env), m.env, 'my own notes', path.join(loaded, 'mine.md'));
   });
 
   test('a workspace folder that can neither be replaced nor put back is kept, and the error says where', () => {
