@@ -1045,7 +1045,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     try {
       const lockRaw = fs.readFileSync(path.join(lockPaths.gskills, 'install.lock'), 'utf8');
       expect(lockRaw).not.toContain('example-env-marker');
-      expect(lockRaw.trim()).toBe(String(process.pid));
+      expect(lockRaw.split('\n')).toEqual([String(process.pid), '', expect.stringMatching(/^start .+/), '']);
     } finally {
       unlock();
     }
