@@ -157,7 +157,7 @@ export function hooksWired(
 }
 
 type Moves = Map<string, string | null>;
-function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean, claudeOpts?: ClaudeHookOptions) {
+function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean | 'copies', claudeOpts?: ClaudeHookOptions) {
   const changed = new Set<string>();
   const moves: Moves = new Map();
   if (
@@ -169,7 +169,7 @@ function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean, 
     throw new Error('Invalid hooks object.');
   for (const [event, sub] of Object.entries(events)) {
     // Codex can take over Claude Code's hooks as they are. On Windows gskills' own
-    // copies there make way for the Codex ones.
+    // copies there make way for the Codex ones; 'copies' removes only those.
     const copies = harness === 'codex' && process.platform === 'win32';
     const wanted = !remove && !(harness === 'codex' && event === 'PostToolUse');
     if (!wanted && !remove && !copies) continue;
@@ -199,7 +199,7 @@ function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean, 
           moves.set(key, null);
           return;
         }
-        if (knownMatcher && owned(h, sub, harness, target)) {
+        if (remove !== 'copies' && knownMatcher && owned(h, sub, harness, target)) {
           if (remove) {
             moves.set(key, null);
             return;
@@ -683,7 +683,7 @@ function publish(p: string, text: string | null) {
     if (existsSync(p)) unlinkSync(p);
   } else writeFileDurable(p, text, existsSync(p) ? statSync(p).mode & 0o777 : 0o600);
 }
-export function editCodexHooks(hooks: string, config: string, target: HookInstall, remove = false) {
+export function editCodexHooks(hooks: string, config: string, target: HookInstall, remove: boolean | 'copies' = false) {
   mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
   mkdirSync(dirname(hooks), { recursive: true, mode: 0o700 });
   const p = destination(hooks),

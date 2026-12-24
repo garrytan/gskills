@@ -155,3 +155,15 @@ test('an update replaces older hook commands, and removing gskills keeps your ow
   expect(fs.existsSync(command)).toBe(false);
   for (const file of files) for (const groups of Object.values(JSON.parse(read(file)).hooks)) expect(groups).toEqual([mine]);
 });
+
+test('copies of Claude Code hooks in Codex go away when gskills is only in Claude Code', () => {
+  const only = path.join(root, 'only claude');
+  const file = path.join(only, '.codex', 'hooks.json');
+  for (const dir of ['.claude', '.codex']) fs.mkdirSync(path.join(only, dir), { recursive: true });
+  const mine = { hooks: [{ type: 'command', command: 'echo mine' }] };
+  const copy = ['GSKILLS_HOME=' + path.join(only, '.gskills'), process.execPath, '--no-env-file', '--config=NUL', path.join(only, '.gskills', 'app', 'hooks', 'gskills-hook.mjs'), 'session-start', '--harness', 'claude-code'];
+  fs.writeFileSync(file, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'env ' + copy.map((w) => "'" + w + "'").join(' '), timeout: 5 }] }, mine] } }));
+  const r = start(root, BASH, ['-c', 'sh ' + word(path.join(REPO, 'install.mjs')) + ARGS.replace(',codex', '')], { env: { ...env, HOME: only, USERPROFILE: only } });
+  expect(r.status, r.out.slice(-1500)).toBe(0);
+  expect(JSON.parse(fs.readFileSync(file, 'utf8')).hooks).toEqual({ SessionStart: [mine] });
+});
