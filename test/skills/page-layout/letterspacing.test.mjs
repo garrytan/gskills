@@ -60,14 +60,14 @@ test.skipIf(!chrome || !poppler)("pages a real Chrome prints have even spacing w
     const print = async (page, browser, conf) => {
       computer(conf);
       const pdf = join(dir, "lib.pdf");
-      const r = await printPdf(page, pdf, { env: { ...process.env, GSKILLS_BROWSER: browser }, noSandbox: true, denyAll: true, timeoutMs: 30000 });
+      const r = await printPdf(page, pdf, { env: { GSKILLS_BROWSER: browser }, noSandbox: true, denyAll: true, timeoutMs: 30000 });
       if (/did not finish/.test(r.error ?? "")) return null;
       expect(r).toMatchObject({ ok: true });
       return pdf;
     };
     const printLayout = async (page, conf) => {
       computer(conf);
-      const pdf = join(dir, "layout.pdf"), b = await launch({ noSandbox: true, deadline: 30000, env: { ...process.env, GSKILLS_BROWSER: chrome } });
+      const pdf = join(dir, "layout.pdf"), b = await launch({ noSandbox: true, deadline: 30000, env: { GSKILLS_BROWSER: chrome } });
       try { await b.goto(pathToFileURL(page).href); writeFileSync(pdf, Buffer.from((await b.page("Page.printToPDF", { preferCSSPageSize: true })).data, "base64")); } finally { await b.close(); }
       return pdf;
     };

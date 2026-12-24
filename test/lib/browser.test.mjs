@@ -73,6 +73,17 @@ test("on Linux Chrome gets its own font settings, which load the computer's and 
   for (const platform of ["darwin", "win32"]) expect(fontSettings(join(dir, "never-made"), { env: { FONTCONFIG_FILE: conf }, platform })).toEqual({});
 });
 
+test.skipIf(process.platform !== "linux")("a caller's own env doesn't drop the font settings Chrome would inherit", async () => {
+  const conf = join(dir, "custom.conf"), before = process.env.FONTCONFIG_FILE;
+  writeFileSync(conf, "<fontconfig></fontconfig>");
+  let used;
+  process.env.FONTCONFIG_FILE = conf;
+  try {
+    await renderedHtml(join(dir, "page.html"), { env, run: async (file, args, options) => { used = readFileSync(options.env.FONTCONFIG_FILE, "utf8"); return { code: 0, stdout: "" }; } });
+  } finally { if (before === undefined) delete process.env.FONTCONFIG_FILE; else process.env.FONTCONFIG_FILE = before; }
+  expect(used).toContain("<include>" + conf + "</include>");
+});
+
 test("failures and timeouts are reported", async () => {
   expect((await renderedHtml("https://example.com", { env, run: recorder({ code: 1, stdout: "", stderr: "boom" }).run })).error).toContain("boom");
   expect((await renderedHtml("https://example.com", { env, timeoutMs: 5, run: recorder({ code: 1, timedOut: true }).run })).error).toContain("5 ms");
