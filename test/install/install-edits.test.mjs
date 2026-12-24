@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { atomicReplaceSlot } from '../../lib/install/folder-host.mjs';
+import { atomicReplaceSlot, inspectFolderInventory, inventoryDigest } from '../../lib/install/folder-host.mjs';
 import { digestAt, recoverSwaps, swapFolder } from '../../lib/install/install-run.mjs';
 import { bun, gskills, install, jsonError, makeEnv as makeBareEnv, makeLinkedEnv as makeEnv, makeSource, readJson, REPO, run, shimBin, testDir, whichReal } from './helpers.mjs';
 
@@ -795,6 +795,22 @@ atomicReplaceSlot(dest, { 'SKILL.md': file('after'), 'other.md': file('after') }
     if (!fs.existsSync(file)) fs.writeFileSync(file, 'my own skill');
     expect(fs.readFileSync(file, 'utf8')).toBe('my own skill');
     expect(fs.existsSync(path.join(s.dest, 'text.md'))).toBe(true);
+  });
+
+  test.each(['draft.md', 'notes.md'])('%s, saved just before a workflow that cannot be moved is replaced, stays', (name) => {
+    const s = skillToSwap('saved-before-delete');
+    const file = (text) => ({ content: Buffer.from(text), mode: 0o644 });
+    const real = { renameSync: fs.renameSync, rmSync: fs.rmSync, writeFileSync: fs.writeFileSync };
+    const save = (p) => { if (String(p).startsWith(s.dest)) { Object.assign(fs, { rmSync: real.rmSync, writeFileSync: real.writeFileSync }); write(s.dest, { [name]: 'my own notes\n' }); } };
+    fs.renameSync = (from, to) => { if (from === s.dest) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' }); return real.renameSync(from, to); };
+    fs.rmSync = (p, o) => { save(p); return real.rmSync(p, o); };
+    fs.writeFileSync = (p, ...rest) => { save(p); return real.writeFileSync(p, ...rest); };
+    const skills = path.dirname(s.dest);
+    try {
+      atomicReplaceSlot(s.dest, { 'SKILL.md': file('after'), 'other.md': file('new') }, { rootAbs: skills, rootReal: fs.realpathSync(skills), fallbackStageParent: s.gskills, expectedBeforeDigest: inventoryDigest(inspectFolderInventory(s.dest)) });
+    } finally { Object.assign(fs, real); }
+    expect(read(s.dest)[name]).toBe('my own notes\n');
+    expect(fs.existsSync(path.join(s.dest, 'SKILL.md'))).toBe(true);
   });
 
   test('an update killed while it deletes a skill that cannot be moved finishes when it is run again', () => {
