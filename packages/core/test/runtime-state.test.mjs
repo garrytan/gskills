@@ -548,6 +548,45 @@ test('modifying an owned command retires its approval but keeps an explicit disa
   editCodexHooks(hooks, config, { ...target, bun: '/other/bun' });
   assert.equal(readFileSync(config, 'utf8'), state + 'enabled = false\n');
 });
+test('Codex hooks install, reinstall and uninstall under a plain [hooks.state] parent table', (t) => {
+  const h = root(t),
+    hooks = join(h, 'hooks.json'),
+    config = join(h, 'config.toml'),
+    target = { app: h, home: h, bun: '/bin/bun' };
+  const theirs = (name) => ({ hooks: [{ type: 'command', command: 'echo ' + name }] });
+  const key = (i) => JSON.stringify(hooks + ':session_start:' + i + ':0');
+  const table = (i, body) => '[hooks.state.' + key(i) + ']\n' + body + '\n';
+  const settings = (last) =>
+    'model = "example"\n\n[hooks.state] # mine\n\n' + table(0, 'enabled = true\ntrusted_hash = "a"') + '\n' + table(last, 'trusted_hash = "b"');
+
+  put(hooks, { hooks: { SessionStart: [theirs('a'), theirs('b')] } });
+  writeFileSync(config, settings(1));
+  editCodexHooks(hooks, config, target);
+  assert.deepEqual(json(hooks).hooks.SessionStart.slice(0, 2), [theirs('a'), theirs('b')]);
+  assert.equal(readFileSync(config, 'utf8'), settings(1));
+
+  const installed = json(hooks);
+  editCodexHooks(hooks, config, target);
+  assert.deepEqual(json(hooks), installed);
+  editCodexHooks(hooks, config, { ...target, bun: '/other/bun' });
+  assert.equal(readFileSync(config, 'utf8'), settings(1));
+
+  const moved = json(hooks);
+  moved.hooks.SessionStart = [theirs('a'), moved.hooks.SessionStart[2], theirs('b')];
+  put(hooks, moved);
+  writeFileSync(config, settings(2) + '\n' + table(1, 'trusted_hash = "gskills"'));
+  editCodexHooks(hooks, config, target, true);
+  assert.deepEqual(json(hooks).hooks, { SessionStart: [theirs('a'), theirs('b')] });
+  assert.equal(readFileSync(config, 'utf8').trimEnd(), settings(1).trimEnd());
+
+  for (const bad of ['[[hooks.state]]\n', '[hooks.state]\n' + key(0) + ' = { enabled = true }\n']) {
+    writeFileSync(config, bad);
+    const before = readFileSync(hooks, 'utf8');
+    assert.throws(() => editCodexHooks(hooks, config, { ...target, bun: '/third/bun' }) ?? editCodexHooks(hooks, config, target, true));
+    assert.equal(readFileSync(config, 'utf8'), bad);
+    assert.equal(readFileSync(hooks, 'utf8'), before);
+  }
+});
 test('both hosts elect one prompt winner independent of the calling host; SessionStart keeps standalone pins', async (t) => {
   const h = root(t),
     home = join(h, '.gbrain');

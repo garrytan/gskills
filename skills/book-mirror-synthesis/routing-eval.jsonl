@@ -3,6 +3,7 @@
 {"intent":"synthesize the book mirror into the short version","expected_skill":"book-mirror-synthesis"}
 {"intent":"what did the book mirror tell me overall","expected_skill":"book-mirror-synthesis"}
 {"intent":"ten section synthesis of the mirror please","expected_skill":"book-mirror-synthesis"}
+{"intent":"Synthesize my finished book mirror.","expected_skill":"book-mirror-synthesis"}
 {"intent":"boil down my personalized book into the core patterns","expected_skill":"book-mirror-synthesis"}
 {"intent":"Please make a personalized version of this EPUB book chapter by chapter","expected_skill":"book-mirror","ambiguous_with":["book-mirror-synthesis"]}
 {"intent":"Mirror this book against my life in two columns","expected_skill":"book-mirror","ambiguous_with":["book-mirror-synthesis"]}

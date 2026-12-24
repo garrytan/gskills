@@ -116,6 +116,13 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(stJson.harnesses.hermes.hooks).toBe('wired');
     expect(stJson.harnesses.hermes.external_dirs_present).toBe(true);
     expect(stJson.harnesses.hermes.allowlist_approved).toBe(true);
+    expect(stJson.harnesses.hermes.delivery_verified).toBe(true);
+    const approvedText = fs.readFileSync(alPath, 'utf8');
+    fs.writeFileSync(alPath, JSON.stringify({ approvals: [] }), 'utf8');
+    const waiting = JSON.parse(gskills(['status', '--json'], env).stdout).harnesses.hermes;
+    expect(waiting.allowlist_approved).toBe(false);
+    expect(waiting.delivery_verified).toBe(false);
+    fs.writeFileSync(alPath, approvedText, 'utf8');
 
     const docRes = gskills(['doctor', '--json'], env);
     expect(docRes.status).toBe(0);
