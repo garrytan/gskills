@@ -1,9 +1,10 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { dirSource } from '../../lib/install/manifest.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
-import { batchTreeEntries, checkUpdates, compareAncestry, DEFAULT_ORIGIN, fetchBranch, fetchRelease, fetchVerifiedTree, INSTALLER_PARTS, isLocalOrigin, localOriginPath, releaseOrigin, resolveEffectiveOrigin, writeTree } from '../../lib/install/release.mjs';
+import { batchTreeEntries, checkUpdates, compareAncestry, DEFAULT_ORIGIN, fetchBranch, fetchRelease, fetchVerifiedTree, INSTALLER_PARTS, isLocalOrigin, localOriginPath, releaseOrigin, remoteBranchCommit, remoteTags, resolveEffectiveOrigin, writeTree } from '../../lib/install/release.mjs';
 import { gskillsPaths, hashTree, notJunk } from '../../lib/install/util.mjs';
 import { bun, commitAll, configSnapshot, git, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource, publish, readJson, REPO, run, shimBin, testDir } from './helpers.mjs';
 
@@ -628,5 +629,31 @@ describe('origin precedence, verified tree equality, fetchBranch, and bounded an
     expect(fs.readFileSync(path.join(chunkedDest, 'dup-b.txt'), 'utf8')).toBe('identical content across two paths\n');
     expect(fs.readFileSync(path.join(chunkedDest, 'binary.bin'))).toEqual(Buffer.from([0, 1, 2, 10, 13, 255, 128, 0]));
     expect((fs.statSync(path.join(chunkedDest, 'nested', 'run.sh')).mode & 0o111) !== 0).toBe(true);
+  });
+
+  test('git ls-remote runs from a fixed folder', () => {
+    const root = testDir('release-git-cwd');
+    const v1 = publish(root, 'v1.0.0', 'skills-v1');
+    const cwdLog = path.join(root, 'git-cwd.log');
+    const realGit = run('which', ['git'], process.env).stdout.trim();
+    const shimDir = shimBin(root, {
+      git: 'pwd -P >> ' + JSON.stringify(cwdLog) + '\nPATH=' + JSON.stringify(process.env.PATH) + ' exec ' + JSON.stringify(realGit) + ' "$@"',
+    });
+    const env = { ...process.env, PATH: shimDir + ':' + process.env.PATH };
+    const work = path.join(root, 'caller-dir');
+    fs.mkdirSync(work);
+    const branch = git(v1.origin, 'symbolic-ref', '--short', 'HEAD').trim();
+    const prevCwd = process.cwd();
+    try {
+      process.chdir(work);
+      expect(remoteTags(v1.origin, env)['v1.0.0']?.commit).toBe(v1.commit);
+      expect(remoteBranchCommit(v1.origin, branch, env)).toBe(v1.commit);
+    } finally {
+      process.chdir(prevCwd);
+    }
+    const wantRoot = fs.realpathSync(path.parse(path.resolve(os.homedir())).root);
+    const seen = fs.readFileSync(cwdLog, 'utf8').trim().split('\n').filter(Boolean);
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    for (const dir of seen) expect(dir).toBe(wantRoot);
   });
 });

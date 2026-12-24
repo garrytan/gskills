@@ -2,6 +2,8 @@
 
 ## 1.1.1 (2026-12-24)
 
+- Includes a security fix. Please update.
+
 - `gskills rollback`, `install.mjs --rollback` and `install.mjs --resume` are gone, and so are the copies of the old version that every install kept for them. Copies an older gskills saved stay on your machine. The hold that `gskills rollback` left on a release ends with the next install.
 
 - To go back, run the installer of the release you had, from your home folder. For v1.1.0:
@@ -24,7 +26,7 @@
 
 - After an update that stopped, `gskills sync` installed the whole release again even when there was nothing new, until one of those runs finished. Installing by hand now ends that.
 
-- gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where. On OpenClaw, this now also covers skills that a release removes, workspaces on another disk, and the `lib/` and `config/` files next to your skills. Two cases are left: what a program writes into a file it already has open while gskills replaces that file can be lost, and so can an edit when `gskills skills off` or `gskills skills on` is stopped partway and then run again. Both are planned to be fixed by January 6, 2027.
+- gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where. On OpenClaw, this now also covers skills that a release removes, workspaces on another disk, and the `lib/` and `config/` files next to your skills. In a few cases an edit can still be lost: when a program writes into a file it already has open while gskills replaces that file, when you save a file in the very moment gskills deletes or replaces it, and when `gskills skills off` or `gskills skills on` is stopped partway and then run again. We plan to fix these by January 6, 2027.
 
 - gskills now says when automatic updates are paused, why, and which command ends it: after an install, in `gskills doctor`, `gskills sync` and `gskills sync status`, and at the start of a session once a newer release is out. The commands `gskills updates` prints no longer contain `--expect-commit`, which also paused automatic updates without saying so. The OpenClaw install commands in the docs don't either.
 
