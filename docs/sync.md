@@ -86,7 +86,11 @@ Automatic updates leave an install as it is in these cases:
 | `~/.gskills/sync/disabled` exists. | Delete that file. |
 | `GSKILLS_AUTO_UPDATE=off` or `GSKILLS_UPDATE_CHECK=off` is set. | Unset it. |
 
-The installer, `gskills doctor`, `gskills sync`, `gskills sync --check` and `gskills sync status` say so, with the command that ends it (`updates_paused` in `--json`). When a scheduled check then finds a newer release, the next session start says it once too, in the tools where gskills has a session-start hook. OpenClaw has none.
+The installer, `gskills doctor`, `gskills sync`, `gskills sync --check` and `gskills sync status` say so, with the command that ends it (`updates_paused` in `--json`). When a scheduled check then finds a newer release, the next session start says it once too, in the tools where gskills has a session-start hook.
+
+On OpenClaw, the agent also tells you in chat, at most once a day, why updates are paused and which command ends it. Only you hear it: in the gateway's web chat, or in a direct message from an account that is listed in OpenClaw's `commands.ownerAllowFrom` or that GBrain knows as the owner. Group chats and other people's messages never get it. When the last scheduled check found nothing newer, a pin or check-only stays quiet. Without GBrain the `gskills-skill-resolver` plugin says it; beside GBrain's plugin, a second small one, `gskills-update-notice`, does. An OpenClaw install made with `--openclaw-workspace` or `--no-resolver-only` has no plugin, so its chat says nothing.
+
+OpenClaw keeps all direct messages in one session unless you set `session.dmScope`. If you let other people message your agent that way, they share your chat history, and this line is part of it.
 
 What a stopped update leaves behind, and the hold that `gskills rollback` set in `v1.1.0` and older, end with the next install.
 

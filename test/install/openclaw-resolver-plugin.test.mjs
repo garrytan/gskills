@@ -14,6 +14,7 @@ import {
   stageOpenclawPlugin,
 } from '../../lib/install/openclaw-plugin.mjs';
 import { folderInventoryDigest } from '../../lib/install/folder-host.mjs';
+import { installNoticePlugin, NOTICE_PLUGIN_ID, noticePluginDir, removeNoticePlugin } from '../../lib/install/openclaw-notice.mjs';
 import { ensureResolverBundle, pruneResolverBundles } from '../../lib/install/resolver.mjs';
 import { gskillsPaths, readJson, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { bun, install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
@@ -110,9 +111,10 @@ function makeFakeOpenclawEnv(label, {
     '  c.plugins.load ??= {};',
     '  c.plugins.load.paths = [...new Set([...(c.plugins.load.paths ?? []), dir])];',
     '  c.plugins.entries ??= {};',
-    '  c.plugins.entries["gskills-skill-resolver"] = { ...(c.plugins.entries["gskills-skill-resolver"] ?? {}), enabled: true };',
+    '  const id = JSON.parse(fs.readFileSync(path.join(dir, "openclaw.plugin.json"), "utf8")).id;',
+    '  c.plugins.entries[id] = { ...(c.plugins.entries[id] ?? {}), enabled: true };',
     '  c.plugins.installs ??= {};',
-    '  c.plugins.installs["gskills-skill-resolver"] = { source: "path", sourcePath: dir, installPath: dir };',
+    '  c.plugins.installs[id] = { source: "path", sourcePath: dir, installPath: dir };',
     '  saveCfg(c);',
     '  if (timeoutOnStep === "install" && !tracker.timeoutConsumed) {',
     '    tracker.timeoutConsumed = true;',
@@ -550,6 +552,160 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     } finally {
       await handlers.close();
     }
+  });
+
+  test('tells the owner once a day that automatic updates are paused, and nobody else', async () => {
+    const h = makeFakeOpenclawEnv('oc-paused-line');
+    const r = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], h.env);
+    expect(r.status, r.out).toBe(0);
+    const mod = await import(pathToFileURL(path.join(h.gskillsHome, 'plugins', 'openclaw', OPENCLAW_PLUGIN_ID, 'index.js')).href + '?t=' + Date.now());
+    const syncFile = path.join(h.gskillsHome, 'sync', 'state.json');
+    const disabledFile = path.join(h.gskillsHome, 'sync', 'disabled');
+    const ledger = path.join(h.gskillsHome, 'private', 'session-notified.json');
+    const savedSync = fs.existsSync(syncFile) ? readJson(syncFile) : {};
+    const savedReceipt = readJson(h.paths.receipt);
+    const sync = (config, extra = {}) => writeJson(syncFile, { ...savedSync, ...extra, config: { ...savedSync.config, ...config } });
+    const pin = (on) => writeJson(h.paths.receipt, on ? { ...savedReceipt, source: { ...savedReceipt.source, kind: 'release', tag: 'v1.0.0', commit_pinned: true, expect_commit: 'a'.repeat(40) } } : savedReceipt);
+    const forget = () => fs.rmSync(ledger, { force: true });
+    const openclawConfig = { agents: { defaults: { workspace: h.ws } }, commands: { ownerAllowFrom: ['owner-1', 'telegram:42', 'discord:user:77', '*'] } };
+    const env = { ...h.env, GSKILLS_AUTO_UPDATE: '', GSKILLS_UPDATE_CHECK: '' };
+    const handlers = mod.createPluginHandlers({ env, openclawConfig, pluginConfig: { excludedAgentIds: ['quiet'] }, preWarm: false });
+    const owner = { agentId: 'main', sessionId: 's1', sessionKey: 'agent:main:main', senderId: 'owner-1', trigger: 'user' };
+    const say = async (ctx = {}, prompt = 'hi', use = handlers) => (await use.beforePromptBuild({ prompt }, { ...owner, ...ctx }))?.appendContext ?? '';
+    const LINE = 'automatic updates are paused: ';
+    const QR = 'Make a QR code for https://example.com';
+    try {
+      expect(await say()).not.toContain(LINE);
+      sync({ mode: 'check-only' });
+      for (const ctx of [
+        { senderId: 'someone-else' },
+        { senderId: undefined },
+        { senderId: '*' },
+        { senderId: '42', messageProvider: 'discord' },
+        { senderIsOwner: false },
+        { sessionKey: 'agent:main:telegram:group:7' },
+        { sessionKey: 'agent:main:subagent:7' },
+        { senderId: 'gateway-client', messageProvider: 'webchat', sessionKey: 'agent:main:channel:general' },
+        { memoryAudience: { kind: 'conversation' } },
+        { trigger: 'cron' },
+        { inputProvenance: { kind: 'inter_session' } },
+        { agentId: 'quiet' },
+      ]) expect(await say(ctx), JSON.stringify(ctx)).not.toContain(LINE);
+      const off = mod.createPluginHandlers({ env: { ...env, GSKILLS_RESOLVER: 'off' }, openclawConfig, preWarm: false });
+      expect(await say({}, 'hi', off)).toBe('');
+      off.close();
+      expect(fs.existsSync(ledger)).toBe(false);
+
+      const first = await say({}, QR);
+      expect(first).toContain('qr-code');
+      expect(first).toContain(LINE + 'the sync mode is check-only. To end this: ');
+      expect(first).toContain('sync config --mode deterministic\n</gskills_sync>');
+      expect(await say()).not.toContain(LINE);
+      expect(await say({ sessionId: 's2', senderId: 'gateway-client', messageProvider: 'webchat' })).not.toContain(LINE);
+      const doc = readJson(ledger);
+      doc.entries[0].notified_at = new Date(Date.now() - 25 * 3600_000).toISOString();
+      writeJson(ledger, doc);
+      expect(await say({ senderId: '42', messageProvider: 'telegram' })).toContain(LINE);
+      expect(await say()).not.toContain(LINE);
+      for (const ctx of [{ senderId: 'gateway-client', messageProvider: 'webchat' }, { senderId: '77', messageProvider: 'discord' }, { senderId: undefined, memoryAudience: { kind: 'owner-private' } }]) {
+        forget();
+        expect(await say(ctx), JSON.stringify(ctx)).toContain(LINE);
+      }
+
+      forget();
+      sync({}, { last_status: 'pinned_update_available' });
+      pin(true);
+      expect(await say()).toContain(LINE + 'this install is pinned to v1.0.0 (--expect-commit). To end this: ');
+      forget();
+      sync({}, { last_status: 'up_to_date' });
+      expect(await say()).not.toContain(LINE);
+      fs.writeFileSync(disabledFile, '');
+      expect(await say()).toContain(disabledFile + ' exists');
+      fs.rmSync(disabledFile);
+      forget();
+      pin(false);
+      expect(await say()).not.toContain(LINE);
+
+      sync({ mode: 'check-only' });
+      fs.rmSync(path.dirname(ledger), { recursive: true, force: true });
+      fs.writeFileSync(path.dirname(ledger), 'not a folder');
+      expect(await say()).not.toContain(LINE);
+      expect(await say({ sessionId: 's3' }, QR)).toContain('qr-code');
+      fs.rmSync(path.dirname(ledger));
+      expect(await say()).toContain(LINE);
+    } finally {
+      handlers.close();
+    }
+  });
+
+  test('beside GBrain\'s plugin a small one says it: installed once, left off when its owner turns it off, and taken out again', async () => {
+    const before = { agents: { entries: {} }, plugins: { load: { paths: ['/opt/other-plugin'] }, entries: { 'gbrain-skill-resolver': { enabled: true } } } };
+    const h = makeFakeOpenclawEnv('oc-notice', { initialConfig: before });
+    const gbrainState = path.join(h.root, 'gbrain-resolver.json');
+    writeJson(gbrainState, { agents: { main: { owner_sender_ids: ['telegram:42'] } } });
+    const logged = [];
+    const put = (opts = {}) => installNoticePlugin(h.paths, h.env, { stateDir: h.ocState, gbrainState, log: (s) => logged.push(s), ...opts });
+    const dir = noticePluginDir(h.paths);
+    expect(put({ dryRun: true })).toEqual([]);
+    expect(fs.existsSync(dir)).toBe(false);
+    const commands = put({ planOnly: true });
+    expect(commands).toHaveLength(2);
+    expect(readJson(h.cfgPath)).toEqual(before);
+
+    put();
+    const after = readJson(h.cfgPath).plugins;
+    expect(after.allow).toBeUndefined();
+    expect(after.load.paths).toEqual(['/opt/other-plugin', dir]);
+    expect(after.entries[NOTICE_PLUGIN_ID]).toEqual({ enabled: true, hooks: { allowConversationAccess: true } });
+    expect(put({ planOnly: true })).toEqual([]);
+    for (const off of [(p) => { p.entries[NOTICE_PLUGIN_ID] = { enabled: false }; }, (p) => { p.entries[NOTICE_PLUGIN_ID] = { enabled: true }; p.allow = ['gbrain-skill-resolver']; }, (p) => { p.deny = [NOTICE_PLUGIN_ID]; }, (p) => { p.enabled = false; }]) {
+      const doc = structuredClone(before);
+      off(doc.plugins);
+      writeJson(h.cfgPath, doc);
+      expect(put({ planOnly: true })).toEqual([]);
+      put();
+      expect(readJson(h.cfgPath)).toEqual(doc);
+    }
+    expect(logged).toEqual([]);
+
+    fs.mkdirSync(path.join(h.gskillsHome, 'app'), { recursive: true });
+    for (const part of ['hooks', 'lib', 'package.json']) fs.symlinkSync(path.join(REPO, part), path.join(h.gskillsHome, 'app', part));
+    writeJson(h.paths.state, { schema_version: 1, harnesses: { openclaw: {} } });
+    writeJson(path.join(h.gskillsHome, 'sync', 'state.json'), { schema_version: 1, config: { mode: 'check-only' } });
+    let hook;
+    (await import(pathToFileURL(path.join(dir, 'index.js')).href)).default.register({ config: {}, on: (name, fn) => { expect(name).toBe('before_prompt_build'); hook = fn; } });
+    const dm = { agentId: 'main', sessionKey: 'agent:main:main', messageProvider: 'telegram', trigger: 'user' };
+    expect(await hook({ prompt: 'hi' }, { ...dm, senderId: '55' })).toBeUndefined();
+    expect((await hook({ prompt: 'hi' }, { ...dm, senderId: '42' })).appendContext).toContain('automatic updates are paused: the sync mode is check-only');
+    expect(await hook({ prompt: 'hi' }, { ...dm, senderId: '42' })).toBeUndefined();
+
+    writeJson(h.cfgPath, before);
+    put();
+    expect(removeNoticePlugin(h.paths, h.env, { stateDir: h.ocState })).toBeNull();
+    const left = readJson(h.cfgPath).plugins;
+    expect({ load: left.load, entries: left.entries }).toEqual(before.plugins);
+    expect(fs.existsSync(dir)).toBe(false);
+
+    put();
+    const linked = readJson(h.cfgPath);
+    const other = { ...h.env, GSKILLS_HOME: path.join(h.root, 'other-home') };
+    const otherPaths = gskillsPaths(other);
+    installNoticePlugin(otherPaths, other, { stateDir: h.ocState });
+    expect(removeNoticePlugin(otherPaths, other, { stateDir: h.ocState })).toBeNull();
+    expect(readJson(h.cfgPath)).toEqual(linked);
+    expect(fs.existsSync(noticePluginDir(otherPaths))).toBe(false);
+    const stub = path.join(h.root, 'fake-openclaw.mjs');
+    const works = fs.readFileSync(stub, 'utf8');
+    fs.writeFileSync(stub, works.replace('const failUninstall = false', 'const failUninstall = true'));
+    expect(removeNoticePlugin(h.paths, h.env, { stateDir: h.ocState })).toBe('openclaw plugins uninstall ' + NOTICE_PLUGIN_ID + ' --force');
+    expect(readJson(h.cfgPath)).toEqual(linked);
+    expect(fs.existsSync(dir)).toBe(true);
+    fs.writeFileSync(stub, works);
+    expect(removeNoticePlugin(h.paths, h.env, { stateDir: h.ocState })).toBeNull();
+
+    fs.rmSync(path.join(h.env.PATH, 'openclaw'));
+    put();
+    expect(logged.join()).toContain('Everything else works');
   });
 
   test('T13 + T15: legacy bulk install never silently flips on reinstall/sync; explicit --resolver-only migration retains lib/ and config/ when user-edited skills survive', () => {
