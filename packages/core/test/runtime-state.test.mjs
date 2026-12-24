@@ -395,7 +395,7 @@ test('on Windows, Codex hooks need no POSIX shell and replace the older form', a
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
   try {
-    for (let i = 0; i < 2; i++) editCodexHooks(p, join(h, 'config.toml'), target);
+    for (const end of ['', '\\']) editCodexHooks(p, join(h, 'config.toml'), { ...target, home: home + end });
     const hooks = json(p).hooks;
     const command = [target.bun, '--no-env-file', '--config=NUL', '--tsconfig-override=C:\\NUL', '--env-file=C:\\NUL', script, 'user-prompt', '--harness', 'codex', 'GSKILLS_HOME=' + home, 'GSKILLS_STATE_ROOT=' + home]
       .map((word) => '"' + word + '"')

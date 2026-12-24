@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { BUN_SAFE_FLAGS } from '../../lib/install/util.mjs';
 
 setDefaultTimeout(600_000);
 
@@ -88,7 +89,7 @@ test('gskills uses its own settings and programs in any folder', () => {
   const own = word(path.join(home, '.bun', 'bin', 'gskills'));
   for (const cwd of folders) {
     const at = ' in ' + path.basename(cwd);
-    for (const sub of ['status --json', 'doctor', 'sync status', 'skills list']) check('gskills ' + sub + at, inBash(cwd, own + ' ' + sub), (r) => r.status !== null && r.status < 2);
+    for (const sub of ['status --json', 'doctor', 'sync status', 'mine status']) check('gskills ' + sub + at, inBash(cwd, own + ' ' + sub), (r) => r.status !== null && r.status < 2);
     check('bin/gskills' + at, inBash(cwd, word(path.join(REPO, 'bin', 'gskills')) + ' status --json'));
     for (const h of claude) check('Claude Code ' + h.event + at, inBash(cwd, h.command, input(h.event, cwd)));
     for (const h of codex) check('Codex ' + h.event + at, inCmd(cwd, h.command, input(h.event, cwd)));
@@ -96,6 +97,16 @@ test('gskills uses its own settings and programs in any folder', () => {
   expect(failed).toEqual([]);
   const answer = inCmd(folders[0], codex.find((h) => h.event === 'UserPromptSubmit').command, input('UserPromptSubmit', path.join(root, 'plain')));
   expect(answer.stdout).toContain('hookSpecificOutput');
+});
+
+test('gskills starts GBrain from the top of the disk', () => {
+  const probe = path.join(root, 'probe.mjs');
+  fs.writeFileSync(probe, 'const { runGbrain } = await import(' + JSON.stringify(path.join(REPO, 'lib', 'install', 'util.mjs')) + '); console.log(runGbrain(process.execPath, ["-e", "console.log(process.cwd())"]).stdout);\n');
+  for (const cwd of folders) {
+    const r = start(cwd, process.execPath, [...BUN_SAFE_FLAGS, probe]);
+    expect(r.stdout.trim(), r.out).toBe(path.parse(home).root);
+    expect(r.from).toEqual([]);
+  }
 });
 
 test('an update replaces older hook commands, and removing gskills keeps your own', () => {

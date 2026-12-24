@@ -103,7 +103,7 @@ function command(target: HookInstall, sub: string, harness: Carrier) {
   ];
   // On Windows only Claude Code runs hooks in a POSIX shell. cmd.exe has no env
   // and no single quotes, so for the others the settings come last.
-  if (windows && harness !== 'claude-code') return [...run, ...settings].map((s) => '"' + s + '"').join(' ');
+  if (windows && harness !== 'claude-code') return [...run, ...settings].map((s) => '"' + s.replace(/\\+$/, '') + '"').join(' ');
   return 'env ' + [...settings, ...run].map(quote).join(' ');
 }
 function owned(item: Item, sub: string, harness: Carrier, target: HookInstall) {
