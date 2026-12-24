@@ -77,7 +77,7 @@ anti_triggers:
 
 A screenshot that will be shared has to be readable on its own. This skill
 captures, has a vision model grade the capture, and retakes with a specific
-fix until it passes or three tries are used.
+fix until it passes.
 
 For a full, checkable copy of a page use `web-archive`. For a highlighted
 quote from an article use `quote-card`.
@@ -119,10 +119,9 @@ overall) with the one fix most likely to help. It needs the API key for that
 model's provider.
 
 Grading sends the image to that provider and costs a small amount per check.
-When the user asked for a checked screenshot, run it (at most three checks per
-image).
+When the user asked for a checked screenshot, run it.
 
-## 4. Retake, at most three times
+## 4. Retake until it passes
 
 Apply the fix the check names, one change at a time:
 
@@ -134,7 +133,9 @@ Apply the fix the check names, one change at a time:
 | unclear without context | capture the legend or title too |
 | sparse or crowded | crop to the part with the information |
 
-After three tries, deliver the best one and say what limited it.
+Check each retake. Stop earlier only when the user says so, when something only
+they can decide or provide is missing, or when there is no fix left to try. Then
+deliver the best one and say what limited it.
 
 ## 5. Deliver
 
@@ -146,4 +147,4 @@ the user's call: ask first.
 ## Hardening notes
 
 - **Added flags:** `scripts/capture.mjs` and `scripts/check.mjs` support `--model`, `--attempt`, `--no-overwrite`, `--no-sandbox` (only when explicitly required by container environment), and `--help`.
-- **SSRF and retake bounds:** Blocks private, loopback, and link-local URLs and credential-bearing URLs, enforces a maximum of three graded retake attempts, avoids overwriting existing captures when `--no-overwrite` is passed, and returns the sanitized URL, viewport, and legibility score.
+- **SSRF and overwrite guards:** Blocks private, loopback, and link-local URLs and credential-bearing URLs, avoids overwriting existing captures when `--no-overwrite` is passed, and returns the sanitized URL, viewport, and legibility score.

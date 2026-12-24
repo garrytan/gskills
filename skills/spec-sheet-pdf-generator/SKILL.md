@@ -125,10 +125,11 @@ Before delivering the package, visually inspect the rendered output:
    - Unbalanced sheet whitespace or aspect-ratio distortion.
 3. If any visual defect appears, adjust `scale`, `sheet.size`, or
    `label_offset_mm` in the component JSON, re-run `lint` and `build`, and
-   re-inspect the newly rendered page (up to 3 repair passes). Never deliver an
-   uninspected output.
-4. If defects are left after the third pass, deliver the best version and say
-   which ones. Do another pass whenever the user asks for one.
+   re-inspect the newly rendered page. Repeat until no defect is left. Never
+   deliver an uninspected output.
+4. Stop earlier only when the user says so, when something only they can decide
+   or provide is missing, or when there is nothing left to change. Then deliver
+   the best version and say which defects are left.
 
 ## Hardening notes
 
