@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.1.2 (2026-12-24)
 
-- Includes a security fix for Windows.
+- Includes a security fix for Windows. If you use gskills on Windows, please update.
+
+- On Windows, gskills' hooks now work in Codex and Claude Code. An update replaces the old hook commands and keeps your own hooks. Codex then asks you once, in `/hooks`, to approve the changed commands. (#216)
+
+- On Windows, gskills needs Bun 1.4 or newer. The installer still accepts older ones, and gskills then crashes. Run `bun upgrade` first.
 
 - When automatic updates are paused, your OpenClaw agent now tells you in chat, at most once a day, why, and which command ends it. Only the owner hears it, in the web chat or a direct message. Next to GBrain's plugin this uses a second small plugin, `gskills-update-notice`; `openclaw plugins disable gskills-update-notice` turns it off. (#211)
+
+- `@gskills/core` is now 1.3.1. It has the Windows changes and nothing else.
 
 ## 1.1.1 (2026-12-24)
 
