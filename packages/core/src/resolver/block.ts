@@ -12,6 +12,8 @@
  * is cut only at whole lines, to the 400-token cap and to what the
  * session's budget has left; OpenClaw trims summaries before using the
  * compact header allowance to preserve exact loadable paths.
+ * GBrain documents a 150-token OpenClaw block, so on that host the real paths count toward the
+ * target: the <this-skill-dir> note goes first, then the last suggestion.
  */
 import { CJK_SLUG_CHARS } from '../util/cjk.js';
 import { isAbsolute, relative, sep } from 'node:path';
@@ -322,7 +324,9 @@ function fitLegacyOpenclawBlock(slice: readonly BlockLine[], load: string, targe
 
 function fitOpenclawBlock(slice: readonly BlockLine[], load: string, target: number, cap: number, allowOverTarget: boolean, canonicalPathBudget: boolean = true): { block: string; tokens: number } | null {
   if (!canonicalPathBudget) {
-    return fitLegacyOpenclawBlock(slice, load, target, cap, allowOverTarget);
+    return fitLegacyOpenclawBlock(slice, load, target, cap, false)
+      ?? fitLegacyOpenclawBlock(slice, load.replace(` ${OPENCLAW_SKILL_DIR_NOTE}`, ''), target, cap, false)
+      ?? (allowOverTarget ? fitLegacyOpenclawBlock(slice, load, target, cap, true) : null);
   }
   const budgetSlice = normalizeBlockLinesForOpenclawBudget(slice);
   const fullBudget = formatEnvelope(budgetSlice.map(l => suggestionLine(l, 'openclaw', OPENCLAW_SUMMARY_MAX_CHARS)), load);
