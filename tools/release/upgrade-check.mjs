@@ -73,10 +73,11 @@ function makeHome(tmp, origin) {
   return { home, env, skills: path.join(home, ".gskills", "skills"), gskills: (args, extra = {}) => run("gskills", args, { cwd: home, env: { ...env, ...extra } }) };
 }
 
+// v1.1.1 removed daily_cap_attempts, daily_cap_usd and dispatch_cmd with the background merges they controlled, so an update may drop them.
 const optOuts = (h) => {
   const s = readJson(path.join(h.home, ".gskills", "state.json"));
   const sync = readJson(path.join(h.home, ".gskills", "sync", "state.json"));
-  return JSON.stringify({ off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, sync: { ...sync.config, track_channel_explicit: undefined }, files: ["mine.off", "follow/auto.off"].filter((f) => fs.existsSync(path.join(h.home, ".gskills", f))) });
+  return JSON.stringify({ off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, sync: { ...sync.config, track_channel_explicit: undefined, daily_cap_attempts: undefined, daily_cap_usd: undefined, dispatch_cmd: undefined }, files: ["mine.off", "follow/auto.off"].filter((f) => fs.existsSync(path.join(h.home, ".gskills", f))) });
 };
 
 function check(from, { tag, manifest, commit }) {
