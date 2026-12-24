@@ -646,6 +646,7 @@ function shiftTables(text: string, prefixes: Set<string>, { moves, changed }: { 
       drop = false;
       untrust = false;
       if (table[0] !== 'hooks' || table[1] !== 'state') continue;
+      if (table.length === 2 && !st.array) continue;
       if (st.array || table.length !== 3) throw new Error('Unsupported hook state table spelling.');
       const parts = /^(.*):([a-z_]+:\d+:\d+)$/.exec(table[2]);
       if (!parts || !prefixes.has(parts[1])) continue;

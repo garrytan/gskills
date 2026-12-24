@@ -4,6 +4,10 @@
 {"intent":"Run a two-column book analysis with brain context","expected_skill":"book-mirror"}
 {"intent":"Apply this book to my life — chapter-by-chapter mapping to the brain","expected_skill":"book-mirror"}
 {"intent":"How does this book apply to me — produce a personalized version","expected_skill":"book-mirror"}
+{"intent":"Mirror this book","expected_skill":"book-mirror"}
+{"intent":"Make a book mirror for one of these books.","expected_skill":"book-mirror"}
+{"intent":"Make a book mirror PDF with beautiful typography.","expected_skill":"book-mirror"}
+{"intent":"Turn this book into a personal chapter-by-chapter mirror.","expected_skill":"book-mirror"}
 // Adversarial: generic book ingest/summary belongs to external GBrain skill media-ingest.
 {"intent":"Process this book and ingest it into my brain","expected_skill":"media-ingest","external_skill":true,"ambiguous_with":["book-mirror"]}
 {"intent":"Ingest this PDF book and extract the entities","expected_skill":"media-ingest","external_skill":true,"ambiguous_with":["book-mirror"]}

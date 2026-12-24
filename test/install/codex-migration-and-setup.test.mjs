@@ -697,6 +697,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(cx.hooks).toBe('wired');
     expect(cx.hooks_approved).toBe(false);
     expect(cx.hooks_approval_status).toBe('unapproved');
+    expect(cx.delivery_verified).toBe(false);
     expect(['enforced', 'partially_enforced']).toContain(cx.guard_enforcement.mode);
     expect(cx.guard_enforcement.enforced_entries).toBeGreaterThan(0);
 
@@ -746,6 +747,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     const approvedStatus = parseLastJson(gskills(['status', '--json'], env).stdout);
     expect(approvedStatus.harnesses.codex.hooks_approved).toBe(true);
     expect(approvedStatus.harnesses.codex.hooks_approval_status).toBe('approved');
+    expect(approvedStatus.harnesses.codex.delivery_verified).toBe(true);
     expect(gskills(['status'], env).stdout).toContain('hooks approval: approved');
 
     // Verify reminder-only guard reporting when guard is turned off or level is 1.

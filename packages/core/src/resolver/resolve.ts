@@ -2437,7 +2437,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       } else {
         const topRatio = Math.max(...primaryPassing.map(x => x.ratio));
         const secFloor = Math.max(topRatio * 0.28, input.top_gate * 0.25);
-        const kept = picked.filter(x => x.explicit || passesGate(x) || (!hasExplicit && x.ratio >= secFloor));
+        // Below its own gate, a skill needs a word of its name or two shared words to be listed behind another.
+        const ridesAlong = (x: Cand) => {
+          if (x.ratio < secFloor) return false;
+          const gs = ranks[x.c]!.gateStats(x.doc);
+          return gs.nameHit || gs.directMatches >= 2;
+        };
+        const kept = picked.filter(x => x.explicit || passesGate(x) || (!hasExplicit && ridesAlong(x)));
         picked.splice(0, picked.length, ...kept);
       }
     }

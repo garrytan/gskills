@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- "Mirror this book" now suggests `book-mirror` before `book-mirror-synthesis`. When your message has every word of a skill's trigger phrase or name, that skill now counts for more than one that shares only some words with it.
+
+- A weak match on a single word of a skill's description, such as "mirror" in the Git cleanup skill, no longer adds an unrelated skill to the suggestions.
+
+- `gskills status` no longer says that delivery is verified while the hooks wait for your approval. In `gskills status --json`, `delivery_verified` is now `false` for Codex and Hermes Agent until you approve gskills' hooks there. Before, it was always `true`. If a script of yours reads that field, expect `false` right after an install or a changed hook.
+
+- A plain `[hooks.state]` line in Codex's `config.toml` no longer stops the install with "Unsupported hook state table spelling." Your own hooks, their order and their approvals stay as they are.
+
+- `@gskills/core` is now 1.3.2, with the changes to suggestions and to Codex's settings file.
+
 ## 1.1.2 (2026-12-24)
 
 - Includes a security fix for Windows. If you use gskills on Windows, please update.

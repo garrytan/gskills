@@ -3,6 +3,9 @@
  * separately from disjunctive per-phrase trigger/routing units and per-file
  * folded child reference docs, taking the best-matching candidate per skill.
  *
+ * A message that has every word of a trigger or of a skill's name gets a bonus,
+ * so a complete short phrase beats part of a longer sibling's name.
+ *
  * Per-phrase IDF coverage and multiple-testing / query-focus dampening on
  * large multi-workflow hubs prevent casual turns that graze 1-2 unrelated
  * words across hundreds of hoisted triggers or dozens of folded reference
@@ -38,6 +41,8 @@ const QUERY_FOCUS_BASE1 = 3;
 const QUERY_FOCUS_POW1 = 1.0;
 const QUERY_FOCUS_BASE2 = 4;
 const QUERY_FOCUS_POW2 = 1.2;
+/** Share of a phrase's idf added when the message has every word of one trigger, or of a name with several words. */
+const COMPLETE_PHRASE_WEIGHT = 0.35;
 
 export interface CorpusStats {
   totalN: number;
@@ -502,8 +507,10 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
   };
   const activeQis: number[] = [];
   const affectedQis: number[] = [];
+  const idfMass = (qis: readonly number[]): number => qis.reduce((sum, qi) => sum + qIx[qi]!.idf, 0);
 
   return {
+    idfMass,
     beginDoc(coreEntries: readonly CoreHitEntry[] | undefined): { coreBase: number; nameEntries: CoreHitEntry[] } {
       const nameEntries: CoreHitEntry[] = [];
       curCoreGen = bump(coreGen, curCoreGen);
@@ -540,7 +547,7 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
     markDedupe(qi: number): void {
       dedupeGen[qi] = curDedupeGen;
     },
-    evalPhrase(u: number, rawQis: number[], M: number, isHub: boolean): { psi: number; qis: number[] } {
+    evalPhrase(u: number, rawQis: number[], M: number, isHub: boolean): { psi: number; qis: number[]; complete: number } {
       curDedupeGen = bump(dedupeGen, curDedupeGen);
       const qis: number[] = [];
       for (const qi of rawQis) {
@@ -549,7 +556,7 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
         dedupeGen[qi] = curDedupeGen;
         qis.push(qi);
       }
-      if (qis.length === 0) return { psi: 0, qis };
+      if (qis.length === 0) return { psi: 0, qis, complete: 0 };
       let hitIdf = 0;
       let directHits = 0;
       for (const qi of qis) {
@@ -557,6 +564,7 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
         hitIdf += q.weight * q.localIdf;
         if (q.direct) directHits++;
       }
+      const complete = directHits >= 2 && directHits === qis.length && hitIdf >= ix.phraseIdf[u]! - 1e-9 ? idfMass(qis) : 0;
       let psi = 1;
       if (isHub || nDirect > 2 || directHits === 0) {
         const totalIdf = ix.phraseIdf[u]!;
@@ -578,7 +586,7 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
           if (nDirect > QUERY_FOCUS_BASE2) psi *= Math.pow(QUERY_FOCUS_BASE2 / nDirect, QUERY_FOCUS_POW2 * hubAlpha);
         }
       }
-      return { psi, qis };
+      return { psi, qis, complete };
     },
     scoreStandalone(nameEntries: readonly CoreHitEntry[], extra1: readonly SparseTerm[], extra2?: readonly SparseTerm[]): number {
       curWorkGen = bump(workGen, curWorkGen);
@@ -816,6 +824,9 @@ export function rankIndex(
       ? { mode: 'core', useCore: true, trigQis: [], routeQis: [], rdQis: [], rbQis: [] }
       : undefined;
 
+    const nameQis = nameEntries.filter(e => qIx[e.qi]!.direct).map(e => e.qi);
+    let complete = nameQis.length >= 2 && nameQis.length === ix.lens[d * 3]! ? scorer.idfMass(nameQis) : 0;
+
     const phrasesByRef = new Map<number, Array<{ u: number; qis: number[] }>>();
     for (const ph of docPhrases.get(d) ?? []) {
       const rp = ix.phraseRef[ph.u]!;
@@ -829,8 +840,9 @@ export function rankIndex(
     if (parentPhrases) {
       for (const ph of parentPhrases) {
         if ((++steps & 255) === 0) check();
-        const { psi, qis } = scorer.evalPhrase(ph.u, ph.qis, M, isHub);
+        const { psi, qis, complete: mass } = scorer.evalPhrase(ph.u, ph.qis, M, isHub);
         if (psi <= 0) continue;
+        if (mass > complete) complete = mass;
         const isRoute = ix.phraseKind[ph.u] === 1;
         const add = (isRoute ? p.w.routing : p.w.triggers) * psi;
         let s: number;
@@ -937,6 +949,7 @@ export function rankIndex(
     }
 
     if (bestScore > 0 && win) {
+      bestScore += COMPLETE_PHRASE_WEIGHT * complete;
       const sim = ngramRes ? ngramRes.sims[d]! : 0;
       const ngramBonus = hubNgramBonus(sim, ix.docParentPhraseCount[d]!);
       const bm25Ratio = denom > 0 ? bestScore / denom : 0;

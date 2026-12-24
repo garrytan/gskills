@@ -3,4 +3,5 @@
 {"intent":"scrub a secret from git history across all branches","expected_skill":"git-history-scrub"}
 {"intent":"a token leaked in a commit on main and it's already pushed","expected_skill":"git-history-scrub"}
 {"intent":"remove a password from the repo history with git filter-repo","expected_skill":"git-history-scrub"}
+{"intent":"Please scrub a leaked secret from this git repo history.","expected_skill":"git-history-scrub"}
 {"intent":"undo my last commit but keep the changes","expected_skill":null}

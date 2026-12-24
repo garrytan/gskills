@@ -54,7 +54,7 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **Foreign `gsk` plugin conflict (`GSKILLS_PLUGIN_CONFLICT`).** Grok Build or Muse Code already has a `gsk` plugin whose source path is outside this gskills home. gskills refuses to overwrite or uninstall it. Remove or rename the conflicting `gsk` plugin first, or skip that harness with `--skip-harness grok` (or `muse`).
 
-**Codex hooks are not firing in headless runs.** Start an interactive Codex session and approve gskills' new or changed hook commands in `/hooks`. In `gskills status --json`, `hooks_approved: false` means no trust entry was found. `null` means gskills could not verify approval for these commands; another hook's trust entry does not count.
+**Codex hooks are not firing in headless runs.** Start an interactive Codex session and approve gskills' new or changed hook commands in `/hooks`. In `gskills status --json`, `hooks_approved: false` means no trust entry was found. `null` means gskills could not verify approval for these commands; another hook's trust entry does not count. `delivery_verified` stays `false` until `hooks_approved` is `true`.
 
 **Missing skill credentials (`MissingEnvError`, `gskills status`).** `gskills status` (and `gskills status --json`) lists which installed skills need API keys, CLI sign-ins, or linked GBrain connectors, reporting required environment variable names and the active backend without printing secret values. When a skill helper throws `MissingEnvError`, set the named environment variable in your shell or host configuration (or link GBrain for `via: gbrain_connector` skills) and rerun. See [Credentials and skill frontmatter](credentials.md).
 
