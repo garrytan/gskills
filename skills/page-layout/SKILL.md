@@ -247,8 +247,8 @@ Use this step only when the user asks for options. Then:
 2. Build and render all three, each with no errors.
 3. Put the three side by side with `compare.mjs` and look at them together.
 4. Pick one and say why in two lines.
-5. Do one polish pass on the winner and render it again with no errors. That's
-   the delivered page.
+5. Polish the winner and render it again until it has no errors and nothing
+   serious is left to fix. That's the delivered page.
 
 Keep the three direction pages and the compare image with the delivery.
 

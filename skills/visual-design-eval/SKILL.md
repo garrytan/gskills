@@ -132,8 +132,9 @@ dashes used as list markers, a title printed twice.
 - Fix the source (the Markdown, the CSS, the template), render again with the
   skill that made it (`render-pdf`, `make-html`), and grade the new render. Never
   call it fixed without re-rendering and re-grading.
-- Two focused passes usually reach SHIP. Stop after three and report what is
-  left.
+- Two focused passes usually reach SHIP; go on until it does. Stop earlier only
+  when the user says so, when something only they can decide or provide is
+  missing, or when there is nothing left to change. Then report what is left.
 
 ## Offenders worth fixing before you even grade
 

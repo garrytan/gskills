@@ -78,7 +78,7 @@ credentials:
 One model grading work it helped make tends to agree with itself. **Crossfire**
 (canonical slug `cross-modal-eval`) runs independent judges from different AI
 labs on the same work against the same task, refuses to call a partial panel a
-pass, and turns the findings into a bounded fix loop.
+pass, and turns the findings into a fix loop.
 
 Use it for substantial work where "is it good?" matters: a research report, a
 plan, an agent skill or prompt, a long document, a set of instructions someone
@@ -152,7 +152,8 @@ the user agrees. When the user asked for the eval, run it.
   mean did not fall and no dimension dropped more than 0.5, and `regression`
   otherwise, including when the two runs had a different task, panel,
   dimensions or bar and so cannot be compared.
-- At most three fix rounds (more if the user asks). If it still fails, report
+- Go on until it passes. Stop earlier only when the user says so, only they can
+  decide or provide what's missing, or nothing is left to change. Then report
   what is left; do not call it passed.
 
 ## 5. When a judge fails or declines
