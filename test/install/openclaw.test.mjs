@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { refuseRule } from '../../lib/install/levels.mjs';
 import { dmSessions, PINS_GBRAIN, refuseLevelUnpinning, RESOLVER_GBRAIN, resolverHome } from '../../lib/install/openclaw.mjs';
+import { NOTICE_PLUGIN_ID } from '../../lib/install/openclaw-notice.mjs';
 import { gskills, install, jsonError, makeEnv, makeSource, manifestPath, publish, readJson, REPO, run, shimBin, snapshot, testDir } from './helpers.mjs';
 
 setDefaultTimeout(120_000);
@@ -172,7 +173,9 @@ describe('--harness openclaw', () => {
     const ran = h.ran('openclaw');
     const set = ran.indexOf('config set skills.load.extraDirs ' + JSON.stringify([skills]) + ' --strict-json --expect-current-absent');
     expect(ran.slice(0, set).sort()).toEqual(['--version', ...asks]);
-    expect(ran.slice(set + 1).sort()).toEqual(asks);
+    const notice = path.join(h.env.GSKILLS_HOME, 'plugins', 'openclaw', 'gskills-update-notice');
+    expect(ran.slice(set + 1, set + 3)).toEqual(['plugins install --link ' + notice + ' --force --accept-capabilities', 'config set plugins.entries.gskills-update-notice.hooks.allowConversationAccess true']);
+    expect(ran.slice(set + 3).sort()).toEqual(asks);
     expect(h.extra()).toEqual([skills]);
     expect(fs.existsSync(h.env.GBRAIN_HOME)).toBe(false);
     expect(r.stdout).toContain('Set GSKILLS_HOME=' + h.env.GSKILLS_HOME + ' in the OpenClaw gateway\'s environment');
@@ -616,7 +619,7 @@ describe('--harness openclaw', () => {
 
 describe('registering the gskills folder with OpenClaw', () => {
   const skillsOf = (h) => path.join(h.env.GSKILLS_HOME, 'skills');
-  const sets = (h) => h.ran('openclaw').filter((l) => /^config (set|unset) /.test(l));
+  const sets = (h) => h.ran('openclaw').filter((l) => /^config (set|unset) skills\.load\.extraDirs /.test(l));
 
   test('an install appends its folder to the end of skills.load.extraDirs', () => {
     const h = host('register', { extraDirs: ['/opt/host-extra'] });
@@ -654,6 +657,36 @@ describe('registering the gskills folder with OpenClaw', () => {
     expect(sets(h)).toEqual([]);
     expect(h.extra()).toEqual(['/opt/host-extra']);
     expect(jsonError(install(h.src, ['--harness', 'claude-code', '--config-plan', '--json'], { ...h.env, GSKILLS_HOME: path.join(h.root, 'claude-home'), PATH: h.env.PATH.replace(/^[^:]*:/, shimBin(testDir('cp-claude'), { claude: 'echo 2.1.0' }) + ':') })).code).toBe('GSKILLS_USAGE');
+  });
+
+  test('the update-notice plugin is part of a config plan and of an uninstall, and OpenClaw refusing it never stops an install', () => {
+    const h = host('notice');
+    const dir = path.join(h.env.GSKILLS_HOME, 'plugins', 'openclaw', NOTICE_PLUGIN_ID);
+    const about = () => h.ran('openclaw').filter((l) => l.includes(NOTICE_PLUGIN_ID));
+    const plan = install(h.src, ['--harness', 'openclaw', '--config-plan'], h.env);
+    const commands = JSON.parse(plan.stdout.split('\n').find((l) => l.startsWith('{"mode":"openclaw-update-notice"'))).commands;
+    expect(commands).toEqual(['openclaw plugins install --link ' + dir + ' --force --accept-capabilities', 'openclaw config set plugins.entries.' + NOTICE_PLUGIN_ID + '.hooks.allowConversationAccess true']);
+    expect(plan.stdout).toContain('run: ' + commands.join(' && '));
+    expect(about()).toEqual([]);
+
+    const shim = path.join(h.env.PATH.split(':')[0], 'openclaw');
+    const answers = fs.readFileSync(shim, 'utf8');
+    fs.writeFileSync(shim, answers.replace('\n', '\n[ "$1 $2" = "plugins install" ] && { echo "refused (test)" >&2; exit 1; }\n'));
+    const refused = install(h.src, ['--harness', 'openclaw'], h.env);
+    expect(refused.status, refused.out).toBe(0);
+    expect(refused.out).toContain('OpenClaw\'s chat won\'t say when automatic updates are paused: ' + commands[0] + ' failed: refused (test)');
+    expect(h.extra()).toEqual([skillsOf(h)]);
+
+    fs.writeFileSync(shim, answers);
+    const config = path.join(h.state, 'openclaw.json');
+    fs.writeFileSync(config, JSON.stringify({ ...readJson(config), plugins: { load: { paths: [dir] }, entries: { [NOTICE_PLUGIN_ID]: { enabled: true, hooks: { allowConversationAccess: true } } } } }));
+    const already = install(h.src, ['--harness', 'openclaw'], h.env);
+    expect(already.status, already.out).toBe(0);
+    expect(about()).toEqual([]);
+    const gone = gskills(['uninstall', '--yes'], h.env);
+    expect(about()[0]).toBe('plugins uninstall ' + NOTICE_PLUGIN_ID + ' --force --keep-files');
+    expect(gone.out).toContain('openclaw plugins uninstall ' + NOTICE_PLUGIN_ID + ' --force');
+    expect(h.extra()).toEqual([]);
   });
 
   test('a failed config write is a partial install that running it again finishes', () => {
@@ -1123,7 +1156,7 @@ describe('an OpenClaw install killed in a registration step', () => {
       expect(readJson(path.join(h.env.GSKILLS_HOME, 'install-unfinished.json')).step).toBe(step);
       expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
       expect(h.extra()).toEqual([path.join(h.env.GSKILLS_HOME, 'skills')]);
-      expect(h.ran('openclaw').filter((l) => l.startsWith('config set ')).length).toBe(1);
+      expect(h.ran('openclaw').filter((l) => l.startsWith('config set skills.load.extraDirs ')).length).toBe(1);
       expect(gskills(['uninstall', '--yes'], h.env).status).toBe(0);
       expect(h.extra()).toEqual([]);
     });
@@ -1132,7 +1165,7 @@ describe('an OpenClaw install killed in a registration step', () => {
 
 describe('undoing an OpenClaw install, and the cases around it', () => {
   const skillsOf = (h) => path.join(h.env.GSKILLS_HOME, 'skills');
-  const sets = (h) => h.ran('openclaw').filter((l) => /^config (set|unset) /.test(l));
+  const sets = (h) => h.ran('openclaw').filter((l) => /^config (set|unset) skills\.load\.extraDirs /.test(l));
   const NEW = atLeastFloor(RESOLVER_GBRAIN);
   const withResolver = (label, opts = {}) => {
     const h = host(label, { plugin: pluginWithHome('placeholder'), gbrainVersion: NEW, ...opts });
@@ -1238,7 +1271,7 @@ describe('undoing an OpenClaw install, and the cases around it', () => {
 
 describe('installing and upgrading OpenClaw from a release tag', () => {
   const skillsOf = (h) => path.join(h.env.GSKILLS_HOME, 'skills');
-  const sets = (h) => h.ran('openclaw').filter((l) => /^config (set|unset) /.test(l));
+  const sets = (h) => h.ran('openclaw').filter((l) => /^config (set|unset) skills\.load\.extraDirs /.test(l));
 
   test('a release installs with --expect-commit, upgrades to the next one and goes back, keeping the registration and the host\'s files', () => {
     const h = host('release', { listing: true });
@@ -1290,7 +1323,7 @@ describe('an OpenClaw registration whose write was never recorded as landed', ()
     expect(jsonError(install(h.src, ['--harness', 'openclaw', '--json'], h.env)).code).toBe('GSKILLS_OPENCLAW_CONFIG_WRITE_FAILED');
     expect(install(h.src, ['--harness', 'openclaw'], h.env).status).toBe(0);
     expect(h.extra()).toEqual([skillsOf(h)]);
-    expect(h.ran('openclaw').filter((l) => l.startsWith('config set '))).toHaveLength(1);
+    expect(h.ran('openclaw').filter((l) => l.startsWith('config set skills.load.extraDirs '))).toHaveLength(1);
   });
 
   test('another home\'s copy stopped by a signal part way is reported as maybe having changed that home', () => {
@@ -1490,12 +1523,12 @@ function pinHost(label, { agents = {}, version = atLeastFloor(PINS_GBRAIN), plug
 }
 
 // Every GBrain and OpenClaw command an install may run on an OpenClaw host:
-// reads, the extraDirs write, the index refresh and gskills' own pins.
+// reads, the extraDirs write, the update-notice plugin, the index refresh and gskills' own pins.
 function onlyAllowedCommands(h) {
   const gbrain = h.ran('gbrain').filter((l) => !/^(--version|skills pin (list|add|remove) \S+( --catalog openclaw-\w+)?|setup openclaw --skills-index-only --json)\b/.test(l));
   expect(gbrain).toEqual([]);
   expect(h.ran('gbrain').filter((l) => /^(init|config set|setup)\b/.test(l) && l !== 'setup openclaw --skills-index-only --json')).toEqual([]);
-  expect(h.ran('openclaw').filter((l) => /gateway|restart/.test(l) || (/^config set/.test(l) && !/^config set skills\.load\.extraDirs /.test(l)))).toEqual([]);
+  expect(h.ran('openclaw').filter((l) => /gateway|restart/.test(l) || (/^config set/.test(l) && !/^config set (skills\.load\.extraDirs |plugins\.entries\.gskills-update-notice\.hooks\.allowConversationAccess true$)/.test(l)))).toEqual([]);
 }
 
 describe('levels above 0 on OpenClaw', () => {
