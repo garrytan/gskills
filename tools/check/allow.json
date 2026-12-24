@@ -207,7 +207,7 @@
   {
     "rule": "sensitive-data/ip-address",
     "path": ".gstack/ship-policy.json",
-    "line_sha256": "7157d45501a7d42bb719c72836c4844e9f6b52b3897b30052b70d0e8f3439603",
+    "line_sha256": "4eef04ed07728e51381c53de05cc4438fa8d7a586ebcf8cb2bfc9514061ba2c6",
     "reason": "min_gstack_version is a four-part gstack version number, not a network address"
   },
   {
