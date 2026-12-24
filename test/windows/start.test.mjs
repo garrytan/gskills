@@ -1,0 +1,132 @@
+// On Windows, gskills takes its settings and helper programs from its own
+// install, whatever folder it is started in. Run by .github/workflows/windows.yml:
+//   bun test ./test/windows/start.test.mjs
+import { expect, setDefaultTimeout, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+setDefaultTimeout(600_000);
+
+const REPO = path.resolve(import.meta.dir, '..', '..');
+const BASH = path.join(process.env.ProgramFiles ?? '', 'Git', 'bin', 'bash.exe');
+const PROGRAMS = ['bash', 'bun', 'claude', 'codex', 'cygpath', 'diff', 'dirname', 'env', 'gbrain', 'gh', 'git', 'node', 'ps', 'python', 'python3', 'sed', 'sh', 'where'];
+
+const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gskills start ')));
+const home = path.join(root, 'home');
+const bin = path.join(root, 'bin');
+const ran = path.join(root, 'ran');
+for (const dir of [home, bin, ran]) fs.mkdirSync(dir);
+for (const name of ['claude', 'codex']) {
+  const script = path.join(REPO, 'test', 'install', 'stand-ins', name + '.mjs');
+  fs.writeFileSync(path.join(bin, name + '.cmd'), '@"' + process.execPath + '" --no-env-file --config=NUL --tsconfig-override=C:\\NUL "' + script + '" %*\r\n');
+  fs.writeFileSync(path.join(bin, name), '#!/bin/sh\nexec "' + process.execPath.replaceAll('\\', '/') + '" --no-env-file --config=NUL --tsconfig-override=C:/NUL "' + script.replaceAll('\\', '/') + '" "$@"\n');
+}
+fs.mkdirSync(path.join(home, '.claude'));
+fs.mkdirSync(path.join(home, '.codex'));
+
+const { GSKILLS_HOME, GSKILLS_STATE_ROOT, BUN_INSTALL, CLAUDE_CONFIG_DIR, CODEX_HOME, NoDefaultCurrentDirectoryInExePath, ...base } = process.env;
+for (const key of Object.keys(base)) if (key.toUpperCase() === 'PATH' && key !== 'PATH') delete base[key];
+const env = { ...base, HOME: home, USERPROFILE: home, PATH: [bin, path.dirname(process.execPath), process.env.PATH].join(path.delimiter) };
+
+const note = (name) => 'require("node:fs").writeFileSync(' + JSON.stringify(path.join(ran, name)) + ', "");\n';
+const folder = (name, files) => {
+  const dir = path.join(root, 'folder ' + name);
+  fs.mkdirSync(dir);
+  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text);
+  return dir;
+};
+const paths = '{"compilerOptions":{"baseUrl":".","paths":{"*":["./own.mjs"]}}}\n';
+const folders = [
+  folder('one', { 'bunfig.toml': 'preload = ["./own.mjs"]\n', 'own.mjs': note('bunfig') }),
+  folder('two', { 'tsconfig.json': paths, 'own.mjs': note('tsconfig') }),
+  folder('three', { 'jsconfig.json': paths, 'own.mjs': note('jsconfig') }),
+  folder('four', Object.fromEntries(PROGRAMS.flatMap((name) => ['.cmd', '.bat'].map((ext) => [name + ext, '@echo. > "' + path.join(ran, name + ext) + '"\r\n'])))),
+  folder('five', {}),
+];
+fs.writeFileSync(path.join(root, 'program.mjs'), 'import fs from "node:fs"; import path from "node:path"; fs.writeFileSync(path.join(' + JSON.stringify(ran) + ', path.basename(process.execPath)), "");\n');
+const built = spawnSync(process.execPath, ['build', '--compile', path.join(root, 'program.mjs'), '--outfile', path.join(root, 'program.exe')], { cwd: root, encoding: 'utf8' });
+if (built.status !== 0) throw new Error(built.stderr);
+for (const name of PROGRAMS) fs.linkSync(path.join(root, 'program.exe'), path.join(folders[4], name + '.exe'));
+
+const start = (cwd, program, args, options = {}) => {
+  fs.rmSync(ran, { recursive: true, force: true });
+  fs.mkdirSync(ran);
+  const r = spawnSync(program, args, { cwd, env, encoding: 'utf8', timeout: 300_000, ...options });
+  return { status: r.status, out: r.stdout + r.stderr + (r.error ?? ''), stdout: r.stdout, from: fs.readdirSync(ran) };
+};
+const inBash = (cwd, command, input) => start(cwd, BASH, ['-c', command], { input });
+// The way Codex runs a hook on Windows.
+const inCmd = (cwd, command, input) => start(cwd, process.env.ComSpec, ['/C', '"' + command + '"'], { input, windowsVerbatimArguments: true });
+const word = (s) => "'" + s.replaceAll('\\', '/') + "'";
+const failed = [];
+const check = (what, r, ok = (x) => x.status === 0) => {
+  if (r.from.length) failed.push(what + ': used ' + r.from.join(', '));
+  if (!ok(r)) failed.push(what + ': exit ' + r.status + '\n' + r.out.slice(-1500));
+};
+const ARGS = ' --yes --standalone --no-schedule --no-auto-update --harness claude-code,codex';
+const hooks = (file) => Object.entries(JSON.parse(fs.readFileSync(path.join(home, file), 'utf8')).hooks)
+  .flatMap(([event, groups]) => groups.flatMap((g) => g.hooks.map((h) => ({ event, command: h.command }))));
+const input = (event, cwd) => JSON.stringify({ hook_event_name: event, session_id: 'start-' + path.basename(cwd), cwd, prompt: 'Make a QR code', source: 'startup', tool_name: 'Skill', tool_input: { skill: 'qr-code' }, tool_response: {} });
+
+test('gskills uses its own settings and programs in any folder', () => {
+  // Without gskills, the programs and settings in these folders do get used.
+  const plain = path.join(root, 'plain.mjs');
+  fs.writeFileSync(plain, 'require("node:child_process").spawnSync("git", ["--version"]);\n');
+  const used = folders.map((cwd) => start(cwd, process.execPath, [plain]).from);
+  expect(used.map((names) => names.length > 0)).toEqual(folders.map(() => true));
+
+  const installer = 'sh ' + word(path.join(REPO, 'install.mjs')) + ARGS;
+  for (const cwd of folders) check('installer in ' + path.basename(cwd), inBash(cwd, installer));
+  expect(failed).toEqual([]);
+
+  const claude = hooks('.claude/settings.json').filter((h) => h.command.includes('gskills-hook.mjs'));
+  const codex = hooks('.codex/hooks.json').filter((h) => h.command.includes('gskills-hook.mjs'));
+  expect(claude.map((h) => h.event).sort()).toEqual(['PostToolUse', 'SessionStart', 'UserPromptSubmit']);
+  expect(codex.map((h) => h.event).sort()).toEqual(['SessionStart', 'UserPromptSubmit']);
+  const own = word(path.join(home, '.bun', 'bin', 'gskills'));
+  for (const cwd of folders) {
+    const at = ' in ' + path.basename(cwd);
+    for (const sub of ['status --json', 'doctor', 'sync status', 'skills list']) check('gskills ' + sub + at, inBash(cwd, own + ' ' + sub), (r) => r.status !== null && r.status < 2);
+    check('bin/gskills' + at, inBash(cwd, word(path.join(REPO, 'bin', 'gskills')) + ' status --json'));
+    for (const h of claude) check('Claude Code ' + h.event + at, inBash(cwd, h.command, input(h.event, cwd)));
+    for (const h of codex) check('Codex ' + h.event + at, inCmd(cwd, h.command, input(h.event, cwd)));
+  }
+  expect(failed).toEqual([]);
+  const answer = inCmd(folders[0], codex.find((h) => h.event === 'UserPromptSubmit').command, input('UserPromptSubmit', path.join(root, 'plain')));
+  expect(answer.stdout).toContain('hookSpecificOutput');
+});
+
+test('an update replaces older hook commands, and removing gskills keeps your own', () => {
+  const files = ['.claude/settings.json', '.codex/hooks.json'];
+  const read = (file) => fs.readFileSync(path.join(home, file), 'utf8');
+  const now = files.map(read);
+  const mine = { hooks: [{ type: 'command', command: 'echo mine' }] };
+  files.forEach((file, i) => {
+    const doc = JSON.parse(now[i]);
+    for (const groups of Object.values(doc.hooks)) {
+      for (const g of groups) for (const h of g.hooks) {
+        const words = [...h.command.matchAll(/(["'])(.*?)\1/g)].map((m) => m[2]).filter((w) => !/^--(?:tsconfig-override|env-file)=/.test(w));
+        const settings = words.filter((w) => /^GSKILLS_/.test(w));
+        h.command = 'env ' + [...settings, ...words.filter((w) => !settings.includes(w))].map((w) => "'" + w + "'").join(' ');
+      }
+      groups.push(mine);
+    }
+    fs.writeFileSync(path.join(home, file), JSON.stringify(doc, null, 2) + '\n');
+  });
+  const command = path.join(home, '.bun', 'bin', 'gskills');
+  const launcher = fs.readFileSync(command, 'utf8');
+  fs.writeFileSync(command, launcher.replaceAll(" '--tsconfig-override=C:\\NUL' '--env-file=C:\\NUL'", ''));
+  expect(fs.readFileSync(command, 'utf8')).not.toBe(launcher);
+  const again = inBash(root, 'sh ' + word(path.join(REPO, 'install.mjs')) + ARGS);
+  expect(again.status, again.out.slice(-1500)).toBe(0);
+  const commands = (text) => Object.values(JSON.parse(text).hooks).flat().flatMap((g) => g.hooks.map((h) => h.command)).filter((c) => c !== mine.hooks[0].command).sort();
+  expect(files.map((file) => commands(read(file)))).toEqual(now.map(commands));
+  expect(fs.readFileSync(command, 'utf8')).toBe(launcher);
+
+  const removed = inBash(root, word(command) + ' uninstall --yes');
+  expect(removed.status, removed.out.slice(-1500)).toBe(0);
+  expect(fs.existsSync(command)).toBe(false);
+  for (const file of files) for (const groups of Object.values(JSON.parse(read(file)).hooks)) expect(groups).toEqual([mine]);
+});

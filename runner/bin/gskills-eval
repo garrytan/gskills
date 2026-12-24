@@ -1,4 +1,5 @@
 #!/bin/sh
 # gskills-eval: gskills' wrapper around the pinned skill-eval runner. See runner/README.md.
 here=$(cd "$(dirname "$0")" && pwd -P)
-exec bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null --env-file=/dev/null "$here/../src/cli.ts" "$@"
+GSKILLS_BUN_CONFIG=/dev/null; GSKILLS_BUN_NULL=/dev/null; case "${OSTYPE:-}" in msys*|cygwin*) GSKILLS_BUN_CONFIG=NUL; GSKILLS_BUN_NULL='C:\NUL' ;; esac
+exec bun --no-env-file --config="$GSKILLS_BUN_CONFIG" --tsconfig-override="$GSKILLS_BUN_NULL" --env-file="$GSKILLS_BUN_NULL" "$here/../src/cli.ts" "$@"

@@ -11,6 +11,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { renderPinned, renderSessionStart, sessionStartSkills } from './render.mjs';
 
+// On Windows, look for helper programs on PATH only, as on Linux, and take the
+// settings that some harnesses' hook commands carry as their last words.
+if (process.platform === 'win32') {
+  process.env.NoDefaultCurrentDirectoryInExePath = '1';
+  for (const word of process.argv.slice(2)) {
+    const [, key, value] = /^(GSKILLS_HOME|GSKILLS_STATE_ROOT)=(.+)$/.exec(word) ?? [];
+    if (key) process.env[key] = value;
+  }
+}
+
 const STDIN_CAP = 256 * 1024;
 const HERMES_CONTEXT_CAP = 9500;
 const HOOK_ERROR_LOG_MAX = 128 * 1024;
@@ -166,7 +176,7 @@ function spawnBackgroundFollowRefresh(home) {
       fs.mkdirSync(followRoot, { recursive: true, mode: 0o700 });
       fs.writeFileSync(dailyFile, JSON.stringify({ day: todayUtc, at: new Date().toISOString(), left: 0 }, null, 2) + '\n', { mode: 0o600 });
     } catch {}
-    const flags = process.versions.bun ? ['--no-env-file', '--config=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'), ...(process.platform === 'win32' ? [] : ['--tsconfig-override=/dev/null', '--env-file=/dev/null'])] : [];
+    const flags = !process.versions.bun ? [] : process.platform === 'win32' ? ['--no-env-file', '--config=NUL', '--tsconfig-override=C:\\NUL', '--env-file=C:\\NUL'] : ['--no-env-file', '--config=/dev/null', '--tsconfig-override=/dev/null', '--env-file=/dev/null'];
     const child = spawn(process.execPath, [...flags, cliPath, 'follow', 'fetch'], {
       detached: true,
       stdio: 'ignore',

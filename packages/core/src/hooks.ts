@@ -31,6 +31,7 @@ import { shellWords } from './util/shell-words.js';
 import { validateCodexHooks } from './util/codex-schema.js';
 export { validateCodexHooks };
 export * from './util/lane-identity.js';
+export { shellWords };
 export { HOOK_FIELD_CAP, readHookFields };
 export * from './util/hermes-yaml.js';
 export * from './util/hermes-allowlist.js';
@@ -85,23 +86,25 @@ const claudeTargetMatcher = (event: string, opts?: ClaudeHookOptions) =>
     : '';
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 function command(target: HookInstall, sub: string, harness: Carrier) {
-  return (
-    'env ' +
-    [
-      'GSKILLS_HOME=' + target.home,
-      ...(target.stateRoot ? ['GSKILLS_STATE_ROOT=' + target.stateRoot] : []),
-      target.bun,
-      '--no-env-file',
-      '--config=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'),
-      ...(process.platform === 'win32' ? [] : ['--tsconfig-override=/dev/null', '--env-file=/dev/null']),
-      join(target.app, 'hooks', 'gskills-hook.mjs'),
-      sub,
-      '--harness',
-      harness,
-    ]
-      .map(quote)
-      .join(' ')
-  );
+  const windows = process.platform === 'win32';
+  const settings = [
+    'GSKILLS_HOME=' + target.home,
+    ...(target.stateRoot ? ['GSKILLS_STATE_ROOT=' + target.stateRoot] : []),
+  ];
+  const run = [
+    target.bun,
+    ...(windows
+      ? ['--no-env-file', '--config=NUL', '--tsconfig-override=C:\\NUL', '--env-file=C:\\NUL']
+      : ['--no-env-file', '--config=/dev/null', '--tsconfig-override=/dev/null', '--env-file=/dev/null']),
+    join(target.app, 'hooks', 'gskills-hook.mjs'),
+    sub,
+    '--harness',
+    harness,
+  ];
+  // On Windows only Claude Code runs hooks in a POSIX shell. cmd.exe has no env
+  // and no single quotes, so for the others the settings come last.
+  if (windows && harness !== 'claude-code') return [...run, ...settings].map((s) => '"' + s + '"').join(' ');
+  return 'env ' + [...settings, ...run].map(quote).join(' ');
 }
 function owned(item: Item, sub: string, harness: Carrier, target: HookInstall) {
   if (item?.type !== 'command' || typeof item.command !== 'string') return false;

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Includes a security fix for Windows.
+
 ## 1.1.1 (2026-12-24)
 
 - Includes a security fix. Please update.

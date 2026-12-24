@@ -381,6 +381,38 @@ test('active legacy entries win even after a standalone entry with the same stat
   );
   assert.equal((await scanRouterCarriers('claude-code', 'session-start', h, host, {}, { HOME: h })).legacy, false);
 });
+test('on Windows, Codex hooks need no POSIX shell and replace the older form', async (t) => {
+  const h = root(t),
+    p = join(h, 'hooks.json'),
+    home = join(h, 'a home'),
+    target = { home, app: join(home, 'app'), bun: '\\\\server\\bin\\bun.exe', stateRoot: home };
+  const script = join(target.app, 'hooks', 'gskills-hook.mjs'),
+    foreign = { type: 'command', command: 'echo books' };
+  const older = (sub) =>
+    ['GSKILLS_HOME=' + home, 'GSKILLS_STATE_ROOT=' + home, target.bun, '--no-env-file', '--config=NUL', script, sub, '--harness', 'codex']
+      .reduce((line, word) => line + " '" + word + "'", 'env');
+  put(p, { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: older('user-prompt'), timeout: 15 }, foreign] }] } });
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  try {
+    for (let i = 0; i < 2; i++) editCodexHooks(p, join(h, 'config.toml'), target);
+    const hooks = json(p).hooks;
+    const command = [target.bun, '--no-env-file', '--config=NUL', '--tsconfig-override=C:\\NUL', '--env-file=C:\\NUL', script, 'user-prompt', '--harness', 'codex', 'GSKILLS_HOME=' + home, 'GSKILLS_STATE_ROOT=' + home]
+      .map((word) => '"' + word + '"')
+      .join(' ');
+    assert.deepEqual(hooks.UserPromptSubmit, [{ hooks: [{ type: 'command', command, timeout: 15 }, foreign] }]);
+    assert.equal(hooks.SessionStart.length, 1);
+    mkdirSync(home);
+    const host = { ...runtime(home), hostId: 'gbrain' };
+    put(host.paths.configFile, { skills: { resolver: { enabled: true, harnesses: ['codex'] } } });
+    const adapters = { effectiveCodexHooks: async () => [{ command }] };
+    assert.equal((await scanRouterCarriers('codex', 'user-prompt', h, host, adapters, { HOME: h })).shouldYield, true);
+    editCodexHooks(p, join(h, 'config.toml'), target, true);
+    assert.deepEqual(json(p).hooks, { UserPromptSubmit: [{ hooks: [foreign] }] });
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+});
 test('pack manifests are read as a consistent pair without rewriting either file', (t) => {
   const h = root(t),
     dir = join(h, 'packs');

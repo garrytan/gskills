@@ -1,0 +1,40 @@
+name: windows
+
+on:
+  pull_request:
+    paths:
+      - 'bin/**'
+      - 'hooks/**'
+      - 'lib/**'
+      - 'packages/core/**'
+      - 'install.mjs'
+      - 'test/install/stand-ins/**'
+      - 'test/windows/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  start:
+    name: gskills on Windows
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/bench/results/
+          sparse-checkout-cone-mode: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun test ./test/windows/start.test.mjs

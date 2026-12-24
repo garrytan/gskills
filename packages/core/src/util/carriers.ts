@@ -181,8 +181,10 @@ export async function scanRouterCarriers(
     if (!dispatcher && !((harness === 'codex' || harness === 'hermes') ? isSkillResolverCommand(entry.command) : isSkillResolverEntry(entry)))
       return [];
     const vars: Record<string, string> = {};
-    for (let i = /(?:^|[\\/])env$/.test(words[0] ?? '') ? 1 : 0; i < words.length; i++) {
-      const match = /^([A-Z_][A-Z0-9_]*)=([\s\S]*)$/.exec(words[i]);
+    const last = dispatcher ? words.slice(words.indexOf(dispatcher) + 4) : [];
+    const first = words.slice(/(?:^|[\\/])env$/.test(words[0] ?? '') ? 1 : 0);
+    for (const word of [...last, ...first]) {
+      const match = /^([A-Z_][A-Z0-9_]*)=([\s\S]*)$/.exec(word);
       if (!match) break;
       vars[match[1]] = match[2];
     }
