@@ -1257,6 +1257,40 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(gskills(['mine', 'lint', 'my-reading-hub'], env).out).toContain('my-missing-chapter');
   });
 
+  test('a sync with nothing new drops the repairs doctor no longer reports and keeps the ones it does', () => {
+    const root = testDir('sync-queue-doctor');
+    const env = makeSelfContainedEnv(root);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    fs.mkdirSync(path.join(paths.skills, 'my-reading-hub'));
+    const item = (skill, more = {}) => ({ item_id: 'doctor_repairable:' + skill, skill, kind: 'doctor_repairable', human_only: false, sync_id: 'sync-old', attempts: 0, ...more });
+    const items = () => [
+      item('fixture-plain-helper', { code: 'GSKILLS_DOCTOR_MISMATCH', outcome: 'mismatch' }),
+      item('my-reading-hub', { code: 'GSKILLS_DOCTOR_UNKNOWN_FOLDER', outcome: 'unknown' }),
+      item('gskills-doctor', { code: 'mismatch', outcome: 'mismatch' }),
+      item('gskills-doctor', { item_id: 'doctor_error', kind: 'doctor_error', human_only: true }),
+    ];
+    const queued = () => readSyncState(paths, env).pending_queue.map((q) => q.skill + ' ' + q.kind);
+    const sync = (...more) => {
+      updateSyncState(paths, env, (s) => { s.pending_queue = [...items(), ...more]; return s; });
+      const r = gskillsJson(['sync'], env);
+      expect(r.body.status, r.out).toBe('up_to_date');
+      return r.status;
+    };
+
+    expect(sync()).toBe(0);
+    expect(queued()).toEqual([]);
+
+    expect(sync(item('gskills-refresh', { code: 'GSKILLS_SYNC_VERIFY_FAILED' }))).toBe(4);
+    expect(queued()).toEqual(['gskills-refresh doctor_repairable']);
+
+    fs.appendFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), 'changed\n');
+    expect(sync()).toBe(4);
+    expect(queued()).toEqual(['fixture-plain-helper doctor_repairable', 'gskills-doctor doctor_repairable']);
+  });
+
   test('final-pass hardening: clean_merge_waiting reconcile across idle/carry/mine-error, declined apply stale, OpenClaw digest sync, swap backup preservation, concurrent swap guard, and symlink-safe gskillsTreeDigest', () => {
     const root = testDir('sync-final-hardening');
     const env = makeSelfContainedEnv(root);
