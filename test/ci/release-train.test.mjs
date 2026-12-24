@@ -52,10 +52,11 @@ describe("release-train.yml", () => {
   const publishing = ["publish-payload-release", "publish-runtime-release"];
   const starts = (given) => publishing.filter((name) => evaluate(doc.jobs[name].if, given));
 
-  test("the daily run never publishes, and a run started by hand publishes only with dry_run off", () => {
+  test("a run starts only by hand, and publishes only with dry_run off", () => {
+    expect(Object.keys(doc.on)).toEqual(["workflow_dispatch"]);
     for (const runtime_changed of ["true", "false"]) {
       const outputs = { needs_release: "true", runtime_changed, promote_stable_due: "true" };
-      expect(starts({ event: "schedule", outputs, dry_run: false, promote_stable: true })).toEqual([]);
+      expect(starts({ event: "push", outputs, dry_run: false, promote_stable: true })).toEqual([]);
       expect(starts({ outputs, dry_run: true, promote_stable: true })).toEqual([]);
       expect(starts({ outputs, dry_run: false, promote_stable: true })).toEqual([publishing[runtime_changed === "true" ? 1 : 0]]);
       expect(starts({ outputs: { ...outputs, needs_release: "false" }, dry_run: false, promote_stable: true })).toEqual([]);
@@ -85,9 +86,8 @@ describe("release-train.yml", () => {
     }
   });
 
-  test("the daily run checks main whenever stable isn't there yet", () => {
+  test("a run checks whether stable is due only when it was asked to move it", () => {
     const want = /WANT_PROMOTE="(\$\{\{.*?\}\})"\n/.exec(plan)[1];
-    expect(evaluate(want, { event: "schedule" })).toBe(true);
     for (const promote_stable of [true, false]) expect(evaluate(want, { promote_stable })).toBe(promote_stable);
   });
 
