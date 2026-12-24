@@ -1,7 +1,7 @@
 ---
 name: web-screenshot
 version: 1.0.0
-description: "Capture a clean, readable headless-browser PNG screenshot of a live web URL (webpage, public dashboard, or online metrics page), grade legibility with a vision model, and retake up to three times until readable."
+description: "Capture a clean, readable headless-browser PNG screenshot of a live web URL (webpage, public dashboard, or online metrics page), grade legibility with a vision model, and retake until readable."
 triggers:
   - "screenshot this web URL"
   - "screenshot this webpage or site"
