@@ -35,6 +35,9 @@ import { baseDir, dockerBin, fetchRunner, HERE, load, pinProblems, PIN, REPO, ru
 import { mergeExitCode } from "./session-verdict.ts";
 import { auditRunTranscripts, formatTranscriptAuditReport, regradeRunDir, runFrontierSelftest } from "./verifier.ts";
 
+// On Windows, look for helper programs on PATH only, as on Linux.
+if (process.platform === "win32") process.env.NoDefaultCurrentDirectoryInExePath = "1";
+
 type Env = Record<string, string | undefined>;
 /** In custody mode only each line's code is printed; stop holds the first stop code printed on stderr. */
 const quiet = { on: false, stop: null as string | null };

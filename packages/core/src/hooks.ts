@@ -31,6 +31,7 @@ import { shellWords } from './util/shell-words.js';
 import { validateCodexHooks } from './util/codex-schema.js';
 export { validateCodexHooks };
 export * from './util/lane-identity.js';
+export { shellWords };
 export { HOOK_FIELD_CAP, readHookFields };
 export * from './util/hermes-yaml.js';
 export * from './util/hermes-allowlist.js';
@@ -85,23 +86,30 @@ const claudeTargetMatcher = (event: string, opts?: ClaudeHookOptions) =>
     : '';
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 function command(target: HookInstall, sub: string, harness: Carrier) {
-  return (
-    'env ' +
-    [
-      'GSKILLS_HOME=' + target.home,
-      ...(target.stateRoot ? ['GSKILLS_STATE_ROOT=' + target.stateRoot] : []),
-      target.bun,
-      '--no-env-file',
-      '--config=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'),
-      ...(process.platform === 'win32' ? [] : ['--tsconfig-override=/dev/null', '--env-file=/dev/null']),
-      join(target.app, 'hooks', 'gskills-hook.mjs'),
-      sub,
-      '--harness',
-      harness,
-    ]
-      .map(quote)
-      .join(' ')
-  );
+  const windows = process.platform === 'win32';
+  const settings = [
+    'GSKILLS_HOME=' + target.home,
+    ...(target.stateRoot ? ['GSKILLS_STATE_ROOT=' + target.stateRoot] : []),
+  ];
+  const run = [
+    target.bun,
+    ...(windows
+      ? ['--no-env-file', '--config=NUL', '--tsconfig-override=C:\\NUL', '--env-file=C:\\NUL']
+      : ['--no-env-file', '--config=/dev/null', '--tsconfig-override=/dev/null', '--env-file=/dev/null']),
+    join(target.app, 'hooks', 'gskills-hook.mjs'),
+    sub,
+    '--harness',
+    harness,
+  ];
+  if (!windows) return 'env ' + [...settings, ...run].map(quote).join(' ');
+  // Windows has no env, so there the settings come last. Claude Code runs hooks in
+  // a POSIX shell and Hermes splits them like one. The others use PowerShell or
+  // cmd.exe, and only a program without quotes works in both. When a path needs
+  // quotes, the command is for PowerShell, where Codex and Gemini run hooks.
+  const words = [...run, ...settings].map((s) => s.replace(/\\+$/, /=[A-Za-z]:\\+$/.test(s) ? '\\.' : ''));
+  if (harness === 'claude-code' || harness === 'hermes') return words.map(quote).join(' ');
+  if (/^[\w:\\.~-]+$/.test(words[0]!) && !/["$`%]/.test(words.join(''))) return words[0] + words.slice(1).map((s) => ' "' + s + '"').join('');
+  return '&' + words.map((s) => " '" + s.replaceAll("'", "''") + "'").join('');
 }
 function owned(item: Item, sub: string, harness: Carrier, target: HookInstall) {
   if (item?.type !== 'command' || typeof item.command !== 'string') return false;
@@ -149,7 +157,7 @@ export function hooksWired(
 }
 
 type Moves = Map<string, string | null>;
-function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean, claudeOpts?: ClaudeHookOptions) {
+function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean | 'copies', claudeOpts?: ClaudeHookOptions) {
   const changed = new Set<string>();
   const moves: Moves = new Map();
   if (
@@ -160,7 +168,11 @@ function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean, 
   )
     throw new Error('Invalid hooks object.');
   for (const [event, sub] of Object.entries(events)) {
-    if (harness === 'codex' && event === 'PostToolUse') continue;
+    // Codex can take over Claude Code's hooks as they are. On Windows gskills' own
+    // copies there make way for the Codex ones; 'copies' removes only those.
+    const copies = harness === 'codex' && process.platform === 'win32';
+    const wanted = !remove && !(harness === 'codex' && event === 'PostToolUse');
+    if (!wanted && !remove && !copies) continue;
     const state = event.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
     const targetMatcher = harness === 'claude-code' ? claudeTargetMatcher(event, claudeOpts) : (event === 'PostToolUse' ? 'Skill' : '');
     const isKnownMatcher = (gm: string) =>
@@ -183,7 +195,11 @@ function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean, 
       const items: Item[] = [];
       g.hooks.forEach((h, hi) => {
         const key = state + ':' + gi + ':' + hi;
-        if (knownMatcher && owned(h, sub, harness, target)) {
+        if (copies && owned(h, sub, 'claude-code', target)) {
+          moves.set(key, null);
+          return;
+        }
+        if (remove !== 'copies' && knownMatcher && owned(h, sub, harness, target)) {
           if (remove) {
             moves.set(key, null);
             return;
@@ -213,7 +229,7 @@ function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean, 
       });
       if (items.length) out.push({ ...g, hooks: items });
     });
-    if (!remove && !kept) {
+    if (wanted && !kept) {
       changed.add(state + ':' + out.length + ':0');
       const item: Item = migratedTemplate ?? {
         type: 'command',
@@ -667,7 +683,7 @@ function publish(p: string, text: string | null) {
     if (existsSync(p)) unlinkSync(p);
   } else writeFileDurable(p, text, existsSync(p) ? statSync(p).mode & 0o777 : 0o600);
 }
-export function editCodexHooks(hooks: string, config: string, target: HookInstall, remove = false) {
+export function editCodexHooks(hooks: string, config: string, target: HookInstall, remove: boolean | 'copies' = false) {
   mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
   mkdirSync(dirname(hooks), { recursive: true, mode: 0o700 });
   const p = destination(hooks),

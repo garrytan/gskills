@@ -675,13 +675,14 @@ describe("the outputs the workflow reads", () => {
 
   // Every job is on exactly one of these lists. Ubicloud's machines are paid for
   // by the minute, so only jobs that pull requests need go there. GitHub keeps
-  // the release workflow, the jobs a pull request never runs, and install.yml's
-  // result, which starts even for a fork.
+  // the release workflow, the jobs a pull request never runs, install.yml's
+  // result, which starts even for a fork, and the Windows job.
   const GITHUB_JOBS = [
     "check.yml:release-floor", "harness-proof-drift.yml:offline-drift", "hermes-wire-proof.yml:hermes-main-drift",
     "install.yml:install-advisory", "install.yml:result",
     "release-train.yml:plan-and-verify", "release-train.yml:publish-payload-release", "release-train.yml:publish-runtime-release",
     "research-freshness.yml:freshness-audit",
+    "windows.yml:start",
   ];
   const UBICLOUD_JOBS = [
     "brain-backup-drill.yml:real-restic-drill",
@@ -715,7 +716,7 @@ describe("the outputs the workflow reads", () => {
         const key = f + ":" + jobId;
         const paid = UBICLOUD_JOBS.includes(key);
         seen.push(key);
-        expect(job["runs-on"], key + " runs-on").toBe(paid ? UBICLOUD : "ubuntu-latest");
+        expect(job["runs-on"], key + " runs-on").toBe(paid ? UBICLOUD : key === "windows.yml:start" ? "windows-latest" : "ubuntu-latest");
         if (paid) {
           expect(hasPr, key + " runs on pull requests").toBe(true);
           expect([guard, "(" + guard + ") && needs.plan.outputs.run == 'true'", "(github.event_name == 'pull_request' || github.event_name == 'push') && (" + guard + ")"], key + " fork guard").toContain(job.if);

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Includes a security fix for Windows.
+
+- When automatic updates are paused, your OpenClaw agent now tells you in chat, at most once a day, why, and which command ends it. Only the owner hears it, in the web chat or a direct message. Next to GBrain's plugin this uses a second small plugin, `gskills-update-notice`; `openclaw plugins disable gskills-update-notice` turns it off. (#211)
+
 ## 1.1.1 (2026-12-24)
 
 - Includes a security fix. Please update.
