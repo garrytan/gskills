@@ -2,7 +2,7 @@
 // letterspacing.mjs: find PDFs whose letters were snapped to whole pixels, which opens gaps inside words and closes the
 // spaces after commas. On Linux, chrome-headless-shell does this to fonts the page loads itself unless it is started with
 // --font-render-hinting=none. Installed fonts, and every font in full Chrome, follow the computer's fontconfig settings
-// instead, and are snapped when those ask for full hinting or are missing.
+// instead, and are snapped when those ask for full hinting or don't say. gskills' own renderers handle both.
 // usage: node letterspacing.mjs file.pdf [more.pdf ...]
 // Works on any PDF, whatever made it; needs pdftotext (Poppler).
 // Exit 0 when the spacing is fine, 1 when it is snapped, 2 when a file could not be checked.
