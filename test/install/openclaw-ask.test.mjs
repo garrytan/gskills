@@ -13,9 +13,11 @@ const DIRS = ['config', 'get', 'skills.load.extraDirs', '--json'];
 const list = (id) => ['skills', 'list', '--json', '--agent', id];
 
 // A stand-in openclaw that answers with the config file's content and logs
-// when each command starts and ends. It fails while a file named fail exists
-// and, with a file named alone, whenever another command is running. With a file
-// named slow it takes 20 seconds.
+// when each command starts and ends. It fails while a file named fail exists.
+// With a file named together, a command goes on once two have started. With a
+// file named alone, the one about helper fails while the one about main runs,
+// and the one about main runs until that has happened. Both waits end after a
+// minute. With a file named slow it takes 20 seconds.
 function host(label, config = '{"n":1}') {
   const root = testDir('oc-ask-' + label);
   const state = path.join(root, 'state');
@@ -24,12 +26,19 @@ function host(label, config = '{"n":1}') {
   fs.writeFileSync(configPath, config);
   const log = path.join(root, 'log');
   const q = (f) => JSON.stringify(path.join(root, f));
+  const until = (cond) => 'n=0; until ' + cond + ' || [ $n -ge 600 ]; do sleep 0.1; n=$((n+1)); done';
+  const bothStarted = until('[ "$(grep -c "^start " ' + JSON.stringify(log) + ')" -ge 2 ]');
   const env = makeEnv(root, {
     PATH: shimBin(root, { openclaw: [
+      '[ -e ' + q('alone') + ' ] && [ "$5" = main ] && : > ' + q('busy'),
       'echo "start $*" >> ' + JSON.stringify(log),
       '[ -e ' + q('fail') + ' ] && { echo offline >&2; exit 1; }',
       '[ -e ' + q('slow') + ' ] && sleep 20',
-      'if [ -e ' + q('alone') + ' ]; then mkdir ' + q('busy') + ' 2>/dev/null || exit 1; sleep 0.5; rmdir ' + q('busy') + '; else sleep 0.3; fi',
+      'if [ -e ' + q('together') + ' ]; then ' + bothStarted + '; fi',
+      'if [ -e ' + q('alone') + ' ]; then',
+      '  if [ "$5" = main ]; then ' + until('[ -e ' + q('refused') + ' ]') + '; sleep 0.5; rm ' + q('busy'),
+      '  else ' + bothStarted + '; [ -e ' + q('busy') + ' ] && { : > ' + q('refused') + '; exit 1; }; fi',
+      'fi',
       'if [ "$3" = skills.load.extraDirs ]; then echo \'{"ok":false,"error":{"message":"Config path is valid but unset: skills.load.extraDirs."}}\'; echo "end $*" >> ' + JSON.stringify(log) + '; exit 1; fi',
       'echo "$*"; cat ' + JSON.stringify(configPath),
       'echo "end $*" >> ' + JSON.stringify(log),
@@ -80,6 +89,7 @@ describe('questions to OpenClaw', () => {
 
   test.skipIf(OPENCLAW_AT_ONCE < 2)('several questions run at the same time, and one that fails next to another is asked again alone', () => {
     const h = host('together');
+    fs.writeFileSync(path.join(h.root, 'together'), '');
     askOpenclaw(h.env, [AGENTS, ROSTER]);
     expect(fs.readFileSync(h.log, 'utf8').split('\n').slice(0, 2).every((l) => l.startsWith('start '))).toBe(true);
 
