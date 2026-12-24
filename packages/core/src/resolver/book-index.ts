@@ -1185,7 +1185,7 @@ export function applyBookIndexSurfacing(
       readRoot: params.readRoot,
       pathRouted: params.pathRouted,
       cap: effectiveCap,
-      canonicalPathBudget,
+      canonicalPathBudget: canonicalPathBudget && params.runtime?.hostId !== 'gbrain',
     };
 
     const canExpandCompose =
