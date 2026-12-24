@@ -14,7 +14,7 @@ This runs that release's own installer, so gskills' program goes back along with
 
 **Still on v1.1.0 or older?** Use these steps too, not `gskills rollback`. That command undoes only the last change, which can be a `gskills add` you ran after the update.
 
-**Going back to v1.0.2 or older?** Take gskills out of your tools first, naming each one you use it with:
+**Going back to v1.0.2 or older?** If an update stopped part way, run `gskills sync` first. Then take gskills out of your tools, naming each one you use it with:
 
 ```bash
 gskills uninstall --harness claude-code,codex,gemini --yes

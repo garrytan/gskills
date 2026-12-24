@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.1.1 (2026-12-24)
 
-- `gskills rollback`, `install.mjs --rollback` and `install.mjs --resume` are gone, and so are the copies of the old version that every install kept for them. Copies an older gskills saved stay on your machine.
+- `gskills rollback`, `install.mjs --rollback` and `install.mjs --resume` are gone, and so are the copies of the old version that every install kept for them. Copies an older gskills saved stay on your machine. The hold that `gskills rollback` left on a release ends with the next install.
+
 - To go back, run the installer of the release you had, from your home folder. For v1.1.0:
 
   ```bash
@@ -12,16 +13,74 @@
   ```
 
   Your edits, your own skills and the skills you turned off stay. Scheduled syncs then only tell you about newer releases. Going back to v1.0.2 or older takes [one step more](docs/uninstall.md#go-back-to-an-earlier-release).
-- An install or update that stops part way is finished by running it again (`gskills sync`, or the same install command). It used to fail until you ran `install.mjs --resume` or `gskills rollback`. This also works when no newer release is out, and on an install pinned with `--expect-commit`. A scheduled sync that only checks for updates now says when an install is unfinished instead of "up to date".
-- gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where.
+
+- gskills no longer starts Claude in the background. Before, when an update changed the same lines you had edited in a skill, a scheduled `gskills sync` could start your `claude` CLI to propose a merge, up to $1.50 a day. Now the update waits and your edit stays: ask your agent to run `gskills sync --context`. Automatic updates stay on. `gskills sync --dispatch`, `gskills sync retry`, the `staged-dispatch` and `auto-dispatch` modes, and their settings are gone. Installs using those modes switch to `deterministic`.
+
+- Skills no longer hold your text back from the models you set up. 19 skills stop asking, warning, blocking or masking only because your own text, images or recordings would reach one of them. They still ask about cost, and still leave out what you told them to leave out. `essay-review` now sends when you run it: `--consent`, `--record-consent`, `--revoke-consent`, `--confirm-digest`, `--recorded-by`, `--ttl`, `--plan-in` and `--plan-out` are gone, and `--plan` is still a free preview.
+
+- An install or update that stops part way is finished by running it again (`gskills sync`, or the same install command). It used to fail until you ran `install.mjs --resume` or `gskills rollback`. This also works when no newer release is out, and on an install pinned with `--expect-commit`. An update or `gskills sync` that was killed while it replaced or removed a skill's folder could leave the skill without its `SKILL.md`, and later updates left it that way. The next run now puts back what is gone and finishes the update. If someone saved a file there in the meantime, that file stays, and the old version goes to `~/.gskills/kept-edits`. This happened mostly where folders can't be moved, such as in a container image. `gskills doctor` reports a gskills skill without its `SKILL.md` as missing, and the next install puts it back. `gskills sync status` says when the last install stopped partway, and how to finish it. It said "ok, 0 queued" before. A scheduled sync that only checks for updates now says when an install is unfinished instead of "up to date".
+
+- After an update that stopped, `gskills sync` could refuse for good with "Another gskills command that changes the install is running", because another program had got the old process number, for example after a restart. It now finishes the update, also for a lock that `v1.1.0` or older left behind. When gskills can't tell whether a gskills command is still running, the lock stays and the error says how to end it.
+
+- After an update that stopped, `gskills sync` installed the whole release again even when there was nothing new, until one of those runs finished. Installing by hand now ends that.
+
+- gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where. On OpenClaw, this now also covers skills that a release removes, workspaces on another disk, and the `lib/` and `config/` files next to your skills. Two cases are left: what a program writes into a file it already has open while gskills replaces that file can be lost, and so can an edit when `gskills skills off` or `gskills skills on` is stopped partway and then run again. Both are planned to be fixed by January 6, 2027.
+
+- gskills now says when automatic updates are paused, why, and which command ends it: after an install, in `gskills doctor`, `gskills sync` and `gskills sync status`, and at the start of a session once a newer release is out. The commands `gskills updates` prints no longer contain `--expect-commit`, which also paused automatic updates without saying so. The OpenClaw install commands in the docs don't either.
+
 - New versions, and the `stable` version that updates follow, are now published only after a maintainer approves them. The daily release run only checks `main`.
+
+- `gskills sync` no longer queues work about skills you made yourself, or about an optional skill you didn't install, so an update with nothing left to do now exits `0`. Old items of both kinds leave the queue on the next sync. To check your own skills, use `gskills mine lint` and `gskills mine status`.
+
+- `gskills sync` no longer keeps asking for repairs that aren't needed. After an update from `v1.1.0`, a server with its own skill named like a gskills skill could get a list of them, which also named the person's own skills, and it never went away. The first sync from `v1.1.0` can still show the list once, because the old version prints it; the next sync clears it.
+
+- When git goes through a proxy and can't reach the release, the error now names the proxy and where it is set, and says so when the proxy asks for a user name and password (HTTP 407). It never shows the user name or password in the proxy's address.
+
+- The install commands now leave the published benchmark results out of your copy of the repository, so it takes about 70 MB instead of 730 MB. The results stay in git, and [Install](docs/install.md#install) says how to get them or how to shrink a copy you already have. Checking a release before an update no longer writes them to disk either. The check still covers every one of them. An update's temporary space drops from about 720 MB to 65 MB.
+
+- On a Claude Code older than 2.1.292, the installer now stops before it changes anything and tells you to run `claude update`. It used to stop part way with `GSKILLS_PLUGIN_INSTALL_FAILED`. `gskills follow` does the same.
+
+- The installer now says before it changes anything, and in `--dry-run`, that Claude Code and Codex will ask you before tools that send, spend, delete or publish, and that runs with nobody to answer refuse those calls. It used to say so only after installing.
+
+- When the installer finds OpenClaw but no other supported tool, the error now shows the command to run, with `--harness openclaw`.
+
+- On OpenClaw, when you already have a different skill with the same name as one of gskills', you now get both. Yours stays as it is, and gskills' own is installed as `gskills-<name>`, for example `gskills-catch-up`. The install or update says so once, and `gskills doctor` and `gskills status` list it. A copy of gskills' own skill still counts as the same skill, so gskills steps aside for it as before. gskills also no longer takes its copy of a skill away from an agent that has no other. It used to move the copy to `set-aside/` when any agent, or only the shell you installed from, had a skill with that name. The next update brings back a skill that was moved for that reason.
+
+- On OpenClaw, installs, updates and `gskills sync` are faster. gskills used to start the `openclaw` command again for each question, a few seconds each time, and often asked the same thing twice. Now it asks once, and asks several things at the same time.
+
+- `gskills add` and `gskills remove` now take several names at once. They used to use only the first one and ignore the rest without saying so. If one name is wrong, the error says which, and nothing changes.
+
+- `gskills status | head`, and any other gskills command whose output is cut short, no longer ends in a crash (`EPIPE: broken pipe, write`).
+
+- `gskills lesson vet` no longer refuses a lesson because of ordinary words that also appear in its source repository.
+
+- Skills no longer stop fixing your document after a set number of rounds. They go on until nothing serious is open, and stop earlier only when you say so, when something only you can decide or provide is missing, or when there's nothing left to change. Then they say what's still open. This applies to `engineering-blueprint-pdf`, `spec-sheet-pdf-generator`, `readme-craft`, `cross-modal-eval`, `report-quality-gate`, `google-slides-native-build`, `visual-design-eval`, `web-screenshot`, `book-to-skills`, `mega-skillify` and `page-layout`. You can take a Google Slides version that didn't pass its review.
+
+- `comedy-punch-up` has no limit on rounds either, and now asks before each round's two paid calls. Before, one yes covered up to three rounds.
+
+- `essay-review` offers another review when something serious is still open after the fixes, and asks before its two paid calls.
+
+- In `mega-skillify`, `max_cycles` has no default any more; set it if you want a limit.
+
 - Asking "Back up my agent" now suggests the `brain-backup` skill. So do "back my agent up" and "can you back up my agent?".
+
+- "Get me caught up on what I missed" now suggests the `catch-up` skill.
+
+- If you cancel something and ask for something else in the same message, gskills suggests a skill for the new request again.
+
+- When you say not to use a skill, gskills now holds it back when every mention of its name comes right after words such as "not", "without", "avoid" or "skip". Your agent reads the whole message and decides whether to open a skill. In our test, 37 of 1,648 requests got a suggestion for a skill the person had refused, up from 21 in 1.1.0.
+
+- The optional skill picker works with Claude Sonnet 5.6 and Claude Opus 5.6.
+
+- With GBrain on OpenClaw, the list of suggested skills stays within 150 tokens, so it can name fewer skills. One skill with a very long path, or one that needs its helper skills beside it, can still go over. This arrives with a GBrain release that includes the new `@gskills/core`.
+
+- The opt-in setting `GSKILLS_STRUCTURAL_DISAMBIGUATOR` is gone. `@gskills/core` is now 1.3.0. `@gskills/core/resolver` no longer exports the opt-in structural tie-breaker (`STRUCTURAL_DISAMBIGUATOR_CONFIG`, `extractStructuralQueryGroups`, `inspectStructuralCandidate`, `isInStructuralAmbiguityBand`, `isStructurallyWeakSupport`, `resolveStructuralDisambiguatorEnabled` and the types `StructuralCandidateFeatures` and `StructuralQueryGroup`), `extractTurnConstraints`, `isConstraintViolatingImperative`, `stripContrastiveNonActionClauses` or the type `SessionConstraintsState`.
+
+- PDFs, screenshots and slide images that gskills makes with Chrome on Linux no longer have uneven gaps between letters or missing spaces after commas. This covers headless Chrome (`chrome-headless-shell`) when the page loads its own fonts, and full Chrome and installed fonts too, whatever the computer's font settings. gskills gives Chrome its own temporary font settings and doesn't change the computer's. `page-layout` has a new check, `letterspacing.mjs`, that finds this fault in any PDF.
 
 ## 1.1.0 (2026-12-23)
 
 - Includes a security fix. Please update.
-
-- Skills no longer hold your text back from the models you set up. 19 skills stop asking, warning, blocking or masking only because your own text, images or recordings would reach one of them. They still ask about cost, and still leave out what you told them to leave out. `essay-review` now sends when you run it: `--consent`, `--record-consent`, `--revoke-consent`, `--confirm-digest`, `--recorded-by`, `--ttl`, `--plan-in` and `--plan-out` are gone, and `--plan` is still a free preview.
 
 - On Codex, approve gskills' two commands again in `/hooks` after you update. Until you do, Codex doesn't run them and gskills suggests no skills there.
 
