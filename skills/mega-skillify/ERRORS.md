@@ -16,7 +16,7 @@ Target exists (`abort`/declined) | none | `new-slug`, `out_dir`, overwrite | rer
 <5 exemplars | none written | add sources or `allow_small_corpus: true` | rerun 1
 
 ### GSKILLS_MS_SKILL_GATE
-Failed `mine lint` or Layer-1 `check` (2x) | draft in `<run-dir>` | fix errors/warnings/refusals | `INCOMPLETE`
+Failed `mine lint` or Layer-1 `check` (stuck) | draft in `<run-dir>` | fix errors/warnings/refusals | `INCOMPLETE`
 
 ### GSKILLS_MS_THREAT_SCAN_FAILED
 Layer-2 `audit-skill.mjs` non-zero (except 3) or `ok!==true` | blocked | fix target/findings | fail closed
@@ -25,7 +25,7 @@ Layer-2 `audit-skill.mjs` non-zero (except 3) or `ok!==true` | blocked | fix tar
 `mine add --local-only` non-zero | partial on exit 3 (installed, reindex degraded); else none | relay `reindex[].fix/error` (3) or `fix:` | fix refresh/admission
 
 ### GSKILLS_MS_KLAW_FAIL
-Failed K-Laws (2x) | 0 judge calls | satisfy checks | `INCOMPLETE`
+Failed K-Laws (stuck) | 0 judge calls | satisfy checks | `INCOMPLETE`
 
 ### GSKILLS_MS_EVAL_MISSING
 `cross-modal-eval` absent | none | `gskills add publishing-checks` or `RESEARCH_ONLY` | optional
@@ -46,7 +46,7 @@ Deliverable >400k chars unattended | 0 judge calls | trim or `RESEARCH_ONLY` | `
 `compareBaseline` drift | receipt saved | ask once interactively; unattended halt | `INCOMPLETE`
 
 ### GSKILLS_MS_REGRESSION
-Overall/dim drop >0.5 | receipt saved | promote first pass w/o drift; else keep prior | within `max_cycles`
+Overall/dim drop >0.5 | receipt saved | promote first pass w/o drift; else keep prior | next round
 
 ### GSKILLS_MS_BELOW_BAR
 Panel `pass === false` | receipt saved | revise; never promote over `pass: true` | final -> `FAILED_BAR`
@@ -55,7 +55,7 @@ Panel `pass === false` | receipt saved | revise; never promote over `pass: true`
 Offline links (`live_links: off`/private unconfirmed) | 0 HTTP | `live_links: on` when safe | `PASSED_LINKS_UNCONFIRMED` if eval passed (keep `RESEARCH_ONLY`/`FAILED_BAR`)
 
 ### GSKILLS_MS_LINKS_BLOCKING
-`check-links.mjs` exit 1 (2x) | freeze aborted | fix/remove bad links | `INCOMPLETE`
+`check-links.mjs` exit 1 (stuck) | freeze aborted | fix/remove bad links | `INCOMPLETE`
 
 ### GSKILLS_MS_LINK_GATE_MISSING
 `check-links.mjs`/`cite.mjs` missing/exit 2 | freeze aborted | `gskills doctor` | `BLOCKED`

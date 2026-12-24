@@ -122,8 +122,7 @@ The preview names the two providers and shows the exact text each one will
 receive: the jokes, the persona instructions and the audience line (at
 most 200 characters). Show the user the providers and that text. Each round
 is two paid calls with no automatic retries, each capped at 4,000 output
-tokens, and at most three rounds, so six calls in all, unless they ask for
-more; say so, and go ahead only once they agree. Then send it:
+tokens; say so, and go ahead only once they agree. Then send it:
 
 ```bash
 node skills/comedy-punch-up/scripts/panel.mjs panel-sheds/round-1.md --audience "founders on X" --out panel-sheds/round-1
@@ -176,10 +175,10 @@ A failure cuts the joke whatever its score.
 Give yourself a six-line note from the round: what landed and why, what was
 flat (quote the skeptic), what confused people (quote the overthinker).
 Keep the jokes that landed word for word, fix or cut the rest, add two new
-ones in the direction that worked, and run the next round. Stop as soon as
-two jokes have landed, or after three rounds. If the user asks for more
-after that, run another round. Show them the preview again and get a yes
-before its two paid calls.
+ones in the direction that worked. Before every further round, show the
+preview again and get a yes to its two paid calls. Go on until two jokes have
+landed. Stop earlier only when the user says so, when something only they can
+decide or provide is missing, or when there is nothing left to change.
 
 ## 6. Deliver
 

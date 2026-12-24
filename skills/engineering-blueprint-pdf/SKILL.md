@@ -72,7 +72,7 @@ composes:
 - Required: `technical-drawing-giesecke` (§1–§7), `dfm-bralla` (Sections 1–4).
 - Optional: `art-of-electronics`, `printed-circuits-coombs`, `emc-engineering-ott`, `hardware-supply-chain`; companions `kicad-atopile-pcb`, `blender-cad-render`, `parametric-cad-prototype`, `bms-andrea`, `spi-bogatin`, `image-sensors-nakamura`, `embedded-systems-white`, `injection-molding-malloy`.
 
-Owns the **CAD-to-board blueprint PDF pipeline**: B-Rep 2D export (STEP/CadQuery), cutaways, electrical/PCB sheets, `spec.json` linting, ELI10 layer, and bounded visual review (**at most 2 review rounds**, stop on `SHIP`/plateau; ask once before the first paid `visual-design-eval`). If defects are left when you stop, deliver the best version and say which ones. Do another round whenever the user asks for one.
+Owns the **CAD-to-board blueprint PDF pipeline**: B-Rep 2D export (STEP/CadQuery), cutaways, electrical/PCB sheets, `spec.json` linting, ELI10 layer, and visual review. Ask once before the first paid `visual-design-eval`, then fix and review again until nothing serious is open. Stop earlier only when the user says so, when something only they can decide or provide is missing, or when the next round has nothing left to change. Then deliver the best version and say what is still open.
 
 ## Board-Level Extension (Sheets 4 & 5)
 Hardware with custom/integrated electronics MUST include:
@@ -89,5 +89,5 @@ Hardware with custom/integrated electronics MUST include:
 4. **Single Buildable `spec.json`.** Every dimension, mass, fastener, SKU, and cost comes from one validated `spec.json`; fail on BOM sum mismatch, orphan balloons, or mixed revisions.
 5. **70% Drawing / 30% Notes.** Drawings, schematics, and tables occupy `>= 70%` of sheet area; place prose in frameless numbered `NOTES:`.
 6. **Pin-Accurate Schematics & BOM Balloons.** Vector schematics with pin numbers/bus labels; tie numbered circular **BOM balloons** 1:1 to BOM/fastener schedules with role-first labels.
-7. **1D Tolerance Stack-Up & Evidence Tags.** Add a 1D stack-up diagram + table with shim/adjustment closure whenever functional precision beats process tolerance. Tag claims `CAD-CHECKED`, `SIMULATED`, `CALCULATED`, or `MEASURED`; render via `pdftoppm` and run the bounded visual review above.
+7. **1D Tolerance Stack-Up & Evidence Tags.** Add a 1D stack-up diagram + table with shim/adjustment closure whenever functional precision beats process tolerance. Tag claims `CAD-CHECKED`, `SIMULATED`, `CALCULATED`, or `MEASURED`; render via `pdftoppm` and run the visual review above.
 8. **ELI10 Plain-English Reader Layer.** Keep full ASME Y14.5 / IEEE 315 precision plus: **"HOW THIS WORKS"** box (1–3 plain sentences, no unexplained acronyms), **"JARGON DECODER"** strip (4–7 plain words per acronym), and **role-first labels** beside balloons (`(7) FOCUS MOTOR STAGE`, `D1 SURGE PROTECTOR`).

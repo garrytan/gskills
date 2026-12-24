@@ -182,7 +182,9 @@ describe('hardware composable skill set (22 skills, full registration & offline 
     expect(bpText).toContain('HOW THIS WORKS');
     expect(bpText).toContain('JARGON DECODER');
     expect(bpText).not.toMatch(/iterate automatically[^\n]*until visual review hits/i);
-    expect(bpText).toMatch(/at most 2 review rounds/i);
+    expect(bpText).toMatch(/ask once before the first paid/i);
+    expect(bpText).toMatch(/review again until nothing serious is open/i);
+    expect(bpText).not.toMatch(/at most \S+ review rounds/i);
     const bmsText = skills.find((s) => s.slug === 'bms-andrea').text;
     expect(bmsText).toContain('max(0,');
     expect(bmsText).toContain('|I| > I_peak');

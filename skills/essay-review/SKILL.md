@@ -166,7 +166,8 @@ Apply the writer's calls and, for everything numbered they did not mention,
 the recommendation. Keep their voice: fix errors, do not soften arguments or
 add hedges and disclaimers they did not write. Show a short summary of what
 changed rather than the whole text again. If a fix raises a new concern, note
-it inline; do not rerun the full review.
+it inline. If something serious is still open, offer another review with its
+two paid calls, and run it once they agree.
 
 ## 5. Final check
 
