@@ -671,8 +671,9 @@ describe('edited while an install runs, or after a kill', () => {
     expect(fs.existsSync(path.join(s.gskills, 'swap'))).toBe(false);
   });
 
-  // Kills the program right after it deleted or moved the first file of the folder that
-  // matches STOP_IN. With NO_MOVE, a folder that matches that can't be moved.
+  // Kills the program right after it deleted SKILL.md in the folder that matches
+  // STOP_IN, whatever order the disk lists the files in. With NO_MOVE, a folder
+  // that matches that can't be moved.
   const stopInDelete = (dir) => {
     const file = path.join(dir, 'stop-in-delete.mjs');
     fs.writeFileSync(file, `import fs from 'node:fs';
@@ -683,14 +684,13 @@ const [stopIn, noMove] = [process.env.STOP_IN, process.env.NO_MOVE].map((r) => r
 fs.rmSync = (p, ...rest) => {
   const at = String(p);
   const [whole, part] = [stopIn.test(at), stopIn.test(path.dirname(at))];
-  if (!(whole || part) || !fs.existsSync(at)) return rmSync(p, ...rest);
+  if (!(whole || (part && path.basename(at) === 'SKILL.md')) || !fs.lstatSync(at, { throwIfNoEntry: false })) return rmSync(p, ...rest);
   rmSync(whole ? path.join(at, 'SKILL.md') : at, { force: true });
   process.kill(process.pid, 'SIGKILL');
 };
 fs.renameSync = (from, to) => {
   if (noMove && (noMove.test(String(from)) || (noMove.test(String(to)) && path.dirname(String(from)) !== path.dirname(String(to))))) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
   renameSync(from, to);
-  if (stopIn.test(path.dirname(String(from))) && fs.lstatSync(to).isFile()) process.kill(process.pid, 'SIGKILL');
 };
 syncBuiltinESMExports();
 `);
@@ -801,7 +801,7 @@ atomicReplaceSlot(dest, { 'SKILL.md': file('after'), 'other.md': file('after') }
     const s = skillToSwap('saved-before-delete');
     const file = (text) => ({ content: Buffer.from(text), mode: 0o644 });
     const real = { renameSync: fs.renameSync, rmSync: fs.rmSync, writeFileSync: fs.writeFileSync };
-    const save = (p) => { if (String(p).startsWith(s.dest)) { Object.assign(fs, { rmSync: real.rmSync, writeFileSync: real.writeFileSync }); write(s.dest, { [name]: 'my own notes\n' }); } };
+    const save = (p) => { if (String(p).startsWith(s.dest) && path.basename(String(p)) !== name) { Object.assign(fs, { rmSync: real.rmSync, writeFileSync: real.writeFileSync }); write(s.dest, { [name]: 'my own notes\n' }); } };
     fs.renameSync = (from, to) => { if (from === s.dest) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' }); return real.renameSync(from, to); };
     fs.rmSync = (p, o) => { save(p); return real.rmSync(p, o); };
     fs.writeFileSync = (p, ...rest) => { save(p); return real.writeFileSync(p, ...rest); };
