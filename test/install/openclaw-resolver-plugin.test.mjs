@@ -686,6 +686,23 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect({ load: left.load, entries: left.entries }).toEqual(before.plugins);
     expect(fs.existsSync(dir)).toBe(false);
 
+    put();
+    const linked = readJson(h.cfgPath);
+    const other = { ...h.env, GSKILLS_HOME: path.join(h.root, 'other-home') };
+    const otherPaths = gskillsPaths(other);
+    installNoticePlugin(otherPaths, other, { stateDir: h.ocState });
+    expect(removeNoticePlugin(otherPaths, other, { stateDir: h.ocState })).toBeNull();
+    expect(readJson(h.cfgPath)).toEqual(linked);
+    expect(fs.existsSync(noticePluginDir(otherPaths))).toBe(false);
+    const stub = path.join(h.root, 'fake-openclaw.mjs');
+    const works = fs.readFileSync(stub, 'utf8');
+    fs.writeFileSync(stub, works.replace('const failUninstall = false', 'const failUninstall = true'));
+    expect(removeNoticePlugin(h.paths, h.env, { stateDir: h.ocState })).toBe('openclaw plugins uninstall ' + NOTICE_PLUGIN_ID + ' --force');
+    expect(readJson(h.cfgPath)).toEqual(linked);
+    expect(fs.existsSync(dir)).toBe(true);
+    fs.writeFileSync(stub, works);
+    expect(removeNoticePlugin(h.paths, h.env, { stateDir: h.ocState })).toBeNull();
+
     fs.rmSync(path.join(h.env.PATH, 'openclaw'));
     put();
     expect(logged.join()).toContain('Everything else works');
