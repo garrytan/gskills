@@ -1288,7 +1288,7 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
 
     fs.appendFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), 'changed\n');
     expect(sync()).toBe(4);
-    expect(queued()).toEqual(['fixture-plain-helper doctor_repairable', 'gskills-doctor doctor_repairable']);
+    expect(queued()).toEqual(['fixture-plain-helper doctor_repairable', 'gskills-doctor doctor_repairable', 'gskills-doctor doctor_error']);
   });
 
   test('final-pass hardening: clean_merge_waiting reconcile across idle/carry/mine-error, declined apply stale, OpenClaw digest sync, swap backup preservation, concurrent swap guard, and symlink-safe gskillsTreeDigest', () => {
