@@ -131,15 +131,14 @@ All are in `skills/page-layout/scripts/`, and every one that opens Chrome takes
 
 Open the PNGs and look at them.
 
-Print with `render.mjs`, not a Chrome script of your own. If a job really needs
-its own script, start Chrome with `--font-render-hinting=none`; without it,
-headless Chrome on Linux can snap every letter to a whole pixel, which breaks
-the spacing. On Linux, run `letterspacing.mjs` on the PDF before you hand it
-over, and look at a page of body text at full size, because a contact sheet is
-too small to show the fault. If a PDF printed with the flag still fails, Chrome
-is following the computer's own font settings, which the flag doesn't change:
-ask the user before you set `hintstyle` to `hintslight` in their fontconfig
-settings (usually `~/.config/fontconfig/fonts.conf`), then render again.
+Print with `render.mjs`, not a Chrome script of your own. On Linux, Chrome can
+snap every letter to a whole pixel, which breaks the spacing; `render.mjs`
+prevents that without changing the computer's font settings. If a job really
+needs its own script, start Chrome with `--font-render-hinting=none` and with
+`FONTCONFIG_FILE` set to a file that includes the computer's `fonts.conf` and
+then sets `hintstyle` to `hintslight`. Run `letterspacing.mjs` on that PDF
+before you hand it over, and look at a page of body text at full size, because
+a contact sheet is too small to show the fault.
 
 ## What each error means
 
