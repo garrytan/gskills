@@ -934,6 +934,15 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--no-with-brain'], env).status).toBe(0);
     const asideEntries = fs.readdirSync(path.join(paths.gskills, 'set-aside', 'grok-bot')).filter((n) => n.startsWith(remoteSlug));
     expect(asideEntries.length).toBe(2);
+
+    // A program that has the edited workflow open goes on saving into the copy.
+    expect(install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--with-brain', '--brain-bridge', bridge], env).status).toBe(0);
+    fs.appendFileSync(path.join(wf, remoteSlug, 'SKILL.md'), '\n<!-- third edit -->\n');
+    const fd = fs.openSync(path.join(wf, remoteSlug, 'SKILL.md'), 'a');
+    const third = install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--no-with-brain'], env);
+    fs.writeSync(fd, 'saved later\n');
+    fs.closeSync(fd);
+    expect(fs.readFileSync(path.join(third.out.match(/outside discovery at (\S+)\.$/m)[1], 'SKILL.md'), 'utf8')).toMatch(/third edit -->\nsaved later/);
   });
 
   test('scoped detach of sole grok-bot harness refuses silent auto-detect on subsequent bare install, and sync does not mkdir unmounted workflows parent', () => {

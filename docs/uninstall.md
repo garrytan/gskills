@@ -43,6 +43,8 @@ gskills uninstall
 
 This removes the installed skills and gskills hooks. It keeps GBrain, your brain and GBrain's own hooks. It first lists what it will remove and asks once; `--yes` skips the question, and with no terminal to ask in it stops unless you pass `--yes`. `--dry-run` prints whether it would run a full uninstall or a scoped `--harness` detach, and for Grok Bot which workflows it would remove, keep or move, without changing anything (add `--json` for one JSON line).
 
+Skills and settings you changed or added go to `~/gskills-kept-<timestamp>`. Edits in gskills' own files, and anything you save while the uninstall runs, go to `~/.gskills/kept-edits/`. It prints both folders and never deletes them. Close programs that still have a gskills file open first: what they save after the uninstall is lost.
+
 It removes:
 
 - `~/.gskills` (skills, settings, the install receipt and the release manifest) and the `gskills` command in `~/.bun/bin` (`$BUN_INSTALL/bin` if you set `BUN_INSTALL`), unless that command runs another gskills home's copy of gskills (the `cli.mjs` path it runs, after following links, belongs to another home), which it leaves alone. On a gateway-linked OpenClaw home, uninstall first asks OpenClaw where its agents' workspaces are now, and changes nothing if OpenClaw can't answer or a workspace is inside the gskills folder (on a standalone workspace install, it checks the recorded standalone workspace and OpenClaw folders for overlap without querying OpenClaw's agents).
