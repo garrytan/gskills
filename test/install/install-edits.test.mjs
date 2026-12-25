@@ -871,6 +871,27 @@ atomicReplaceSlot(dest, { 'SKILL.md': file('after'), 'other.md': file('after') }
     keeps(install(m.src, m.args, m.env), m.env, 'my own notes', path.join(loaded, 'mine.md'));
   });
 
+  test.each([true, false])('a skill edited in the copy Claude Code loads, whose SKILL.md is then deleted there, gets it back with the edit (an install in between: %s)', (between) => {
+    const m = installed('claude-code', 'loaded-lost-skill-md');
+    expect(gskills(['mine', 'autosave', 'off'], m.env).status).toBe(0);
+    const loaded = inHome(m, ...PLUGIN, 'skills', 'fixture-plain-helper');
+    fs.appendFileSync(path.join(loaded, between ? 'SKILL.md' : 'mine.md'), '\nmy change\n');
+    if (between) expect(install(m.src, m.args, m.env).status).toBe(0);
+    fs.rmSync(path.join(loaded, 'SKILL.md'));
+    fs.writeFileSync(path.join(loaded, 'later.md'), 'my later notes\n');
+    const again = install(m.src, m.args, m.env);
+    expect(again.status, again.out).toBe(0);
+    for (const dir of [loaded, inHome(m, 'skills', 'fixture-plain-helper')]) {
+      const text = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+      expect(text).toContain('fixture-plain-helper');
+      if (between) expect(text).toContain('my change');
+    }
+    keeps(again, m.env, 'my change', path.join(loaded, 'SKILL.md'));
+    keeps(again, m.env, 'my later notes', null);
+    const doctor = gskills(['doctor'], m.env);
+    expect(doctor.status, doctor.out).toBe(0);
+  });
+
   test('a workspace folder that can neither be replaced nor put back is kept, and the error says where', () => {
     const root = fs.realpathSync(testDir('slot-stuck'));
     const [dest, parent] = [path.join(root, 'ws', 'slot'), path.join(root, 'home')];

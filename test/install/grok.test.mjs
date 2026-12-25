@@ -438,6 +438,25 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(jsonError(r).code).toBe('GSKILLS_PLUGIN_EDIT_CONFLICT');
   });
 
+  test('a skill whose SKILL.md is deleted in Grok\'s installed plugin copy gets it back with the edit, and a new file there is kept', () => {
+    const root = testDir('grok-lost-skill-md');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const env = grokEnv(root, makeGrokShim(root));
+    const paths = gskillsPaths(env);
+    const loaded = (file) => path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', file);
+    const again = () => { const r = install(src, ['--harness', 'grok', '--yes'], env); expect(r.status, r.out).toBe(0); };
+    again();
+    expect(gskills(['mine', 'autosave', 'off'], env).status).toBe(0);
+    fs.appendFileSync(loaded('SKILL.md'), '\n<!-- grok edit -->\n');
+    again();
+    fs.rmSync(loaded('SKILL.md'));
+    fs.writeFileSync(loaded('later.md'), 'my later notes\n');
+    again();
+    for (const f of [loaded('SKILL.md'), path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md')]) expect(fs.readFileSync(f, 'utf8')).toContain('grok edit');
+    const kept = path.join(paths.gskills, 'kept-edits');
+    expect(fs.readdirSync(kept, { recursive: true }).some((f) => f.endsWith('later.md'))).toBe(true);
+  });
+
   test('uninstall removes gsk cleanly while preserving a concurrently installed second plugin', () => {
     const root = testDir('grok-uninstall-delta');
     const src = makeStandaloneSource(root, 'skills-v1');
