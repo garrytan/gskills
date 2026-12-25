@@ -89,6 +89,47 @@ test.each([[[]], [['--force']]])('edits in the gskills program folder and its sh
   expect(fs.existsSync(path.join(s.home, 'app'))).toBe(false);
 });
 
+test('files that gskills has no record of, next to its shared files and program versions, are kept by an uninstall', () => {
+  const s = setup('unrecorded');
+  const state = path.join(s.home, 'state.json');
+  const doc = JSON.parse(fs.readFileSync(state, 'utf8'));
+  for (const k of Object.keys(doc.shared_digests)) if (k.startsWith('skills/')) delete doc.shared_digests[k];
+  fs.writeFileSync(state, JSON.stringify(doc));
+  for (const p of [['skills', 'conventions', 'mine.md'], ['app-generations', 'mine.md'], ['app-generations', '.mine', 'a.md']]) {
+    fs.mkdirSync(path.dirname(path.join(s.home, ...p)), { recursive: true });
+    add(s.home, ...p);
+  }
+  fs.mkdirSync(path.join(s.home, 'app-generations', '.tmp-1'));
+  const un = gskills(['uninstall', '--yes'], s.env);
+  expect(un.status, un.out).toBe(0);
+  expect(withText(s.env, s.env.HOME).map((f) => path.basename(f)).sort(), un.out).toEqual(['a.md', 'mine.md', 'mine.md']);
+  expect(fs.existsSync(path.join(s.home, 'app-generations'))).toBe(false);
+});
+
+test('an uninstall of one program that stopped halfway puts back an edit it had moved when it runs again', () => {
+  const s = setup('one-stopped');
+  const workflow = path.join(s.wf, NAME);
+  const killer = path.join(s.root, 'killer.mjs');
+  fs.writeFileSync(killer, `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const { renameSync } = fs;
+fs.renameSync = (from, to) => {
+  if (from !== ${JSON.stringify(workflow)}) return renameSync(from, to);
+  fs.appendFileSync(from + '/SKILL.md', ${JSON.stringify('\n' + TEXT + '\n')});
+  renameSync(from, to);
+  process.kill(process.pid, 'SIGKILL');
+};
+syncBuiltinESMExports();
+`);
+  const args = ['uninstall', '--harness', 'grok-bot', '--yes'];
+  const stopped = run(bun(), ['--preload', killer, path.join(s.home, 'app', 'lib', 'install', 'cli.mjs'), ...args], s.env);
+  expect(stopped.status, stopped.out).toBeNull();
+  expect(fs.existsSync(workflow)).toBe(false);
+  const again = gskills(args, s.env);
+  expect(again.status, again.out).toBe(0);
+  expect(withText(s.env, s.wf), again.out).toEqual([path.join(workflow, 'SKILL.md')]);
+});
+
 test('an uninstall without any edit leaves no copies', () => {
   const s = setup('clean');
   const un = gskills(['uninstall', '--yes', '--force'], s.env);
