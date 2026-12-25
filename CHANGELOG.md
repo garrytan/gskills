@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.3 (2026-12-25)
 
 - "Mirror this book" now suggests `book-mirror` before `book-mirror-synthesis`. When your message has every word of a skill's trigger phrase or name, that skill now counts for more than one that shares only some words with it.
 
