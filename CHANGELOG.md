@@ -8,6 +8,10 @@
 
 - The same now holds for gskills' own program folder (`~/.gskills/app`), for the copies that `gskills mine save`, `merge` and `refresh` replace, and for the files gskills shares with an OpenClaw workspace. `gskills sync` looks for such late saves also when nothing new is out. Before, a save into one of them just before or after gskills replaced it was lost for good.
 
+- `gskills uninstall`, also with `--force`, no longer deletes an edit in gskills' program folder, its shared files or its OpenClaw skill. They go to `~/.gskills/kept-edits/`, which an uninstall never removes, and so does anything you save while the uninstall runs. Before, those edits were lost for good.
+
+- An edited Grok Bot workflow now moves out of the workflows folder whole when an update or an uninstall takes it away. Before, it was copied and then deleted, so a save right after the copy was lost for good. A workflow that is updated or switched off stays aside for a week, like a skill.
+
 ## 1.1.3 (2026-12-25)
 
 - "Mirror this book" now suggests `book-mirror` before `book-mirror-synthesis`. When your message has every word of a skill's trigger phrase or name, that skill now counts for more than one that shares only some words with it.
