@@ -127,6 +127,8 @@ Run `gskills sync` again, or the same install command. It starts over, installs 
 
 If you changed skills or settings while the update ran or after it stopped, gskills leaves them alone, or first copies them to a new folder in `~/.gskills/kept-edits/` and prints where. It never deletes those copies.
 
+A program can have a file open while gskills replaces it, and save into it later. So what an update replaces stays in `~/.gskills/replaced/` for a week, and the last few versions of gskills' own program folder in `~/.gskills/app-generations/`. Every install and every `gskills sync` looks there, also when nothing new is out. If a copy changed, it goes to `~/.gskills/kept-edits/`, and gskills prints where.
+
 The same goes for `gskills skills off` and `gskills skills on`. If one of them stops part way, run it again. `gskills doctor` says when one didn't finish.
 
 ## Error codes & exit codes

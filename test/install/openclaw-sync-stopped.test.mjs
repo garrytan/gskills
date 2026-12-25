@@ -227,7 +227,7 @@ for (const what of ['a file the user put where', 'an edit next to a named pipe i
 });
 
 for (const kept of ['its permissions', 'what a program that has it open writes']) test('gskills sync keeps ' + kept + ' when it updates a shared workspace file', () => {
-  const { root, env, copy, release } = installed();
+  const { root, env, paths, copy, release } = installed();
   const file = path.join(copy(), '..', 'config', 'saved-now.json');
   const withConfig = (text) => (d) => { fs.mkdirSync(path.join(d, 'config'), { recursive: true }); fs.writeFileSync(path.join(d, 'config', 'saved-now.json'), text); };
   release('v1.0.1', 'skills-v1', true, withConfig('{"n":1}\n'));
@@ -241,7 +241,12 @@ for (const kept of ['its permissions', 'what a program that has it open writes']
   expect([0, 4, 6], r.out).toContain(r.status);
   expect(fs.readFileSync(file, 'utf8').startsWith('{"n":2}\n')).toBe(true);
   if (kept === 'its permissions') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-  else expect(fs.readFileSync(file, 'utf8')).toContain('STILL-OPEN');
+  else {
+    const next = gskills(['sync'], env);
+    const found = run('grep', ['-rl', 'STILL-OPEN', path.join(paths.gskills, 'kept-edits')], env).stdout.trim();
+    expect(found, next.out).not.toBe('');
+    expect(next.out).toContain(found);
+  }
 });
 
 test('a workspace skill still gets updates after the system puts a .DS_Store in the installed skill', () => {
