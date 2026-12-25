@@ -4,7 +4,9 @@
 
 - "Mirror this book" now suggests `book-mirror` before `book-mirror-synthesis`. When your message has every word of a skill's trigger phrase or name, that skill now counts for more than one that shares only some words with it.
 
-- A weak match on a single word of a skill's description, such as "mirror" in the Git cleanup skill, no longer adds an unrelated skill to the suggestions.
+- A skill is no longer suggested on a weak match when your message shares just one word with its description, such as "mirror" in the Git cleanup skill, and otherwise only everyday words with its instructions, such as "make" and "one". "Make a book mirror for one of these books." now suggests nothing on a default install without GBrain, where `book-mirror` isn't installed. Before, it suggested Git cleanup and five other skills.
+
+- If you use GBrain, these two changes don't reach you yet. There, GBrain makes the suggestions with its own, older copy of `@gskills/core`, so they come with a later GBrain release.
 
 - `gskills status` no longer says that delivery is verified while the hooks wait for your approval. In `gskills status --json`, `delivery_verified` is now `false` for Codex and Hermes Agent until you approve gskills' hooks there. Before, it was always `true`. If a script of yours reads that field, expect `false` right after an install or a changed hook.
 

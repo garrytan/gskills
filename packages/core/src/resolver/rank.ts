@@ -43,6 +43,11 @@ const QUERY_FOCUS_BASE2 = 4;
 const QUERY_FOCUS_POW2 = 1.2;
 /** Share of a phrase's idf added when the message has every word of one trigger, or of a name with several words. */
 const COMPLETE_PHRASE_WEIGHT = 0.35;
+/**
+ * A word found only in a skill's body counts as a shared word from this share of the highest idf (a word only one
+ * skill has). "make" and "one" are in most bodies and say nothing about what a skill is for.
+ */
+const BODY_WORD_MIN_IDF = 0.5;
 
 export interface CorpusStats {
   totalN: number;
@@ -68,7 +73,11 @@ export interface RankResult {
   /** Docs with a name-field match, the candidates for an explicit mention. */
   nameHits: Set<number>;
   matchedFields(doc: number): { fields: Record<string, string[]>; strong: boolean };
-  /** Lazy per-doc gate stats computed only for top candidates (avoids per-doc Set allocations in hot ranking loop). */
+  /**
+   * Lazy per-doc gate stats computed only for top candidates (avoids per-doc Set allocations in hot ranking loop).
+   * directMatches counts the message's words the skill shares. Unless one of them is in its name, common words found
+   * only in its body are left out.
+   */
   gateStats(doc: number): { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean };
   /** Materialized n-gram cosine similarity for doc (0 on v3 or non-matching doc). */
   ngramSimOf(doc: number): number;
@@ -1017,8 +1026,6 @@ export function rankIndex(
         const ps = qIx[qi]!.parents;
         return !ps || !ps.some(pi => present.has(pi));
       };
-      let directMatches = 0;
-      for (const qi of present) if (qIx[qi]!.direct && isActive(qi)) directMatches++;
       let hasNonBody = false;
       let nameHit = false;
       let nameOrTrigger = false;
@@ -1046,6 +1053,13 @@ export function rankIndex(
       }
       if (!hasNonBody) for (const qi of win.rdQis) if (isActive(qi)) { hasNonBody = true; break; }
       if (!hasNonBody) for (const qi of win.routeQis) if (isActive(qi)) { hasNonBody = true; break; }
+      const outsideBody = new Set([...win.trigQis, ...win.routeQis, ...win.rdQis]);
+      if (coreEntries) for (const e of coreEntries) if (e.mask & 3) outsideBody.add(e.qi);
+      let directMatches = 0;
+      for (const qi of present) {
+        const q = qIx[qi]!;
+        if (q.direct && isActive(qi) && (nameHit || outsideBody.has(qi) || q.idf >= BODY_WORD_MIN_IDF * denom)) directMatches++;
+      }
       res = { directMatches, bodyOnly: !hasNonBody, nameHit, nameOrTrigger };
       gateCache.set(doc, res);
       return res;

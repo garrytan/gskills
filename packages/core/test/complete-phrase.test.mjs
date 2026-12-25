@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { chooseSets } from '../../../lib/install/sets.mjs';
 import { buildSkillIndex, resolveSkills } from '../dist/resolver/index.js';
 import { runtime } from './runtime.mjs';
 
-const SKILLS = fileURLToPath(new URL('../../../skills', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+const SKILLS = join(ROOT, 'skills');
 
 async function catalog(t, input) {
   const dir = mkdtempSync(join(tmpdir(), 'core-phrase-'));
@@ -18,6 +20,19 @@ async function catalog(t, input) {
     const { output } = await resolveSkills({ message, harness: 'codex' }, { runtime: host, catalogs: ['test'], router: false, offline: true });
     return output.suggestions.filter((s) => s.match_strength !== 'composed').map((s) => s.id);
   };
+}
+
+const only = (names) => (dir) => {
+  for (const name of names) cpSync(join(SKILLS, name), join(dir, 'skills', name), { recursive: true });
+  return { dirs: [join(dir, 'skills')] };
+};
+
+function defaultWithoutGbrain() {
+  const { sets } = JSON.parse(readFileSync(join(ROOT, 'sets.json'), 'utf8'));
+  const { skills } = JSON.parse(readFileSync(join(ROOT, 'brain-modes.json'), 'utf8'));
+  return chooseSets(sets, null, { profile: 'standalone' }).names
+    .flatMap((set) => sets[set].skills)
+    .filter((name) => skills[name].brain_mode !== 'required');
 }
 
 const json = (skills) => () => ({ fromJson: JSON.stringify(skills), fromJsonStdin: true });
@@ -52,12 +67,25 @@ test('book mirror requests list the right skill first and never Git cleanup', as
 });
 
 test('without the book skills, one shared word does not bring in Git cleanup', async (t) => {
-  const suggest = await catalog(t, (dir) => {
-    const some = join(dir, 'skills');
-    for (const name of readdirSync(SKILLS)) if (!name.startsWith('book-mirror')) cpSync(join(SKILLS, name), join(some, name), { recursive: true });
-    return { dirs: [some] };
-  });
+  const suggest = await catalog(t, only(readdirSync(SKILLS).filter((name) => !name.startsWith('book-mirror'))));
   for (const message of ['Mirror this book', 'Make a book mirror for one of these books.', 'Synthesize my finished book mirror.']) {
     assert.ok(!(await suggest(message)).includes('git-history-scrub'), message);
   }
+});
+
+test('a default install without GBrain suggests nothing for a book mirror, and Git cleanup only for its own request', async (t) => {
+  const names = defaultWithoutGbrain();
+  assert.ok(names.includes('git-history-scrub') && !names.some((name) => name.startsWith('book-mirror')));
+  const suggest = await catalog(t, only(names));
+  for (const message of [
+    'Mirror this book',
+    'Make a book mirror for one of these books.',
+    'Make a book reflection for one of these books.',
+    'Synthesize my finished book mirror.',
+    'Can you make a mirror of my book?',
+    'Thanks!',
+  ]) assert.deepEqual(await suggest(message), [], message);
+  assert.ok(!(await suggest('Make a book mirror PDF with beautiful typography.')).includes('git-history-scrub'));
+  assert.equal((await suggest('Please scrub a leaked secret from this git repo history.'))[0], 'git-history-scrub');
+  assert.deepEqual(await suggest('Make a QR code for https://example.org'), ['qr-code']);
 });
