@@ -59,7 +59,8 @@ function setup(name, harness) {
   const src = makeSource(root, 'skills-v1');
   fs.writeFileSync(path.join(src, 'brain-modes.json'), JSON.stringify({ skills: Object.fromEntries(fs.readdirSync(path.join(src, 'skills')).map((n) => [n, { brain_mode: 'none' }])) }));
   fs.copyFileSync(path.join(REPO, 'LICENSE'), path.join(src, 'LICENSE'));
-  const first = install(src, ['--yes', '--standalone', '--no-schedule', '--no-auto-update', '--no-resolver-only', '--harness', harness], env);
+  const update = () => install(src, ['--yes', '--standalone', '--no-schedule', '--no-auto-update', '--no-resolver-only', '--harness', harness], env);
+  const first = update();
   expect(first.status, first.out).toBe(0);
   if (harness !== 'openclaw') expect(gskills(['mine', 'autosave', 'off'], env).status).toBe(0);
   const home = path.join(env.HOME, '.gskills');
@@ -76,7 +77,7 @@ function setup(name, harness) {
   const remember = () => fs.cpSync(root, saved, { recursive: true, verbatimSymlinks: true });
   const back = () => { fs.rmSync(root, { recursive: true, force: true }); fs.cpSync(saved, root, { recursive: true, verbatimSymlinks: true }); };
   const holding = (text) => run('grep', ['-rlF', text, env.HOME, workspace], env).stdout.split('\n').filter((f) => f && !f.includes('/mine/'));
-  return { env, home, at, whole: read(at.skill), patched, remember, back, holding, off: () => readJson(path.join(home, 'state.json')).disabled_skills ?? [], g: (...args) => gskills(args, env) };
+  return { env, update, home, at, whole: read(at.skill), patched, remember, back, holding, off: () => readJson(path.join(home, 'state.json')).disabled_skills ?? [], g: (...args) => gskills(args, env) };
 }
 
 test.each([['off', 'claude-code'], ['on', 'openclaw']])('gskills skills %s stopped anywhere loses nothing, and the same command finishes it (%s)', (action, harness) => {
@@ -126,6 +127,25 @@ test.each([['copy', 'claude-code'], ['copy', 'openclaw'], ['skill', 'claude-code
   expect(m.g('skills', 'on', NAME).status).toBe(0);
   expect(read(m.at.skill)['SKILL.md']).toContain('my edit');
   expect(m.holding('saved by name')).not.toEqual([]);
+});
+
+test.each(['claude-code', 'openclaw'])('after a stopped off, an update leaves it to be finished, and on puts the skill back everywhere as it was saved last (%s)', (harness) => {
+  const m = setup('off-then-on', harness);
+  const open = fs.openSync(path.join(m.at.skill, 'notes.txt'), 'a');
+  expect(m.patched(['skills', 'off', NAME], { STOP_AT: '2' }).status).toBeNull();
+  fs.writeSync(open, 'my last line\n');
+  fs.closeSync(open);
+  const update = m.update();
+  expect(update.status, update.out).toBe(0);
+  const doctor = m.g('doctor');
+  expect(doctor.status).toBe(1);
+  expect(doctor.out).toContain('gskills skills off ' + NAME + ' stopped before it finished');
+  const on = m.g('skills', 'on', NAME);
+  expect(on.status, on.out).toBe(0);
+  const now = { ...m.whole, 'notes.txt': m.whole['notes.txt'] + 'my last line\n' };
+  expect(read(m.at.skill)).toEqual(now);
+  expect(read(m.at.copy)['notes.txt']).toBe(now['notes.txt']);
+  expect(m.g('doctor').out).not.toContain('stopped before it finished');
 });
 
 test('an edit saved in a skill that is off, just as gskills skills on takes it, is in the skill', () => {
