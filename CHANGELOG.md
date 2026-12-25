@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.3 (2026-12-25)
 
 - Turning a skill off or on no longer loses an edit, also when you save at that very moment or the machine stops halfway. `gskills skills off` and `on` now move your copy of the skill whole instead of copying it and deleting the first one. If one of them stops, run the same command again to finish it. `gskills doctor` tells you when that is needed. Before, a save at the wrong moment, or a stop followed by the same command again, could lose the edit for good.
 
@@ -13,8 +13,6 @@
 - An edited Grok Bot workflow now moves out of the workflows folder whole when an update or an uninstall takes it away. Before, it was copied and then deleted, so a save right after the copy was lost for good. A workflow that is updated or switched off stays aside for a week, like a skill.
 
 - If `SKILL.md` is deleted from the copy of a skill that Claude Code, Grok Build or Muse Code loads, the next install puts it back, with your earlier edits. Other files you changed in that copy go to `~/.gskills/kept-edits/`. Before, with autosave off, the skill stayed without its `SKILL.md`.
-
-## 1.1.3 (2026-12-25)
 
 - "Mirror this book" now suggests `book-mirror` before `book-mirror-synthesis`. When your message has every word of a skill's trigger phrase or name, that skill now counts for more than one that shares only some words with it.
 
