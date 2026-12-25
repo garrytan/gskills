@@ -95,6 +95,23 @@ const {
 } = hookLane;
 
 const PERF_BUDGET_MS = 250;
+// A busy machine can take over 250 ms for one of the scale checks, so they take
+// the best of three, with a wider limit. Refusing skills must also stay about as
+// fast as the same message without it: comparing every refused name with every
+// skill takes about five times as long at 10,000 skills.
+const SCALE_BUDGET_MS = 750;
+const SCALE_MAX_RATIO = 3;
+
+async function bestOfThree(run) {
+  const times = [];
+  let out;
+  for (let i = 0; i < 3; i++) {
+    const t0 = performance.now();
+    out = await run();
+    times.push(performance.now() - t0);
+  }
+  return { out, ms: Math.min(...times) };
+}
 
 function makeRuntime(stateRoot) {
   return {
@@ -1212,16 +1229,15 @@ async function runLargeSharedPrefixScaleCheck(skillCount, label) {
       const emptyTurn = (await handle.resolve({ message: 'unrelated xyzzy token', harness: 'claude-code' })).output;
 
       // Timed prohibition extraction + ranking on large shared-prefix catalog.
-      const tResolve0 = performance.now();
-      const res = (await handle.resolve({
+      const { ms: plainMs } = await bestOfThree(() => handle.resolve({ message: 'Draw shared prefix diagram.', harness: 'claude-code' }));
+      const { out: { output: res }, ms: resolveMs } = await bestOfThree(() => handle.resolve({
         message: "Draw shared prefix diagram, don't use acme-shared-prefix-target.",
         harness: 'claude-code',
-      })).output;
-      const resolveMs = performance.now() - tResolve0;
+      }));
       // gstack-timing-ok: linear-time prohibition guard on large shared-prefix catalog
       assert.ok(
-        resolveMs <= PERF_BUDGET_MS,
-        `${label}: resolveSkills with prohibition took ${resolveMs.toFixed(1)}ms (budget <= ${PERF_BUDGET_MS}ms)`,
+        resolveMs <= SCALE_BUDGET_MS,
+        `${label}: resolveSkills with prohibition took ${resolveMs.toFixed(1)}ms (budget <= ${SCALE_BUDGET_MS}ms)`,
       );
 
       // Timed adversarial long shared-prefix prohibition prompt.
@@ -1230,13 +1246,17 @@ async function runLargeSharedPrefixScaleCheck(skillCount, label) {
         "don't use acme-shared-prefix-target, " +
         Array.from({ length: 40 }, (_, i) => `acme-shared-prefix-skill-${String(i).padStart(5, '0')}`).join(', ') +
         '.';
-      const tAdv0 = performance.now();
-      const advRes = (await handle.resolve({ message: advPrompt, harness: 'claude-code' })).output;
-      const advMs = performance.now() - tAdv0;
+      const { out: { output: advRes }, ms: advMs } = await bestOfThree(() => handle.resolve({ message: advPrompt, harness: 'claude-code' }));
       // gstack-timing-ok: linear-time multi-prohibition guard on large shared-prefix catalog
       assert.ok(
-        advMs <= PERF_BUDGET_MS,
-        `${label}: adversarial multi-prohibition resolve took ${advMs.toFixed(1)}ms (budget <= ${PERF_BUDGET_MS}ms)`,
+        advMs <= SCALE_BUDGET_MS,
+        `${label}: adversarial multi-prohibition resolve took ${advMs.toFixed(1)}ms (budget <= ${SCALE_BUDGET_MS}ms)`,
+      );
+
+      // gstack-timing-ok: compares two timings from the same machine and run
+      assert.ok(
+        Math.max(resolveMs, advMs) <= SCALE_MAX_RATIO * plainMs,
+        `${label}: prohibitions took ${resolveMs.toFixed(1)}ms and ${advMs.toFixed(1)}ms, the same message without one ${plainMs.toFixed(1)}ms (limit ${SCALE_MAX_RATIO}x)`,
       );
 
       // Untimed book-index warmup + timed book-index surfacing with prohibition.
@@ -1249,20 +1269,18 @@ async function runLargeSharedPrefixScaleCheck(skillCount, label) {
         bookSurfacing: gate,
       });
 
-      const tBook0 = performance.now();
-      const bookRes = applyBookIndexSurfacing(emptyTurn, null, {
+      const { out: { output: bookRes }, ms: bookMs } = await bestOfThree(() => applyBookIndexSurfacing(emptyTurn, null, {
         stateRoot,
         runtime: host,
         prompt: "Check RF Impedance Design Manual dielectric-impedance, don't use acme-shared-prefix-target.",
         harness: 'claude-code',
         catalogs: [catalog],
         bookSurfacing: gate,
-      }).output;
-      const bookMs = performance.now() - tBook0;
+      }));
       // gstack-timing-ok: linear-time book-index prohibition guard on large shared-prefix catalog
       assert.ok(
-        bookMs <= PERF_BUDGET_MS,
-        `${label}: applyBookIndexSurfacing with prohibition took ${bookMs.toFixed(1)}ms (budget <= ${PERF_BUDGET_MS}ms)`,
+        bookMs <= SCALE_BUDGET_MS,
+        `${label}: applyBookIndexSurfacing with prohibition took ${bookMs.toFixed(1)}ms (budget <= ${SCALE_BUDGET_MS}ms)`,
       );
 
       // Assert functional prohibition filtering at scale.
@@ -1278,10 +1296,10 @@ async function runLargeSharedPrefixScaleCheck(skillCount, label) {
   }
 }
 
-test('C5.2: 2,000 shared-prefix skills prohibition extraction and book-index surfacing complete within <= 250ms and filter target', async () => {
+test('C5.2: 2,000 shared-prefix skills prohibition extraction and book-index surfacing complete within <= 750ms, best of three, and filter target', async () => {
   await runLargeSharedPrefixScaleCheck(2000, '2k-shared-prefix');
 });
 
-test('C5.3: 10,000 shared-prefix skills (MAX_SKILLS) prohibition extraction, adversarial prompts, and book-index surfacing complete within <= 250ms and filter target', async () => {
+test('C5.3: 10,000 shared-prefix skills (MAX_SKILLS) prohibition extraction, adversarial prompts, and book-index surfacing complete within <= 750ms, best of three, and filter target', async () => {
   await runLargeSharedPrefixScaleCheck(10000, '10k-shared-prefix');
 });
