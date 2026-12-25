@@ -640,6 +640,16 @@ describe('edited while an install runs, or after a kill', () => {
     expect(fs.readdirSync(s.dest)).toEqual(['a.md']);
   });
 
+  test('an uninstall clears the old copies at once, also when their time is ahead of the clock', () => {
+    const s = swapping('swap-ahead');
+    expect(s.swap()).toBe(true);
+    const replaced = path.join(s.gskills, 'replaced');
+    const soon = new Date(Date.now() + 60_000);
+    for (const n of fs.readdirSync(replaced)) fs.utimesSync(path.join(replaced, n, 'from.json'), soon, soon);
+    recoverSwaps({ gskills: s.gskills }, undefined, { keepFor: 0 });
+    expect(fs.existsSync(replaced)).toBe(false);
+  });
+
   test('two saves while a folder is replaced: one into the old copy, one where it was', () => {
     const s = swapping('swap-two-saves');
     const open = fs.openSync(path.join(s.dest, 'a.md'), 'a');
