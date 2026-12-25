@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Turning a skill off or on no longer loses an edit, also when you save at that very moment or the machine stops halfway. `gskills skills off` and `on` now move your copy of the skill whole instead of copying it and deleting the first one. If one of them stops, run the same command again to finish it. `gskills doctor` tells you when that is needed. Before, a save at the wrong moment, or a stop followed by the same command again, could lose the edit for good.
+
+- When an update replaces a skill, the old copy now stays in `~/.gskills/replaced/` for a week. If a program still had one of its files open and saved into it, the next install or `gskills skills off` or `on` moves that copy to `~/.gskills/kept-edits/` and prints where it is.
+
 ## 1.1.3 (2026-12-25)
 
 - "Mirror this book" now suggests `book-mirror` before `book-mirror-synthesis`. When your message has every word of a skill's trigger phrase or name, that skill now counts for more than one that shares only some words with it.

@@ -161,7 +161,7 @@ If you edited the skill, the usual rules apply: you choose between your copy and
 
 Kept doesn't mean kept forever. A skill that a release takes out of gskills altogether is removed on upgrade, as before. If you edited it, your copy stays.
 
-If an install or upgrade stops part way, run the same command again, or `gskills sync`. It starts over and finishes, and running it twice is safe. gskills checks each file again just before it replaces it, and that covers everything in its own folders, not only skills. When something there may be an edit of yours that it hasn't saved, it leaves the file alone, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where. gskills never deletes those copies.
+If an install or upgrade stops part way, run the same command again, or `gskills sync`. It starts over and finishes, and running it twice is safe. gskills checks each file again just before it replaces it, and that covers everything in its own folders, not only skills. When something there may be an edit of yours that it hasn't saved, it leaves the file alone, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where. gskills never deletes those copies. What an update replaced stays in `~/.gskills/replaced/` for a week, in case a program still had a file of it open and saves into it later. A skill folder on another disk leaves that copy next to it, under a name that starts with a dot and contains `.old-`.
 
 ## Install a named release
 

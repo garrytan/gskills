@@ -636,6 +636,7 @@ describe('edited while an install runs, or after a kill', () => {
     expect(s.find('before')).toContain('/kept-edits/');
     expect(swap()).toBe(true);
     expect(fs.readFileSync(dest, 'utf8')).toBe('after');
+    recoverSwaps({ gskills: s.gskills }, undefined, { keepFor: 0 });
     expect(fs.readdirSync(s.dest)).toEqual(['a.md']);
   });
 
@@ -651,7 +652,7 @@ describe('edited while an install runs, or after a kill', () => {
       },
     }, s.swap)).toBe(false);
     fs.closeSync(open);
-    expect(s.find('my own skill')).toContain('/kept-edits/');
+    expect(s.find('my own skill')).toContain(path.join(s.dest, 'a.md'));
     expect(s.find('my second file')).toContain(path.join(s.dest, 'b.md'));
   });
 
@@ -672,8 +673,8 @@ describe('edited while an install runs, or after a kill', () => {
   });
 
   // Kills the program right after it deleted SKILL.md in the folder that matches
-  // STOP_IN, whatever order the disk lists the files in. With NO_MOVE, a folder
-  // that matches that can't be moved.
+  // STOP_IN, or moved it out of there, whatever order the disk lists the files in.
+  // With NO_MOVE, a folder that matches that can't be moved.
   const stopInDelete = (dir) => {
     const file = path.join(dir, 'stop-in-delete.mjs');
     fs.writeFileSync(file, `import fs from 'node:fs';
@@ -691,6 +692,7 @@ fs.rmSync = (p, ...rest) => {
 fs.renameSync = (from, to) => {
   if (noMove && (noMove.test(String(from)) || (noMove.test(String(to)) && path.dirname(String(from)) !== path.dirname(String(to))))) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
   renameSync(from, to);
+  if (noMove && path.basename(String(from)) === 'SKILL.md' && stopIn.test(path.dirname(String(from)))) process.kill(process.pid, 'SIGKILL');
 };
 syncBuiltinESMExports();
 `);
@@ -713,10 +715,10 @@ syncBuiltinESMExports();
   };
 
   test.each([
-    ['nothing else happens', {}, whole],
-    ['someone saves a new file there', { 'mine.md': 'my own skill\n' }, { ...whole, 'mine.md': 'my own skill\n' }],
-    ['someone saves the deleted file again', { 'SKILL.md': 'my own skill\n' }, { ...whole, 'SKILL.md': 'my own skill\n' }],
-  ])('a stop while a folder that cannot be moved is deleted, and %s', (_, saved, after) => {
+    ['nothing else happens', {}, whole, null],
+    ['someone saves a new file there', { 'mine.md': 'my own skill\n' }, { ...whole, 'mine.md': 'my own skill\n' }, null],
+    ['someone saves the deleted file again', { 'SKILL.md': 'my own skill\n' }, { ...whole, 'SKILL.md': 'my own skill\n' }, { 'SKILL.md': whole['SKILL.md'] }],
+  ])('a stop while a folder that cannot be moved is deleted, and %s', (_, saved, after, replaced) => {
     const s = skillToSwap('stopped-delete');
     s.stop("swapFolder({ gskills }, dest, digestAt(dest), (to) => { fs.mkdirSync(to); fs.writeFileSync(to + '/SKILL.md', 'after'); });\nimport fs from 'node:fs';", { STOP_IN: '/skills/a-skill$', NO_MOVE: '/skills/a-skill$' });
     expect(fs.existsSync(path.join(s.dest, 'SKILL.md'))).toBe(false);
@@ -726,15 +728,17 @@ syncBuiltinESMExports();
     expect(read(s.dest)).toEqual(after);
     expect(fs.readdirSync(path.dirname(s.dest))).toEqual(['a-skill']);
     expect(fs.existsSync(path.join(s.gskills, 'swap'))).toBe(false);
-    if (Object.keys(saved).length) expect(read(lines.join().split(COPY)[1].replace(/\.$/, ''))).toEqual(whole);
+    if (replaced) expect(read(lines.join().split(COPY)[1].replace(/\.$/, ''))).toEqual(replaced);
     else expect(lines).toEqual([]);
   });
 
   test('a stop while the old copy of a skill that is taken away is deleted never puts part of it back', () => {
     const s = skillToSwap('stopped-removal');
-    s.stop('swapFolder({ gskills }, dest, digestAt(dest));', { STOP_IN: '/swap/[^/]+/old$' });
+    s.stop("import { recoverSwaps } from " + JSON.stringify(path.join(REPO, 'lib', 'install', 'install-run.mjs')) + ";\nswapFolder({ gskills }, dest, digestAt(dest));\nrecoverSwaps({ gskills }, undefined, { keepFor: 0 });", { STOP_IN: '/replaced/[^/]+/old$' });
     recoverSwaps({ gskills: s.gskills });
     expect(fs.existsSync(s.dest)).toBe(false);
+    expect(fs.existsSync(path.join(s.gskills, 'replaced'))).toBe(false);
+    expect(fs.existsSync(path.join(s.gskills, 'kept-edits'))).toBe(false);
     expect(fs.existsSync(path.join(s.gskills, 'swap'))).toBe(false);
   });
 
@@ -790,9 +794,7 @@ atomicReplaceSlot(dest, { 'SKILL.md': file('after'), 'other.md': file('after') }
     s.stop('swapFolder({ gskills }, dest, digestAt(dest));', { STOP_IN: '/skills/a-skill$', NO_MOVE: '/skills/a-skill$' });
     const file = path.join(s.dest, 'SKILL.md');
     expect(fs.lstatSync(file, { throwIfNoEntry: false })).toBeFalsy();
-    const save = (real, from, to, ...rest) => { const done = real(from, to, ...rest); if (String(from).endsWith('/SKILL.md')) fs.writeFileSync(file, 'my own skill'); return done; };
-    failing({ cpSync: save }, () => recoverSwaps({ gskills: s.gskills }));
-    if (!fs.existsSync(file)) fs.writeFileSync(file, 'my own skill');
+    failing({ symlinkSync: (real, to, p) => { fs.writeFileSync(file, 'my own skill'); return real(to, p); } }, () => recoverSwaps({ gskills: s.gskills }));
     expect(fs.readFileSync(file, 'utf8')).toBe('my own skill');
     expect(fs.existsSync(path.join(s.dest, 'text.md'))).toBe(true);
   });
@@ -801,8 +803,9 @@ atomicReplaceSlot(dest, { 'SKILL.md': file('after'), 'other.md': file('after') }
     const s = skillToSwap('saved-before-delete');
     const file = (text) => ({ content: Buffer.from(text), mode: 0o644 });
     const real = { renameSync: fs.renameSync, rmSync: fs.rmSync, writeFileSync: fs.writeFileSync };
-    const save = (p) => { if (String(p).startsWith(s.dest) && path.basename(String(p)) !== name) { Object.assign(fs, { rmSync: real.rmSync, writeFileSync: real.writeFileSync }); write(s.dest, { [name]: 'my own notes\n' }); } };
-    fs.renameSync = (from, to) => { if (from === s.dest) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' }); return real.renameSync(from, to); };
+    let saved = false;
+    const save = (p) => { if (!saved && String(p).startsWith(s.dest) && path.basename(String(p)) !== name) { Object.assign(fs, { rmSync: real.rmSync, writeFileSync: real.writeFileSync }); saved = true; write(s.dest, { [name]: 'my own notes\n' }); } };
+    fs.renameSync = (from, to) => { if (from === s.dest) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' }); if (String(from).startsWith(s.dest + '/')) save(from); return real.renameSync(from, to); };
     fs.rmSync = (p, o) => { save(p); return real.rmSync(p, o); };
     fs.writeFileSync = (p, ...rest) => { save(p); return real.writeFileSync(p, ...rest); };
     const skills = path.dirname(s.dest);
