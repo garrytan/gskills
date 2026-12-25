@@ -149,3 +149,43 @@ test('a swap another gskills command is in the middle of is left to it', async (
   recoverSwaps({ gskills: gskillsHome });
   expect(fs.readFileSync(path.join(dest, 'SKILL.md'), 'utf8')).toBe('before');
 });
+
+test('a swap that another gskills command ends while an install looks at it does not fail the install', async () => {
+  const other = spawn('sleep', ['60']);
+  const ended = new Promise((done) => other.on('exit', done));
+  try {
+    for (let moment = 1, over = false; !over; moment++) {
+      const home = testDir('late-ended');
+      const work = path.join(home, 'swap', 'a-skill-abcdef');
+      fs.mkdirSync(path.join(work, 'old'), { recursive: true });
+      fs.writeFileSync(path.join(work, 'from.json'), JSON.stringify({ swap: 'abcdef', path: path.join(home, 'skills', 'a-skill'), fills: false, seen: null, pid: other.pid, start: processStart(other.pid) }));
+      const real = { lstatSync: fs.lstatSync, readdirSync: fs.readdirSync, openSync: fs.openSync };
+      let looks = 0;
+      const end = () => { Object.assign(fs, real); fs.rmSync(path.join(home, 'swap'), { recursive: true }); };
+      for (const [name, act] of Object.entries(real)) fs[name] = (p, ...rest) => {
+        if (String(p).startsWith(path.join(home, 'swap')) && ++looks === moment) end();
+        return act(p, ...rest);
+      };
+      try { recoverSwaps({ gskills: home }); } finally { Object.assign(fs, real); }
+      over = looks < moment;
+      expect(moment).toBeLessThan(50);
+      if (over) expect(moment).toBeGreaterThan(4);
+    }
+  } finally { other.kill('SIGKILL'); }
+  await ended;
+});
+
+test('an edit in a folder that is taken out of use is kept when the machine stops right after that', () => {
+  const home = testDir('late-stopped');
+  const dest = path.join(home, 'app-generations', 'old');
+  fs.mkdirSync(dest, { recursive: true });
+  fs.writeFileSync(path.join(dest, 'mine.md'), 'my own notes');
+  const script = path.join(home, 'stop.mjs');
+  fs.writeFileSync(script, "import fs from 'node:fs';\nimport { digestAt, swapFolder } from " + JSON.stringify(path.join(REPO, 'lib', 'install', 'install-run.mjs')) + ";\nconst [home, dest] = process.argv.slice(2);\nconst { writeFileSync } = fs;\nfs.writeFileSync = (p, ...rest) => { writeFileSync(p, ...rest); if (String(p).endsWith('/done')) process.kill(process.pid, 'SIGKILL'); };\nswapFolder({ gskills: home }, dest, digestAt(dest), null, { anyway: true, unchanged: () => false });\n");
+  run(bun(), [script, home, dest], process.env);
+  expect(fs.readdirSync(path.join(home, 'swap')).length).toBe(1);
+  const lines = [];
+  recoverSwaps({ gskills: home }, (l) => lines.push(l));
+  expect(lines.length).toBe(1);
+  expect(run('grep', ['-rl', 'my own notes', path.join(home, 'kept-edits')], process.env).stdout).toContain('mine.md');
+});
