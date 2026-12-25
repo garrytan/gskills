@@ -385,12 +385,24 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(fs.readFileSync(path.join(planned.out.match(/Copied what --force replaces to (\S+)\.$/m)[1], 'index.js'), 'utf8')).toContain('// my own line');
   });
 
+  test('an edited meta-skill that uninstall --force removes is kept', () => {
+    const h = makeFakeOpenclawEnv('oc-edited-forced');
+    expect(install(REPO, ['--harness', 'openclaw', '--yes', '--no-schedule', '--openclaw-workspace', h.ws], h.env).status).toBe(0);
+    const meta = path.join(h.ws, 'skills', 'gskills', 'SKILL.md');
+    fs.appendFileSync(meta, '\nmy own line\n');
+    const mine = fs.readFileSync(meta, 'utf8');
+    const un = run(bun(), [CLI, 'uninstall', '--yes', '--force'], h.env);
+    expect(un.status, un.out).toBe(0);
+    expect(fs.existsSync(meta)).toBe(false);
+    expect(fs.readFileSync(un.out.match(/SKILL\.md differs .* so a copy is in (\S+)\.$/m)?.[1], 'utf8')).toBe(mine);
+  });
+
   test.each([false, true])('a meta-skill whose first install was killed is finished, and copied first when it was edited (edited: %s)', (edited) => {
     const h = makeFakeOpenclawEnv('oc-meta-killed-' + edited);
     const args = ['--harness', 'openclaw', '--openclaw-workspace', h.ws, '--yes', '--no-schedule'];
     const meta = path.join(h.ws, 'skills', 'gskills', 'SKILL.md');
     const killer = path.join(h.root, 'kill.mjs');
-    fs.writeFileSync(killer, "import fs from 'node:fs';\nconst real = fs.renameSync;\nfs.renameSync = (from, to) => { real(from, to); if (String(to).endsWith('/skills/gskills/SKILL.md')) process.kill(process.pid, 'SIGKILL'); };\n");
+    fs.writeFileSync(killer, "import fs from 'node:fs';\nfor (const act of ['renameSync', 'linkSync']) { const real = fs[act]; fs[act] = (from, to) => { real(from, to); if (String(to).endsWith('/skills/gskills/SKILL.md')) process.kill(process.pid, 'SIGKILL'); }; }\n");
     expect(run(bun(), ['--preload', killer, path.join(REPO, 'install.mjs'), ...args], h.env).status).toBeNull();
     const mine = fs.readFileSync(meta, 'utf8').replace(/^'[^']+'/m, "'/my/own/gskills'");
     if (edited) fs.writeFileSync(meta, mine);
