@@ -295,6 +295,7 @@ describe('OS scheduler backends (launchd, systemd-with-linger, account-locked cr
     // without touching any network and exits 0 instead of Node exit 9).
     updateSyncState(paths, env, (s) => {
       s.backoff_until = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      Object.assign(s.config, { updates: 'auto', updates_source: 'user', mode: 'deterministic' });
       return s;
     });
     const runEnv = { ...env };

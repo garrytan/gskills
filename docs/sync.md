@@ -14,7 +14,7 @@ With notify there is no background job. gskills looks at most once a day, in a p
 
 An install from before this setting keeps what it did, and says so once: a working schedule becomes auto, `check-only` becomes notify, and an install where updates were turned off, or whose schedule was removed, stays off. An install that never had a schedule, because it was made with `--no-schedule`, an off switch or in CI, also stays off. Where a schedule was wanted but the machine has no scheduler, it becomes notify.
 
-The older ways keep working and set the same choice: `gskills sync schedule off` is off, `gskills sync config --mode check-only` is notify, and `gskills sync schedule install` is auto. `gskills sync config --mode deterministic` is auto too, except on an install that is off, which stays off. `GSKILLS_AUTO_UPDATE=off`, `GSKILLS_UPDATE_CHECK=off` and the file `~/.gskills/sync/disabled` win over the choice for as long as they are there; `gskills updates notify` and `auto` delete that file.
+The older ways keep working and set the same choice: `gskills sync schedule off` is off, `gskills sync config --mode check-only` is notify, and `gskills sync schedule install` is auto. `gskills sync config --mode deterministic` is auto too, except on an install that is off, which stays off. `GSKILLS_AUTO_UPDATE=off`, `GSKILLS_UPDATE_CHECK=off` and the file `~/.gskills/sync/disabled` win over the choice for as long as they are there; `gskills updates notify` and `auto` delete that file, `gskills sync config --mode` doesn't.
 
 `gskills sync` keeps an installed gskills home up to date with minimal risk. It makes no LLM calls and never starts an agent.
 

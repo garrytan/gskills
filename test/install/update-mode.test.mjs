@@ -198,7 +198,7 @@ test('an automatic update from an install without the choice stays automatic, an
   expect(h.hook()).not.toContain('gskills now has one setting');
 });
 
-test('--no-schedule and an off switch keep a new install quiet, and a job set up by hand still updates it', () => {
+test('--no-schedule and an off switch keep a new install quiet, and a job set up by hand updates only an install from before the choice', () => {
   const h = home('updates-opt-out');
   h.put(['--no-schedule']);
   expect(h.config()).toMatchObject({ updates: 'off', updates_source: 'assumed' });
@@ -206,8 +206,16 @@ test('--no-schedule and an off switch keep a new install quiet, and a job set up
   expect(fs.existsSync(path.join(h.paths.gskills, 'sync', 'update-check.json'))).toBe(false);
   updateSyncState(h.paths, h.env, (s) => { s.config.soak_hours = 0; return s; });
   const v2 = release(h.root, 'v1.1.0', 'skills-v2');
-  gskills(['sync', 'run-scheduled', '--no-jitter'], h.env);
-  expect(readJson(h.paths.receipt).source.commit).toBe(v2.commit);
+  const tick = () => { gskills(['sync', 'run-scheduled', '--no-jitter'], h.env); return readJson(h.paths.receipt).source.commit; };
+  expect(tick()).toBe(h.v1.commit);
+  expect(h.config().updates).toBe('off');
+  updateSyncState(h.paths, h.env, (s) => { Object.assign(s.config, { updates: 'notify', updates_source: 'default', mode: 'check-only' }); return s; });
+  expect(tick()).toBe(h.v1.commit);
+  expect(h.config().updates).toBe('notify');
+  before(h);
+  h.put(['--no-schedule']);
+  expect(h.config()).toMatchObject({ updates: 'off', updates_source: 'assumed' });
+  expect(tick()).toBe(v2.commit);
   expect(h.config().updates).toBe('auto');
 
   const off = home('updates-opt-out-env');
@@ -318,6 +326,12 @@ describe('a version that was called back', () => {
     expect(h.commit()).toBe(h.v2.commit);
     expect(h.hook()).toContain('gskills v1.1.0, which this install is pinned to, was called back. The current release is v1.0.0.');
     expect(status(h)).toMatchObject({ update_available: true, withdrawn: true, held_reason: 'pinned' });
+  });
+
+  test('is not finished when only its skills were installed so far', () => {
+    const h = calledBack('withdrawn-frozen', { stable: 'v1.1.0' });
+    updateSyncState(h.paths, h.env, (s) => { s.pending_runtime_upgrade = { commit: h.v2.commit }; return s; });
+    expect(gskills(['sync'], h.env)).toMatchObject({ status: 0, stdout: expect.stringContaining('Nothing was changed') });
   });
 
   test('is refused by name, also as stable, before anything changes', () => {
