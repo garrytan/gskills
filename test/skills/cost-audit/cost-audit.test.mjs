@@ -39,16 +39,20 @@ function openclaw({ jobs, runs, sessions = [], keepOpen = false }) {
   agent.exec(`pragma journal_mode=wal;
     create table session_windows (session_id text primary key, session_key text, previous_session_id text, reason text, created_at integer, spawned_by text, parent_session_key text);
     create table transcript_events (session_id text, seq integer, event_json text, event_zstd blob, message_role text);
-    create table session_usage_sources (source_id integer primary key, session_id text);
+    create table session_usage_sources (source_id integer primary key, session_id text, family_key text);
+    create table session_usage_tools (source_id integer, quarter_time integer, tool text, calls integer);
+    create table session_transcript_archives (session_id text, session_key text, encoding text, archive_blob blob, created_at integer);
     create table session_usage_models (source_id integer, quarter_time integer, model text, calls integer, input real, output real, cache_read real, cache_write real, total_cost real, missing_cost_entries integer)`);
   for (const [i, s] of sessions.entries()) {
-    agent.prepare('insert into session_windows values (?,?,?,?,?,?,?)').run(s.id, s.key, null, 'initial', s.at, s.parent ?? null, s.parent ?? null);
-    (s.events ?? []).forEach((message, seq) => {
+    if (!s.cleared) agent.prepare('insert into session_windows values (?,?,?,?,?,?,?)').run(s.id, s.key, null, 'initial', s.at, s.parent ?? null, s.parent ?? null);
+    if (s.cleared === 'archived') agent.prepare('insert into session_transcript_archives values (?,?,?,?,?)').run(s.id, s.key, 'zstd', zlib.zstdCompressSync(Buffer.from(`{"type":"session"}\n${s.events.map((message, seq) => JSON.stringify({ type: 'message', id: `${s.id}-${seq}`, timestamp: iso(s.at + 1000 + seq), message })).join('\n')}\n`)), s.at + HOUR);
+    (s.cleared ? [] : s.events ?? []).forEach((message, seq) => {
       const text = JSON.stringify({ type: 'message', id: `${s.id}-${seq}`, timestamp: iso(message.at ?? s.at + 1000 + seq), message });
       agent.prepare('insert into transcript_events values (?,?,?,?,?)').run(s.id, seq, s.gone || s.zstd ? null : text, s.zstd ? zlib.zstdCompressSync(Buffer.from(text)) : null, message.role);
     });
     if (s.total) {
-      agent.prepare('insert into session_usage_sources values (?,?)').run(i, s.id);
+      agent.prepare('insert into session_usage_sources values (?,?,?)').run(i, s.id, s.key);
+      for (const [tool, calls] of Object.entries(s.total.tools ?? {})) agent.prepare('insert into session_usage_tools values (?,?,?,?)').run(i, 0, tool, calls);
       agent.prepare('insert into session_usage_models values (?,?,?,?,?,?,?,?,?,?)').run(i, 0, 'example/model', s.total.calls, 10, 10, 0, 0, s.total.cost, 0);
     }
   }
@@ -123,6 +127,22 @@ describe('OpenClaw', () => {
     expect(json().jobs[0].cost_usd).toBeCloseTo(0.10, 10);
     home = path.join(home, 'lost'); make({ gone: true });
     expect(json().jobs[0]).toMatchObject({ cost_usd: null, cost_per_useful_usd: null, missing: ['the conversation of a helper is gone, and no total was kept'] });
+  });
+
+  test('a helper OpenClaw has cleared still counts: from its archive, from its total, or as missing', () => {
+    const key = 'agent:main:subagent:x';
+    const spawn = { role: 'custom', details: { toolName: 'sessions_spawn', result: { content: [{ type: 'text', text: JSON.stringify({ status: 'accepted', childSessionKey: key }) }] } } };
+    const make = (name, helper, main = {}) => {
+      home = path.join(root, `cleared-${name}`);
+      openclaw({ jobs: [{ id: J, name: 'digest' }], runs: [{ job: J, session: uuid(1), at: at() }], sessions: [own(J, 1, [user(), billed('a', 0.01, { stop: 'toolUse' }), spawn, billed('b', 0.01)], main), ...(helper ? [{ id: uuid(5), key, at: at() + 5, events: [user(), billed('h', 0.08)], ...helper }] : [])] });
+      return json().jobs[0];
+    };
+    expect(make('archived', { cleared: 'archived', total: { calls: 1, cost: 0.08 } })).toMatchObject({ basis: ['reported'], missing: null, largest_cause: 'helpers it starts, 80%' });
+    expect(json().jobs[0].cost_usd).toBeCloseTo(0.10, 10);
+    expect(make('total', { cleared: 'total', total: { calls: 1, cost: 0.08 } }).cost_usd).toBeCloseTo(0.10, 10);
+    expect(make('lost', null)).toMatchObject({ cost_usd: null, cost_per_useful_usd: null, missing: ['the conversation of a helper is gone, and no total was kept'] });
+    expect(make('main', null, { gone: true, total: { calls: 2, cost: 0.02, tools: { exec: 3, sessions_spawn: 1 } } })).toMatchObject({ cost_usd: null, cost_known_usd: 0.02, missing: ['its conversation is gone, so helpers it may have started are not counted'] });
+    expect(make('no-window', null, { cleared: 'total', total: { calls: 2, cost: 0.02, tools: { exec: 3 } } })).toMatchObject({ cost_usd: 0.02, missing: null });
   });
 
   test('when the conversation is gone, the total OpenClaw kept is used and named as such', () => {
