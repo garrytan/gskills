@@ -89,3 +89,21 @@ test('a default install without GBrain suggests nothing for a book mirror, and G
   assert.equal((await suggest('Please scrub a leaked secret from this git repo history.'))[0], 'git-history-scrub');
   assert.deepEqual(await suggest('Make a QR code for https://example.org'), ['qr-code']);
 });
+
+test('a message that is one whole trigger with a single rare word finds its skill', async (t) => {
+  const everyday = Array.from({ length: 40 }, (_, i) => ({
+    id: `helper-${i}`, name: `helper-${i}`, description: `Handles job number ${i}.`, body: 'Know what to build before you go.', triggers: [`handle job ${i}`],
+  }));
+  const other = (word) => Array.from({ length: 12 }, (_, i) => `${word} request number ${i}`);
+  const suggest = await catalog(t, json([
+    ...everyday,
+    { id: 'slow-calls', name: 'slow-calls', description: 'Find out why a request is slow.', triggers: ['ETIMEDOUT', ...other('slow')] },
+    { id: 'read-images', name: 'read-images', description: 'Describe a picture.', triggers: ["what's in this screenshot", ...other('picture')] },
+    { id: 'crash-notes', name: 'crash-notes', description: 'Write up a crash.', body: 'Note an ETIMEDOUT error and attach a screenshot.', triggers: ['write up this crash'] },
+    { id: 'find-owner', name: 'find-owner', description: 'Show who looks after a folder.', triggers: ['where does this go', 'who looks after this folder'] },
+  ]));
+  assert.deepEqual(await suggest('ETIMEDOUT'), ['slow-calls']);
+  assert.deepEqual(await suggest("what's in this screenshot"), ['read-images']);
+  assert.deepEqual(await suggest("Let's go"), [], 'a word most skills have');
+  assert.deepEqual(await suggest('Rename the screenshot folder on Friday and tell the printer team'), [], 'one shared word in a longer message');
+});

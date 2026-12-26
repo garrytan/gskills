@@ -1607,12 +1607,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ratio: number,
       ngramSim: number,
       nDirect: number,
-      directMatches: number,
-      bodyOnly: boolean,
-      nameHit: boolean,
+      { directMatches, bodyOnly, nameHit, wholeTrigger }: ReturnType<RankResult['gateStats']>,
     ): boolean => {
       const gate = input.top_gate;
       if (gate === undefined || gate <= 0) return true;
+      if (wholeTrigger && ratio + V4_GATE_NGRAM_WEIGHT * ngramSim >= gate) return true;
       if (ratio < gate) return false;
       if (!loaded[c]!.ix.hasNgrams) return true;
       const scale = gate / TOP_GATE_DEFAULT;
@@ -1637,7 +1636,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (!(x.ngramSim > NGRAM_FLOOR)) return false;
         if (input.top_gate === undefined) return x.ratio > 0;
         const gs = r.gateStats(x.doc);
-        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
+        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs);
       }),
     );
     // Rank the work part. "Should I buy a heatsink for this regulator? Calculate the junction temperature":
@@ -1647,7 +1646,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const found = rankText(part, partQuery);
       if (act?.act !== 'mixed' || !act.taskText || found.some((r, c) => r.ranked.some(x => {
         const gs = r.gateStats(x.doc);
-        return passesLexicalGate(c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
+        return passesLexicalGate(c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs);
       }))) return found;
       workTerms = new Set(partQuery.terms.map(t => t.term));
       return rankText(full, queryTermsWithIntent(full));
@@ -1913,11 +1912,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       for (let c = 0; c < loaded.length; c++) if (!order.includes(c)) order.push(c);
       for (const c of order) {
         const l = loaded[c]!;
-        for (let d = 0; d < l.ix.n; d++) {
-          if (isSuppressedDoc(c, d)) continue;
+        // Only a namespaced id can be another record's display id. Any other id has one record, found without reading the whole catalog.
+        const only = skillId.includes(':') ? null : l.ix.docOfId(skillId, check);
+        if (only === -1) continue;
+        for (let d = only ?? 0; d < (only === null ? l.ix.n : only + 1); d++) {
           const m = metaOf(c, d);
           const dispId = displayPluginSkillId(m);
-          if (dispId !== skillId && m.id !== skillId) continue;
+          if ((dispId !== skillId && m.id !== skillId) || isSuppressedDoc(c, d)) continue;
           if (others && m.aud === 1) return null;
           if (hiddenAndExcluded.has(m.id) || hiddenAndExcluded.has(dispId)) return null;
           if (isShadowed(dispId, c)) continue;
@@ -2214,7 +2215,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const wouldPassGate = Boolean(
         isPicker
         || item.rescued
-        || (cos[item.c] ? near(item) : passesLexicalGate(item.c, item.ratio, r.ngramSimOf(item.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)),
+        || (cos[item.c] ? near(item) : passesLexicalGate(item.c, item.ratio, r.ngramSimOf(item.doc), r.nDirect, gs)),
       );
       if (wouldPassGate) hadGatePassingVeto = true;
       const veto: ApplicabilityVeto = {
@@ -2296,7 +2297,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             if (e.rescued) continue;
             const r = ranks[e.c]!;
             const gs = r.gateStats(e.doc);
-            if (cos[e.c] ? near(e) : passesLexicalGate(e.c, e.ratio, r.ngramSimOf(e.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)) {
+            if (cos[e.c] ? near(e) : passesLexicalGate(e.c, e.ratio, r.ngramSimOf(e.doc), r.nDirect, gs)) {
               if (e.ratio > maxNativeGateRatio) maxNativeGateRatio = e.ratio;
             }
           }
@@ -2425,7 +2426,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (cos[x.c]) return near(x);
       const r = ranks[x.c]!;
       const gs = r.gateStats(x.doc);
-      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
+      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs);
     };
     let gated = false;
     if (!pick && input.top_gate !== undefined && input.top_gate > 0 && picked.length > 0) {

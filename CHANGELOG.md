@@ -6,6 +6,12 @@
 
 - When a program saves into the old copy of a skill after an update replaced it, gskills now says that: the edit was saved into the old copy, where it is now, and that the skill in use doesn't have it. Before, it said the skill in use differed from what gskills put there.
 
+- Skill suggestions are faster again. With 1,000 skills a turn takes about a sixth less time than in 1.1.3, and the first turn in a new process about 40% less with Node.js.
+
+- A message that is one of a skill's triggers with a single telling word, such as "ETIMEDOUT" or "what's in this screenshot", suggests that skill again. Everyday words such as "go" or "build" still suggest nothing by themselves.
+
+- `@gskills/core` is now 1.3.3, with these two changes. If you use GBrain, they reach you with a later GBrain release.
+
 ## 1.1.3 (2026-12-25)
 
 - Turning a skill off or on no longer loses an edit, also when you save at that very moment or the machine stops halfway. `gskills skills off` and `on` now move your copy of the skill whole instead of copying it and deleting the first one. If one of them stops, run the same command again to finish it. `gskills doctor` tells you when that is needed. Before, a save at the wrong moment, or a stop followed by the same command again, could lose the edit for good.

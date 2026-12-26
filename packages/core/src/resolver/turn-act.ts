@@ -5,6 +5,8 @@
  * "a nice design" are not work and "under $5" beside a work verb is not shopping. When it
  * cannot tell, it returns `unknown` and callers keep their word-level checks.
  */
+import { cued, type CuedPattern } from './cue.js';
+
 export type TurnAct = 'acquire' | 'task' | 'mixed' | 'unknown';
 export interface TurnActResult {
   act: TurnAct;
@@ -49,17 +51,17 @@ const CHOOSER_LEAD_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you
 const NO_OBJECT_RE = /^\s*(?:$|[?.,!)]|(?:it|one|them|for|under|below|around|at|in|if|as|or|from|on|online|now|right|today|next|instead)\b|(?:this|that|these|those|used|new|refurbished|second-?hand)(?=\s*(?:$|[?.,!)]|(?:for|under|below|around|at|in|if|as|or|from|on|online|now|instead)\b)))/i;
 
 // These verbs also mean obtain, sort or capture, so they need a price, a seller or a choice beside them.
-const WEAK_FRAME_RE = new RegExp(
+const WEAK_FRAME_RE = cued(['order', 'getting', 'grabbing', 'picking', 'pick', 'should'], new RegExp(
   `^${POLITE}order(?:ing)?\\s+(?:an?|some|two|three|\\d+|another)\\b|\\b(?:to\\s+order|(?:i'm|we're|am|are|about|before|of)\\s+ordering)\\s+(?:an?|some|two|three|\\d+|another)\\b`
   + `|\\b(?:thinking|considering|thought)\\s+(?:about\\s+|of\\s+)?(?:getting|grabbing|picking\\s+up)\\s+${DET}\\b`
   + `|\\b(?:want|looking|like|trying|hoping|planning)\\s+to\\s+pick\\s+up\\s+${DET}\\b`
-  + `|\\bshould\\s+(?:i|we)\\s+(?:get|grab|pick\\s+up|go\\s+for|spring\\s+for)\\b(?!\\s+(?:rid|the\\s+[a-z]+\\s+out))`, 'i');
+  + `|\\bshould\\s+(?:i|we)\\s+(?:get|grab|pick\\s+up|go\\s+for|spring\\s+for)\\b(?!\\s+(?:rid|the\\s+[a-z]+\\s+out))`, 'i'));
 const RETAIL_CUE_RE = /[$£€]\s?\d|\b(?:used|refurb\w*|second-?hand|warranty|sellers?|stores?|shops?|dealers?|retail\w*|amazon|ebay|craigslist|costco|for\s+sale|on\s+sale|discount\w*|deals?|cheap\w*|brands?|budget|afford\w*|worth)\b|\b(?:which|what)\b[^?]{0,60}\bshould\s+(?:i|we)\s+(?:get|go\s+for)\s*\??$/i;
 // A price per part or per seat is a rate inside other work, not a shelf price.
 const RATE_RE = /[$£€]\s?[\d,.]+k?\s*(?:\/|per\s+|an?\s+)(?:unit|part|piece|board|wafer|seat|user|month|hour)\b|\bBOM\b/i;
 
 // A judgement about a price, a seller or a deal: only ever asked by someone deciding whether to buy.
-const PRICE_JUDGEMENT_RE = /\b(?:fair|reasonable|good|better|best|smarter|smartest|decent|great|bad)\s+(?:price|deal|buy|purchase)\b|\boverpriced\b|\brip-?off\b|\bworth\s+(?:the\s+(?:price|money|premium)|(?:about\s+|around\s+)?[$£€]\s?\d[\d,.]*(?![\d,.]*\s?(?:[mb]n?|million|billion)\b))|[$£€]\s?[\d,.]+k?\s+(?:a\s+)?(?:fair|reasonable|good|too\s+(?:much|high|steep))\b|\b(?:who|where)\s+(?:sells|stocks|carries)\b/i;
+const PRICE_JUDGEMENT_RE = cued(['price', 'deal', 'buy', 'purchase', 'overpriced', 'rip', 'worth', '$', '\u00a3', '\u20ac', 'sells', 'stocks', 'carries'], /\b(?:fair|reasonable|good|better|best|smarter|smartest|decent|great|bad)\s+(?:price|deal|buy|purchase)\b|\boverpriced\b|\brip-?off\b|\bworth\s+(?:the\s+(?:price|money|premium)|(?:about\s+|around\s+)?[$£€]\s?\d[\d,.]*(?![\d,.]*\s?(?:[mb]n?|million|billion)\b))|[$£€]\s?[\d,.]+k?\s+(?:a\s+)?(?:fair|reasonable|good|too\s+(?:much|high|steep))\b|\b(?:who|where)\s+(?:sells|stocks|carries)\b/i);
 // "A sheet about whether $80 is fair": the price question is the topic of the sheet.
 const PRICE_TOPIC_RE = /\b(?:about|on|explaining|showing|comparing)\s+(?:whether|why|if)\b/i;
 const HISTORY_RE = /\b(?:i|we|he|she|they|that|which)\s+(?:have\s+|had\s+|'ve\s+|just\s+|recently\s+|already\s+)*(?:bought|purchased|ordered|got)\b/i;
@@ -67,7 +69,7 @@ const HISTORY_RE = /\b(?:i|we|he|she|they|that|which)\s+(?:have\s+|had\s+|'ve\s+
 const MONEY_RE = /[$£€]\s?\d[\d,.]*(?![\d,.]*\s?(?:[mb]n?|million|billion)\b)|\b\d[\d,.]*k?\s?(?:dollars|bucks|usd|eur|euros|quid|pounds)\b/i;
 // Weighing options or value. With an amount of money in the same question, it is a purchase decision.
 const CHOICE_RE = /\b(?:which|or|vs\.?|versus|between|worth|better|best|smarter|overkill|overpriced|steal|fair|reasonable|too\s+(?:much|high|steep)|beat|beats)\b/i;
-const HOW_WHY_RE = /\b(?:why\s+(?:is|are|do|does|did|would|won't|can't|isn't)|how\s+(?:come|does|did|should\s+(?:the|my|it)|(?:wide|long|many|hot|thick|deep|far|fast|often|tight|high|low|big|small|large)\b))\b|\bwhat(?:'s|\s+is|\s+are)?\s+(?:wrong|causing|causes)\b/i;
+const HOW_WHY_RE = cued(['how', 'why', 'what'], /\b(?:why\s+(?:is|are|do|does|did|would|won't|can't|isn't)|how\s+(?:come|does|did|should\s+(?:the|my|it)|(?:wide|long|many|hot|thick|deep|far|fast|often|tight|high|low|big|small|large)\b))\b|\bwhat(?:'s|\s+is|\s+are)?\s+(?:wrong|causing|causes)\b/i);
 const WH_SHOULD_RE = /\b(?:what|how)\b[^?]{0,80}?\bshould\s+(?:i|we)\s+(?:be\s+)?([a-z-]+)/i;
 const REQUEST_VERB_RE = new RegExp(`(?:^|[\\s,])${REQUEST}\\s+(?:please\\s+|just\\s+|also\\s+)?([a-z][a-z-]+)`, 'i');
 const IMPERATIVE_DET_RE = new RegExp(`^${POLITE}([a-z][a-z-]+)(?:\\s+(?:up|out|down|in|on|off|over|back|through))?\\s+(?:${DET}|me|us|it|them|one)\\b`, 'i');
@@ -88,7 +90,7 @@ const PLAIN_VERB_RE = /^(?:set\s+up|put|give|tear\s+down|stop|revoke|renew|conne
 const REASON_RE = /^(?:that\s+)?(?:i|we)\s+can(?:'t|not)?\b/i;
 
 /** Split a sentence where a joining word starts a new command, or after a comma a new statement, not another list item. */
-function splitJoined(sentence: string, taskVerbs: RegExp): string[] {
+function splitJoined(sentence: string, taskVerbs: CuedPattern): string[] {
   const parts: string[] = [];
   let from = 0;
   for (const m of sentence.matchAll(JOIN_RE)) {
@@ -110,27 +112,27 @@ function splitJoined(sentence: string, taskVerbs: RegExp): string[] {
 const NOT_MAKING = 'buy|purchase|order|get|grab|rent|lease|hire|borrow|keep|skip|save|wait|hold|stick|go|just|is|are|was|do|does|should|would|can|will|not|maybe|the|a|an|this|that|for|with|in|on|of|from|to|pay|spend|return|sell|replace|upgrade';
 const MAKING = 'make|build|design|machine|fabricate|manufacture|engineer|print|assemble|develop|write|code|roll|do\\s+it';
 const OWN = "(?:one|it|them|an?|(?:my|our|your)(?:\\s+own)?)";
-const MAKE_OR_BUY_RE = new RegExp(
+const MAKE_OR_BUY_RE = cued(['buy', 'purchase'], new RegExp(
   `\\b(?:make|build)[\\s-]*(?:vs\\.?|versus|or)[\\s-]*buy\\b|\\bbuy[\\s-]*(?:vs\\.?|versus|or)[\\s-]*(?:make|build)\\b`
   + `|\\b(?:buy|purchase|buying)\\b[^.?!;]{0,160}\\bor\\s+(?:should\\s+(?:i|we)\\s+|just\\s+)*(?:(?!(?:${NOT_MAKING})\\b)[a-z-]{1,30}\\s+${OWN}\\b|(?:${MAKING})\\b)`
-  + `|\\b(?:(?!(?:${NOT_MAKING})\\b)[a-z-]{1,30}\\s+${OWN}\\b|(?:should\\s+(?:i|we)|we|i|to|better|cheaper)\\s+(?:${MAKING})\\b)[^.?!;]{0,160}\\bor\\s+(?:should\\s+(?:i|we)\\s+|just\\s+)*(?:buy|purchase)\\b`, 'i');
-const SHOULD_WORK_RE = new RegExp(`\\bshould\\s+(?:i|we)\\s+(?!(?:${NOT_MAKING}|${CHOOSE})\\b)[a-z-]+\\s+${DET}\\b`, 'i');
+  + `|\\b(?:(?!(?:${NOT_MAKING})\\b)[a-z-]{1,30}\\s+${OWN}\\b|(?:should\\s+(?:i|we)|we|i|to|better|cheaper)\\s+(?:${MAKING})\\b)[^.?!;]{0,160}\\bor\\s+(?:should\\s+(?:i|we)\\s+|just\\s+)*(?:buy|purchase)\\b`, 'i'));
+const SHOULD_WORK_RE = cued(['should'], new RegExp(`\\bshould\\s+(?:i|we)\\s+(?!(?:${NOT_MAKING}|${CHOOSE})\\b)[a-z-]+\\s+${DET}\\b`, 'i'));
 // "Give me a checklist" asks for work; "give me a recommendation" asks for help choosing.
-const DELIVERABLE_RE = new RegExp(`^${POLITE}(?:(?:can|could)\\s+you\\s+)?(?:give|show|send)\\s+(?:me|us)\\s+(?:an?|the|some|my|our)\\s+(?!(?:[a-z-]+\\s+){0,2}(?:recommendations?|suggestions?|opinions?|ideas?|advice|prices?|quotes?|picks?|options?|alternatives?|deals?|models?|brands?)\\b)`, 'i');
+const DELIVERABLE_RE = cued(['give', 'show', 'send'], new RegExp(`^${POLITE}(?:(?:can|could)\\s+you\\s+)?(?:give|show|send)\\s+(?:me|us)\\s+(?:an?|the|some|my|our)\\s+(?!(?:[a-z-]+\\s+){0,2}(?:recommendations?|suggestions?|opinions?|ideas?|advice|prices?|quotes?|picks?|options?|alternatives?|deals?|models?|brands?)\\b)`, 'i'));
 // "I'd like a deck about the best camera to buy" wants the deck. "I need advice about ..." is help choosing.
-const WANTED_WORK_RE = /^(?:i|we)(?:'d|\s+would)?\s+(?:(?:really|just|also|still)\s+)?(?:need|want|like)\s+(?!to\s|(?:[a-z-]+\s+){0,2}(?:advice|help|opinions?|recommendations?|suggestions?|information|info|ideas?|tips?|guidance)\b)[^.?!;]{1,60}?\s(?:about(?!\s+[$\u00a3\u20ac\d])|comparing|explaining|showing|covering|(?:to|that)\s+(?:decides?|compares?|explains?|tracks?))\b/i;
+const WANTED_WORK_RE = cued(['need', 'want', 'like'], /^(?:i|we)(?:'d|\s+would)?\s+(?:(?:really|just|also|still)\s+)?(?:need|want|like)\s+(?!to\s|(?:[a-z-]+\s+){0,2}(?:advice|help|opinions?|recommendations?|suggestions?|information|info|ideas?|tips?|guidance)\b)[^.?!;]{1,60}?\s(?:about(?!\s+[$\u00a3\u20ac\d])|comparing|explaining|showing|covering|(?:to|that)\s+(?:decides?|compares?|explains?|tracks?))\b/i);
 // "I'm working on a deck about the best camera to buy", "is there a skill for ...".
-const DOING_WORK_RE = /^(?!.*\band\s+(?:(?:i|we)\s+)?(?:need|want|have)\s+to\s+(?:buy|purchase|order)\b)(?:(?:i'm|i\s+am|we're|we\s+are)\s+)?(?:working\s+on|making|writing|building|preparing|drafting|creating|designing|editing)\s|\bskills?\s+(?:for|to|that|which)\b/i;
+const DOING_WORK_RE = cued(['working', 'making', 'writing', 'building', 'preparing', 'drafting', 'creating', 'designing', 'editing', 'skill'], /^(?!.*\band\s+(?:(?:i|we)\s+)?(?:need|want|have)\s+to\s+(?:buy|purchase|order)\b)(?:(?:i'm|i\s+am|we're|we\s+are)\s+)?(?:working\s+on|making|writing|building|preparing|drafting|creating|designing|editing)\s|\bskills?\s+(?:for|to|that|which)\b/i);
 const TELL_HOW_RE = /\b(?:tell|show)\s+(?:me|us)\s+(?:how|where|when)\s+to\s+(?!buy\b|purchase\b|order\b|shop\b|get\b|find\b)/i;
 
 // "Check where to buy a lens" is shopping; "check the lens drawing" is work.
-const CHECK_CHOICE_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?|(?:i|we)\\s+(?:want|need)\\s+(?:you\\s+)?to\\s+)?(?:help\\s+(?:me|us)\\s+(?:to\\s+)?)?(?:check|(?:figure|work|find)\\s+out)\\s+(?:where\\s+(?:(?:i|we)\\s+can|(?:can|should)\\s+(?:i|we)|to)\\s+(?:buy|purchase|order)|(?:if|whether)\\s+(?:i|we)\\s+should\\s+(?:buy|purchase))\\b`, 'i');
+const CHECK_CHOICE_RE = cued(['buy', 'purchase', 'order'], new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?|(?:i|we)\\s+(?:want|need)\\s+(?:you\\s+)?to\\s+)?(?:help\\s+(?:me|us)\\s+(?:to\\s+)?)?(?:check|(?:figure|work|find)\\s+out)\\s+(?:where\\s+(?:(?:i|we)\\s+can|(?:can|should)\\s+(?:i|we)|to)\\s+(?:buy|purchase|order)|(?:if|whether)\\s+(?:i|we)\\s+should\\s+(?:buy|purchase))\\b`, 'i'));
 // "My NDA needs a review" asks for the review without a command.
-const STATED_WORK_RE = /^(?:my|our|this|the|these)\s+(?:[\w'-]+\s+){1,5}?(?:needs?|could\s+use)\s+(?:an?\s+|some\s+|to\s+be\s+)?(?:[a-z]+\s+)?(?:reviews?|reviewed|reviewing|edits?|edited|editing|rewrit(?:e|ing|ten)|summary|summari[sz](?:ed|ing)|translat\w+|proofread(?:ing)?|redlin\w+|audit(?:ed|ing)?|analysis|analy[sz](?:ed|ing)|debug(?:ged|ging)|transcri\w+|(?!replac|upgrad|return|cheap)[a-z]+ing|(?<=to\s+be\s+)(?!replaced|upgraded|bought|returned|cheap)[a-z]+(?:ed|en|un|ut))\b/i;
+const STATED_WORK_RE = cued(['need', 'could'], /^(?:my|our|this|the|these)\s+(?:[\w'-]+\s+){1,5}?(?:needs?|could\s+use)\s+(?:an?\s+|some\s+|to\s+be\s+)?(?:[a-z]+\s+)?(?:reviews?|reviewed|reviewing|edits?|edited|editing|rewrit(?:e|ing|ten)|summary|summari[sz](?:ed|ing)|translat\w+|proofread(?:ing)?|redlin\w+|audit(?:ed|ing)?|analysis|analy[sz](?:ed|ing)|debug(?:ged|ging)|transcri\w+|(?!replac|upgrad|return|cheap)[a-z]+ing|(?<=to\s+be\s+)(?!replaced|upgraded|bought|returned|cheap)[a-z]+(?:ed|en|un|ut))\b/i);
 
 // Beside a purchase, a bare "do it" carries out something from an earlier message.
 const DO_IT_RE = new RegExp(`^${POLITE}do\\s+(?:it|that|this)(?:\\s+(?:now|please|again|first|next))?[\\s.!]*$`, 'i');
-function governingTask(clause: string, taskVerbs: RegExp): boolean {
+function governingTask(clause: string, taskVerbs: CuedPattern): boolean {
   if (CHECK_CHOICE_RE.test(clause)) return false;
   if (HOW_WHY_RE.test(clause) || SHOULD_WORK_RE.test(clause) || DELIVERABLE_RE.test(clause) || TELL_HOW_RE.test(clause)) return true;
   // A leading work verb governs what follows it: "make a deck on why we should buy a server".
@@ -152,7 +154,7 @@ function governingTask(clause: string, taskVerbs: RegExp): boolean {
 // In the same sentence as a purchase, comparing or choosing serves that purchase.
 const CHOICE_LEAD_RE = /^(?:(?:please|can\s+you|could\s+you|help\s+me|just|also)\s+)*(?:compare|choose|pick|recommend|suggest|decide)\b/i;
 // Someone else is the buyer: "copy that gets founders to buy".
-const OTHER_BUYER_RE = /\b(?:requir\w+|oblig\w+|forc(?:e|es|ed|ing)|allow\w*|permit\w*|commit\w*)\s+(?:[a-z'-]+\s+){1,4}?to\s+(?:buy|purchase|order)\b|\b(?:convinc\w+|persuad\w+|encourag\w+|nudg\w+|motivat\w+|invit\w+|ask\w*|help\w*)\s+(?!(?:me|us)\b)(?:[a-z'-]+\s+){1,5}?(?:to\s+)?(?:buy|purchase|order)\b|\b(?:get|gets|getting|convinc\w+|persuad\w+|encourag\w+|nudg\w+|want|make|makes|ask\w*|invit\w+|motivat\w+)\s+(?!(?:me|us|to|an?|the|some|one|another|this|that|my|our)\b)(?:[a-z'-]+\s+){1,4}?(?:to\s+)?(?:buy|purchase|order)\b|\b(?:customers?|users?|buyers?|people|visitors?|founders?|clients?|shoppers?|they)\s+(?:[a-z'-]+\s+){0,3}?(?:buy|purchase|order)\b/i;
+const OTHER_BUYER_RE = cued(['buy', 'purchase', 'order'], /\b(?:requir\w+|oblig\w+|forc(?:e|es|ed|ing)|allow\w*|permit\w*|commit\w*)\s+(?:[a-z'-]+\s+){1,4}?to\s+(?:buy|purchase|order)\b|\b(?:convinc\w+|persuad\w+|encourag\w+|nudg\w+|motivat\w+|invit\w+|ask\w*|help\w*)\s+(?!(?:me|us)\b)(?:[a-z'-]+\s+){1,5}?(?:to\s+)?(?:buy|purchase|order)\b|\b(?:get|gets|getting|convinc\w+|persuad\w+|encourag\w+|nudg\w+|want|make|makes|ask\w*|invit\w+|motivat\w+)\s+(?!(?:me|us|to|an?|the|some|one|another|this|that|my|our)\b)(?:[a-z'-]+\s+){1,4}?(?:to\s+)?(?:buy|purchase|order)\b|\b(?:customers?|users?|buyers?|people|visitors?|founders?|clients?|shoppers?|they)\s+(?:[a-z'-]+\s+){0,3}?(?:buy|purchase|order)\b/i);
 
 // The work points back with a pronoun ("debug it", "its ripple"), so its subject is the thing being bought.
 const BACK_REFERENCE_RE = /\b(?:its|their)\s+[a-z]|\b(?!(?:is|was|if|when|because|so|that|and|or|does|did|do)\b)[a-z-]{1,30}\s+(?:it|them)(?=$|[\s.,;?!](?!is\b|was\b|will\b|has\b))/i;
@@ -160,7 +162,7 @@ const DASH_RE = / ?[\u2013\u2014] ?| -{1,2} /g;
 
 export interface TurnActLexicon {
   splitMajor: (text: string) => string[];
-  leadingTaskVerb: RegExp;
+  leadingTaskVerb: CuedPattern;
   /** Global pattern for compounds such as "purchase orders" that name a thing. */
   thing: RegExp;
   /** Replaces each link and file path, which may contain any words. */
