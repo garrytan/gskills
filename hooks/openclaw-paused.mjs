@@ -1,7 +1,9 @@
-// Says in the owner's OpenClaw chat that automatic updates are paused, why, and
-// what ends it, at most once a day. gskills' OpenClaw plugins call it before a prompt.
+// Says in the owner's OpenClaw chat that a new gskills version is out, once per
+// version, or that automatic updates are paused, why, and what ends it, at most
+// once a day. gskills' OpenClaw plugins call it before a prompt.
 import fs from 'node:fs';
 import { pausedUpdates, readSyncState, syncPaths } from '../lib/install/sync-state.mjs';
+import { noticeDelivered, startUpdateCheck, updateNotice } from '../lib/install/update-notice.mjs';
 import { gskillsPaths } from '../lib/install/util.mjs';
 import { alertFingerprint, findActiveEntry, readLedger, recordNotifications } from './notified.mjs';
 
@@ -37,13 +39,19 @@ export function takePausedNotice(home, { event, ctx, config, gbrainState = null,
     ...(gbrainState ? gbrainOwnerIds(gbrainState, ctx?.agentId || 'main') : []),
   ];
   if (!isOwnerChat(event, ctx, owners)) return null;
-  const entry = { harness: 'openclaw', kind: 'paused', fingerprint: alertFingerprint('openclaw', 'paused', 'paused') };
-  if (findActiveEntry(readLedger(home).entries, { ...entry, nowMs })) return null;
   const homeEnv = { ...env, GSKILLS_HOME: home };
   const paths = gskillsPaths(homeEnv);
+  const notice = updateNotice(paths, homeEnv);
+  startUpdateCheck(paths, homeEnv);
+  if (notice) {
+    if (!noticeDelivered(paths, notice)) return null;
+    return '<gskills_update>\nTell the user this once, alongside your answer, and nobody else. Run none of the commands unless they ask you to.\n' + notice.text + '\n</gskills_update>';
+  }
+  const entry = { harness: 'openclaw', kind: 'paused', fingerprint: alertFingerprint('openclaw', 'paused', 'paused') };
+  if (findActiveEntry(readLedger(home).entries, { ...entry, nowMs })) return null;
   const paused = pausedUpdates(paths, homeEnv);
   if (!paused) return null;
-  // The scheduled check still runs for a pin and for check-only. When it found
+  // The scheduled check still runs for a pin. When it found
   // nothing newer, nothing is held back.
   const stopped = fs.existsSync(syncPaths(paths, homeEnv).disabledFile)
     || ['GSKILLS_UPDATE_CHECK', 'GSKILLS_AUTO_UPDATE'].some((name) => String(env[name] ?? '').toLowerCase() === 'off');

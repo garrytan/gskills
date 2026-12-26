@@ -298,17 +298,33 @@ function syncNoticeDetail(home, nowMs = Date.now()) {
       line: 'gskills scheduled sync has not succeeded in ' + ageHours + 'h (expected every ' + intervalHours + 'h); inspect with: ' + syncHomeCommand(home, 'sync status'),
     };
   }
-  // A scheduled sync found a newer release that a pin or check-only mode holds back.
-  const checkOnly = syncState.config?.mode === 'check-only';
-  if (syncState.last_status === 'pinned_update_available' && (checkOnly || !syncState.config?.track_channel_explicit)) {
+  // A scheduled sync found a newer release that a pin holds back. An install
+  // that only tells about new versions says so through updateLook.
+  if (syncState.last_status === 'pinned_update_available' && syncState.config?.mode !== 'check-only' && !syncState.config?.track_channel_explicit) {
     return {
       status: 'paused',
       count: 1,
-      fingerprintPayload: ['paused', checkOnly],
-      line: 'A newer gskills release is out, but automatic updates are paused on this install. To install it: ' + syncHomeCommand(home, 'sync') + ' (this also ends a pin). To let gskills update by itself again: ' + syncHomeCommand(home, 'sync config' + (syncState.config?.track_channel_explicit ? '' : ' --channel ' + (syncState.config?.channel === 'main' ? 'main' : 'stable')) + (checkOnly ? ' --mode deterministic' : '')) + '.',
+      fingerprintPayload: ['paused', false],
+      line: 'A newer gskills release is out, but automatic updates are paused on this install. To install it: ' + syncHomeCommand(home, 'sync') + ' (this also ends a pin). To let gskills update by itself again: ' + syncHomeCommand(home, 'sync config --channel ' + (syncState.config?.channel === 'main' ? 'main' : 'stable')) + '.',
     };
   }
   return { status: 'clean', count: 0, line: null };
+}
+
+// The line about a new version of gskills, said once per version across every
+// tool. It reads what an earlier look saved; the next look runs by itself.
+async function updateLook(home) {
+  try {
+    const [m, { gskillsPaths }] = await Promise.all([import('../lib/install/update-notice.mjs'), import('../lib/install/util.mjs')]);
+    const env = { ...process.env, GSKILLS_HOME: home };
+    const paths = gskillsPaths(env);
+    const notice = m.updateNotice(paths, env);
+    m.startUpdateCheck(paths, env);
+    return notice && {
+      text: '<gskills_update>\nTell the user this once, alongside your first answer, with the commands as written. Run none of them unless they ask you to.\n' + notice.text + '\n</gskills_update>',
+      delivered: () => m.noticeDelivered(paths, notice),
+    };
+  } catch { return null; }
 }
 
 async function restoreFollowNotices(home, notices) {
@@ -508,6 +524,7 @@ async function handleHermes(event, home, state, resolverKillSwitch = false) {
     let mine = '';
     let follow = '';
     let syncMsg = '';
+    let update = null;
     let notified = null;
     let pendingRecords = null;
     let pendingClearKinds = [];
@@ -587,6 +604,7 @@ async function handleHermes(event, home, state, resolverKillSwitch = false) {
       } else if (syncRes?.status === 'clean' && ledger.entries.some((e) => e.harness === 'hermes' && e.kind === 'sync')) {
         pendingClearKinds.push({ harness: 'hermes', kind: 'sync' });
       }
+      update = await updateLook(home);
 
       if (toRecord.length || pendingClearKinds.length) {
         pendingRecords = toRecord;
@@ -601,6 +619,7 @@ async function handleHermes(event, home, state, resolverKillSwitch = false) {
       { key: 'mine', text: mine },
       { key: 'follow', text: follow },
       { key: 'sync', text: syncMsg },
+      { key: 'update', text: update?.text ?? '' },
     ]);
     const context = packed.context;
     const deliveredRecords = (pendingRecords ?? []).filter((r) => packed.included.has(r.kind));
@@ -619,6 +638,7 @@ async function handleHermes(event, home, state, resolverKillSwitch = false) {
     const delivered = writeStdoutSync(JSON.stringify({ context }) + '\n');
     if (delivered) {
       await pinEpoch.commit();
+      if (packed.included.has('update')) update.delivered();
       if (emittedFollow && !packed.included.has('follow') && takenFollowNotices.length) {
         await restoreFollowNotices(home, takenFollowNotices);
       }
@@ -884,6 +904,7 @@ async function main() {
   let recordedAtMs = null;
   let takenFollowNotices = [];
   let emittedFollow = false;
+  let update = null;
 
   if (isPromptEvent) {
     text = renderPinned(state, harness, levels);
@@ -987,7 +1008,8 @@ async function main() {
       pendingClearKinds.push({ harness, kind: 'sync' });
     }
 
-    text = [brief, mine, follow, syncMsg].filter(Boolean).join('\n');
+    update = await updateLook(home);
+    text = [brief, mine, follow, syncMsg, update?.text].filter(Boolean).join('\n');
     if (heldMsg) text = [text, heldMsg].filter(Boolean).join('\n\n');
     if (toRecord.length || pendingClearKinds.length) {
       pendingRecords = toRecord;
@@ -1014,6 +1036,7 @@ async function main() {
     ? (harness === 'gemini' ? 'BeforeAgent' : 'UserPromptSubmit')
     : 'SessionStart';
   const delivered = writeStdoutSync(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: text } }) + '\n');
+  if (delivered) update?.delivered();
   if (delivered && notified && (pendingRecords?.length || pendingClearKinds.length)) {
     try { notified.recordNotifications(home, pendingRecords ?? [], { nowMs: recordedAtMs, clearKinds: pendingClearKinds, requireStateFile: true, requireHarness: harness }); } catch {}
   } else if (!delivered && emittedFollow && takenFollowNotices.length) {

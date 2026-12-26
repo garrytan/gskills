@@ -260,6 +260,10 @@ gskills sync schedule run [--quiet] [--no-jitter] # execute one scheduled tick i
   command strictly when Stage-1 scheduled sync exits `4`.
 - Pause scheduled background ticks immediately without removing the trigger by
   creating `${GSKILLS_HOME:-$HOME/.gskills}/sync/disabled`.
+- How gskills updates is one setting: `gskills updates notify` (says once that a
+  new version is out, installs nothing, needs no schedule; a new install starts
+  here), `gskills updates auto` (adds the schedule) or `gskills updates off`.
+  Change it only when the user asks for it.
 
 ### Health checks and going back
 
@@ -372,10 +376,10 @@ origin or commit pin (`commit_pinned: true`, `expect_commit`, or
   (running `--release stable` without pin flags records `commit_pinned: false`
   and uses the default GitHub origin unless `--origin` is supplied).
 - **One-time bootstrap default (`--no-schedule`):** Pass `--no-schedule` for a
-  one-time bootstrap or upgrade so `install.mjs` does not automatically
-  register a 6-hour OS sync schedule on a non-CI desktop. Configure recurring
-  scheduling separately under **Recurring schedule** only when the user asks for
-  it.
+  one-time bootstrap or upgrade, so `install.mjs` leaves the OS schedule alone.
+  A new install made this way never looks for new versions; `gskills updates
+  notify` turns that on. Configure recurring scheduling separately under
+  **Recurring schedule** only when the user asks for it.
 - **Standard unpinned home (default origin):** Bootstrap or upgrade in a
   subshell so temporary-directory cleanup never overwrites the caller's `EXIT`
   trap, preserving sets, harnesses, and local skill edits:

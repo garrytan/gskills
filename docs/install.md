@@ -236,7 +236,7 @@ What it changes:
   - An agent the installer didn't ask can load gskills' copy of a name it has, and which copy it loads is then OpenClaw's choice. That is an agent added after the install, until the next install asks it. If every agent then has its own copy, that install moves gskills' to `$GSKILLS_HOME/set-aside/`.
   - Once gskills' folder is registered, OpenClaw reports its skills and those of any other extra folder, such as a plugin's skill folder, with the same source, `openclaw-extra`. A later install walks the other folders of `skills.load.extraDirs` (depth 0 through 6, stopping at `SKILL.md`, loop-safe, in reverse precedence order) and `<state-dir>/plugin-skills`, so a skill of that name added to one of them — whether flat, grouped under subfolders, or placed directly at depth 0 (by the name its `SKILL.md` declares, or its folder's name when it declares none) — is a clash, and the install moves gskills' copy to `$GSKILLS_HOME/set-aside/` rather than shadowing it. A `~` folder in that list expands to `OPENCLAW_HOME`, or `HOME` when that isn't set, as OpenClaw expands it. OpenClaw places a relative folder against the working folder of whichever process reads it, so gskills reads a relative folder where the running gateway's `skills.status` loads its skills from. With no gateway running, or when the gateway loads no skill from that folder, the install stops with `GSKILLS_OPENCLAW_SKILLS_LIST_FAILED` and asks for that folder in full. A folder in that list that doesn't exist is passed over, but one gskills can't read, or a skill folder in it it can't read, stops the install with `GSKILLS_OPENCLAW_SKILLS_LIST_FAILED` and changes nothing, because gskills can't tell whether the host has its own copy there.
 - On a gateway-linked OpenClaw host (GBrain on PATH and no `--openclaw-workspace`), adds `$GSKILLS_HOME/skills` to the end of OpenClaw's `skills.load.extraDirs` with `openclaw config set`, which applies only if the list is still what gskills just read. In linked mode it writes no file inside OpenClaw's folders itself. On an OpenClaw host with no GBrain (auto-discovered when there is one unambiguous workspace, or selected explicitly with `--openclaw-workspace <dir>`), gskills installs standalone by syncing only its own managed skills, `lib/`, and `config/` into that workspace without modifying OpenClaw's gateway config, skipping any pre-existing workspace skills and refusing unmanaged or locally edited file collisions. `--config-plan` prints the change, and the command that makes it, instead of making it. That command carries `--expect-current-json` (or `--expect-current-absent` when the list isn't set) so it changes nothing if the list moved since gskills read it. OpenClaw refuses `--dry-run` together with either flag ("conditional expectations cannot be combined with --dry-run", on OpenClaw 2026.11.4), so to try the command first, run it with `--dry-run` in place of the expectation flag, then run it as printed. gskills only counts an entry written in full as its own folder: with a relative entry already in the list, the install still adds its folder in full, and uninstall leaves the relative entry. When that entry names gskills' folder from the shell's working folder, it prints the command that takes it out, since only the gateway knows which folder it means.
-- On a gateway-linked host it also links the small plugin `gskills-update-notice` from `$GSKILLS_HOME/plugins/openclaw/`, with `openclaw plugins install --link`. The plugin only tells you in chat when [automatic updates are paused](sync.md#when-updates-are-paused); it suggests no skills. OpenClaw's config gets its folder in `plugins.load.paths`, an entry in `plugins.entries` with `hooks.allowConversationAccess: true`, and its name in `plugins.allow` when you use that list. To turn it off, run `openclaw plugins disable gskills-update-notice` or take its name out of that list; later installs and updates leave it off. If OpenClaw refuses the plugin, the install says so and goes on. `--config-plan` prints these commands instead of running them.
+- On a gateway-linked host it also links the small plugin `gskills-update-notice` from `$GSKILLS_HOME/plugins/openclaw/`, with `openclaw plugins install --link`. The plugin only tells you in chat when a new gskills version is out or when [automatic updates are paused](sync.md#when-updates-are-paused); it suggests no skills. OpenClaw's config gets its folder in `plugins.load.paths`, an entry in `plugins.entries` with `hooks.allowConversationAccess: true`, and its name in `plugins.allow` when you use that list. To turn it off, run `openclaw plugins disable gskills-update-notice` or take its name out of that list; later installs and updates leave it off. If OpenClaw refuses the plugin, the install says so and goes on. `--config-plan` prints these commands instead of running them.
 - `skills.load.extraDirs` applies to every agent, so the installer says which agents gain skills they did not have. An agent with a skill allowlist gains only the skills the allowlist names.
 - If GBrain's OpenClaw skill resolver plugin is installed, the install ends with `gbrain setup openclaw --skills-index-only` so the resolver can suggest the new skills. It refuses when the resolver reads a different GBrain home than this shell's.
 - It never runs `gbrain init` or turns the resolver on, and never restarts the gateway itself. Adding the plugin makes the gateway reload its plugins, which can reconnect its chat channels for a moment. Whether OpenClaw picks the change up at once, after a restart or from the next new session depends on OpenClaw's own reload settings.
@@ -254,7 +254,7 @@ On a host that already has hundreds of skills, the resolver suggests a gskills s
 gskills updates
 ```
 
-This asks the gskills repository, once, which release is marked `stable`, and compares it with your install, sending nothing about your install anywhere. (To configure or disable the background auto-sync scheduler installed by default, see [Auto-sync and scheduled updates](sync.md) or run `gskills sync schedule status`.) The answer is one of these:
+This asks the gskills repository, once, which release is marked `stable`, and compares it with your install, sending nothing about your install anywhere. On an install that follows `latest`, it compares with the `main` branch instead. (`gskills updates off`, `notify` and `auto` choose what gskills does by itself: see [Choose how gskills updates](sync.md#choose-how-gskills-updates).) The answer is one of these:
 
 | Answer | What it means |
 | --- | --- |
@@ -265,18 +265,26 @@ This asks the gskills repository, once, which release is marked `stable`, and co
 
 It also lists, from your install's receipt, any skills kept after a release moved them to a set you haven't added (see [Upgrade](#when-a-release-moves-a-skill-out-of-your-sets)).
 
-`gskills updates --json` prints one line: `{"updates": {"schema_version", "status", "reason", "checked_at", "origin", "installed", "stable", "upgrade", "kept_after_move"}}`, where `kept_after_move` lists each kept skill as `{"name", "from", "to", "release"}`. If the repository can't be reached, the command exits non-zero with `GSKILLS_RELEASE_FETCH_FAILED`. An install made before this command existed answers `Unknown command`. Treat that as "unknown", never as up to date.
+`gskills updates --json` prints one line: `{"updates": {"schema_version", "status", "reason", "checked_at", "origin", "installed", "stable", "upgrade", "kept_after_move"}}`, where `kept_after_move` lists each kept skill as `{"name", "from", "to", "release"}`. Next to it, `update_status` says the same in a form meant for other programs:
+
+```json
+{"update_status": {"schema_version": 1, "product": "gskills", "current": "1.2.0", "latest": "1.2.1", "update_available": true, "withdrawn": null, "channel": "stable", "mode": "notify", "mode_source": "user", "checked_at": "2027-01-15T09:00:00Z", "held_reason": null, "command": "gskills sync"}}
+```
+
+`latest` is the version on offer, and `command` installs it. `mode_source` is `default`, `user` or `env`. `held_reason` says what holds an available version back: `pinned`, `waiting_period` or `check_failed`. A field is null when it isn't known.
+
+If the repository can't be reached, the command exits non-zero with `GSKILLS_RELEASE_FETCH_FAILED`, and `--json` still prints `update_status`, with what it doesn't know as null. An install made before this command existed answers `Unknown command`. Treat that as "unknown", never as up to date.
 
 ## Automatic sync & upgrading existing homes
 
-`install.mjs` automatically registers a recurring 6-hour OS schedule (`launchd`, `systemd --user` with linger, or account-locked `crontab`) unless you pass `--no-schedule` / `--no-auto-update` or set `GSKILLS_AUTO_UPDATE=off`.
+A new install tells you once when a new version is out, and installs nothing by itself. `gskills updates auto` adds a 6-hour OS schedule (`launchd`, `systemd --user` with linger, or account-locked `crontab`) that installs new versions, and `gskills updates off` never looks for them. With `--no-schedule` or `--no-auto-update`, a new install starts at off. An existing install keeps what it does.
 
-To sync on demand, inspect origins, or manage the schedule:
+To sync on demand, inspect origins, or choose how gskills updates:
 
 ```bash
 gskills sync --check        # read-only update check (exit 10 when an update is available)
 gskills sync                # deterministic zero-LLM update (Stage 1)
-gskills sync schedule off   # remove recurring schedule
+gskills updates notify      # or auto, or off
 gskills origin show         # inspect effective update origin and precedence
 ```
 
@@ -286,7 +294,7 @@ If an older install predates `gskills sync`, bootstrap it in place without losin
 if [ -d ~/gskills/.git ]; then git -C ~/gskills pull --ff-only; else git clone --sparse https://github.com/garrytan/gskills.git ~/gskills; fi && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
-See [Automatic sync and OS scheduling](sync.md) for full details on channels (`stable` vs `main`), resolving clashes with `--context`, OpenClaw index controls, and local skill discovery.
+See [Automatic sync and OS scheduling](sync.md) for full details on channels (`stable` vs `latest`), resolving clashes with `--context`, OpenClaw index controls, and local skill discovery.
 
 ## Upgrade GBrain
 

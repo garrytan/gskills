@@ -242,7 +242,7 @@ describe('updates that were stopped or paused', () => {
     expect(tracking.out).not.toContain('Automatic updates are paused');
   });
 
-  test('check-only mode and the off switches say how to end them', () => {
+  test('the off switches say how to end them, and check-only is the choice to be told about a new version', () => {
     const root = testDir('sync-paused-other');
     const env = { ...makeSelfContainedEnv(root), GSKILLS_AUTO_UPDATE: '', CI: 'true' };
     const paths = gskillsPaths(env);
@@ -253,13 +253,16 @@ describe('updates that were stopped or paused', () => {
     fs.writeFileSync(disabledFile, '');
     const off = { ...env, GSKILLS_AUTO_UPDATE: 'off' };
     const paused = gskillsJson(['sync', 'status'], off).body.data.updates_paused;
-    expect(paused.reasons).toEqual(['the sync mode is check-only', disabledFile + ' exists', 'GSKILLS_AUTO_UPDATE=off is set']);
-    expect(paused.resume).toBe(homeCommand(paths, env, 'sync config --mode deterministic') + ' && rm ' + disabledFile + ' && unset GSKILLS_AUTO_UPDATE');
+    expect(paused.reasons).toEqual([disabledFile + ' exists', 'GSKILLS_AUTO_UPDATE=off is set']);
+    expect(paused.resume).toBe('rm ' + disabledFile + ' && unset GSKILLS_AUTO_UPDATE');
 
-    updateSyncState(paths, env, (s) => { s.last_status = 'pinned_update_available'; return s; });
-    const told = run(bun(), [path.join(paths.app, 'hooks', 'gskills-hook.mjs'), 'session-start', '--harness', 'codex'], env, { input: JSON.stringify({ session_id: 's1' }) }).stdout;
-    expect(told).toContain('--mode deterministic');
+    fs.rmSync(disabledFile);
+    expect(readSyncState(paths, env).config).toMatchObject({ updates: 'notify', updates_source: 'user' });
+    publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    expect(gskillsJson(['sync', '--scheduled'], env).body.status).toBe('pinned_update_available');
+    expect(readJson(paths.receipt).source.commit).toBe(v1.commit);
     expect(gskills(['sync', 'config', '--mode', 'deterministic'], env).status).toBe(0);
+    expect(readSyncState(paths, env).config).toMatchObject({ updates: 'auto', mode: 'deterministic' });
   });
 });
 

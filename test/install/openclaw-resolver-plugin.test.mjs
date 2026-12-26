@@ -588,7 +588,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     const QR = 'Make a QR code for https://example.com';
     try {
       expect(await say()).not.toContain(LINE);
-      sync({ mode: 'check-only' });
+      fs.writeFileSync(disabledFile, '');
       for (const ctx of [
         { senderId: 'someone-else' },
         { senderId: undefined },
@@ -610,8 +610,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
 
       const first = await say({}, QR);
       expect(first).toContain('qr-code');
-      expect(first).toContain(LINE + 'the sync mode is check-only. To end this: ');
-      expect(first).toContain('sync config --mode deterministic\n</gskills_sync>');
+      expect(first).toContain(LINE + disabledFile + ' exists. To end this: rm ' + disabledFile + '\n</gskills_sync>');
       expect(await say()).not.toContain(LINE);
       expect(await say({ sessionId: 's2', senderId: 'gateway-client', messageProvider: 'webchat' })).not.toContain(LINE);
       const doc = readJson(ledger);
@@ -625,6 +624,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
       }
 
       forget();
+      fs.rmSync(disabledFile);
       sync({}, { last_status: 'pinned_update_available' });
       pin(true);
       expect(await say()).toContain(LINE + 'this install is pinned to v1.0.0 (--expect-commit). To end this: ');
@@ -638,13 +638,24 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
       pin(false);
       expect(await say()).not.toContain(LINE);
 
-      sync({ mode: 'check-only' });
+      fs.writeFileSync(disabledFile, '');
       fs.rmSync(path.dirname(ledger), { recursive: true, force: true });
       fs.writeFileSync(path.dirname(ledger), 'not a folder');
       expect(await say()).not.toContain(LINE);
       expect(await say({ sessionId: 's3' }, QR)).toContain('qr-code');
       fs.rmSync(path.dirname(ledger));
       expect(await say()).toContain(LINE);
+
+      forget();
+      fs.rmSync(disabledFile);
+      sync({ updates: 'notify', updates_source: 'user', mode: 'check-only' });
+      writeJson(path.join(h.gskillsHome, 'sync', 'update-check.json'), { started_at: new Date().toISOString(), offer: { key: 'b'.repeat(40), latest: '9.0.0', current: '1.0.0', installed: savedReceipt.source.commit ?? null } });
+      expect(await say({ senderId: 'someone-else' })).not.toContain('is out');
+      expect(await say()).toContain('gskills 9.0.0 is out (you have 1.0.0).');
+      expect(await say({ sessionId: 's4' })).not.toContain('is out');
+      sync({ updates: 'off', updates_source: 'user', mode: 'check-only' }, { last_status: 'pinned_update_available' });
+      pin(true);
+      expect(await say({ sessionId: 's5' })).not.toContain('<gskills_');
     } finally {
       handlers.close();
     }
@@ -683,12 +694,13 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     fs.mkdirSync(path.join(h.gskillsHome, 'app'), { recursive: true });
     for (const part of ['hooks', 'lib', 'package.json']) fs.symlinkSync(path.join(REPO, part), path.join(h.gskillsHome, 'app', part));
     writeJson(h.paths.state, { schema_version: 1, harnesses: { openclaw: {} } });
-    writeJson(path.join(h.gskillsHome, 'sync', 'state.json'), { schema_version: 1, config: { mode: 'check-only' } });
+    writeJson(path.join(h.gskillsHome, 'sync', 'state.json'), { schema_version: 1 });
+    fs.writeFileSync(path.join(h.gskillsHome, 'sync', 'disabled'), '');
     let hook;
     (await import(pathToFileURL(path.join(dir, 'index.js')).href)).default.register({ config: {}, on: (name, fn) => { expect(name).toBe('before_prompt_build'); hook = fn; } });
     const dm = { agentId: 'main', sessionKey: 'agent:main:main', messageProvider: 'telegram', trigger: 'user' };
     expect(await hook({ prompt: 'hi' }, { ...dm, senderId: '55' })).toBeUndefined();
-    expect((await hook({ prompt: 'hi' }, { ...dm, senderId: '42' })).appendContext).toContain('automatic updates are paused: the sync mode is check-only');
+    expect((await hook({ prompt: 'hi' }, { ...dm, senderId: '42' })).appendContext).toContain('automatic updates are paused: ');
     expect(await hook({ prompt: 'hi' }, { ...dm, senderId: '42' })).toBeUndefined();
 
     writeJson(h.cfgPath, before);
