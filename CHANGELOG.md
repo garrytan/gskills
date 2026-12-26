@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New `task-keeper` skill, on by default at every level. It starts each multi-step task in a tracked folder with a `METHOD.md` to fill in (what came out, why, where it came from, how to redo it, what was checked, what is still open), copies the folder somewhere and reads each copy back before anything is deleted, and searches old methods so a familiar job is repeated instead of worked out again. Deletion stays off until you turn it on; a copy that does not match the file on disk, or storage that cannot be reached, means nothing is deleted. Keys and logins are never copied.
+
 ## 1.2.0 (2026-12-26)
 
 - New installs now ask before they update. A new install tells you once when a new version is out, installs nothing by itself, and no longer adds a background job. You choose how gskills updates with one command: `gskills updates notify` is this new default, `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them. The notice comes at the start of a session, after a `gskills` command, or in your OpenClaw chat, and names the three commands. gskills looks at most once a day, in the background.

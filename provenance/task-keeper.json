@@ -1,0 +1,13 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human",
+  "updated_at": "2026-12-26",
+  "do_not_use_when": [
+    "Archive one large folder you no longer need to an off-machine restic archive (use archive-data instead).",
+    "Take an encrypted snapshot of an entire self-hosted agent brain and prove a cold restore (use brain-backup instead).",
+    "Choose the storage tier or bucket settings for a brain's large binaries (use brain-storage instead).",
+    "Read or rebuild your own task list (use task-hygiene instead).",
+    "Export markdown notes as a shareable zip folder (use brain-export instead)."
+  ]
+}

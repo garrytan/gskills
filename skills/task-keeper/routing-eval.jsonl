@@ -1,0 +1,16 @@
+// Routing eval fixtures for skills/task-keeper. Natural-language positives, neighbour decoys, and unrelated null controls.
+{"intent":"keep a written method for every task so I can redo it later, and make sure nothing in my temp folder is deleted before a checked copy exists","expected_skill":"task-keeper"}
+{"intent":"start this job in a tracked folder with a METHOD.md that says what was done, why and how to do it again","expected_skill":"task-keeper"}
+{"intent":"copy the outputs of this task somewhere safe, read the copy back to confirm it matches, and only then clean up the work folder","expected_skill":"task-keeper"}
+{"intent":"fill in the method notes before saying this task is finished, then confirm the backup was verified","expected_skill":"task-keeper"}
+{"intent":"search my old task notes to see how I did this same kind of job before","expected_skill":"task-keeper"}
+{"intent":"put back a task folder that was cleaned out last week from its checked copy","expected_skill":"task-keeper"}
+{"intent":"archive this 20 GB footage folder into cold storage and delete the local copy","expected_skill":"archive-data","ambiguous_with":["task-keeper"]}
+{"intent":"back up my entire self-hosted agent brain into encrypted restic and prove a cold restore","expected_skill":"brain-backup","ambiguous_with":["task-keeper"]}
+{"intent":"set which bucket and cache my brain files use for large binaries","expected_skill":"brain-storage","ambiguous_with":["task-keeper"]}
+{"intent":"check my task list and tell me what is overdue today","expected_skill":"task-hygiene","ambiguous_with":["task-keeper"]}
+{"intent":"export all my markdown notes into a shareable zip folder","expected_skill":"brain-export"}
+{"intent":"what is the weather in Seattle tomorrow","expected_skill":null}
+{"intent":"write a short thank-you note to the speaker from Tuesday's panel","expected_skill":null}
+{"intent":"back me up in this argument with the team","expected_skill":null}
+{"intent":"explain how TCP congestion control works in plain language","expected_skill":null}

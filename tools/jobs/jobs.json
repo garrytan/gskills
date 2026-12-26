@@ -162,6 +162,13 @@
       "needs": "restic, Node.js 20.11+, Git, and Python 3 (stdlib) for the offline synthetic cold-restore drill, plus your own RESTIC_REPOSITORY and RESTIC_PASSWORD_FILE for live backups. Works standalone with zero GBrain required."
     },
     {
+      "title": "Keep a written method and a checked copy of every task",
+      "mode": "standalone",
+      "say": "Start this job in a tracked folder with a METHOD.md, and do not clean up the work folder until the copy has been checked.",
+      "skill": "task-keeper",
+      "needs": "Node.js 20.11+, a work folder for tasks (TASK_KEEPER_ROOT), and a folder to copy into (TASK_KEEPER_BACKUP_DIR) or GSKILLS_STORAGE_* settings for a bucket. Deletion stays off until you pass allow-delete on."
+    },
+    {
       "title": "Bring an agent back after losing its machine",
       "mode": "standalone",
       "say": "Restore my agent",
