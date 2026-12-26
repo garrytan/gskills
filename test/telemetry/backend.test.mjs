@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { handle, LISTS, MAX_BYTES, toRow } from '../../supabase/gskills-telemetry/functions/gskills-telemetry-ingest/validate.ts';
+import { handle, LISTS, MAX_BYTES, SKILLS_URL, skillsOnMain, toRow } from '../../supabase/gskills-telemetry/functions/gskills-telemetry-ingest/validate.ts';
 import { build } from '../../tools/telemetry/build.mjs';
 
 const REPO = path.resolve(import.meta.dir, '..', '..');
@@ -63,6 +63,42 @@ describe('the handler', () => {
     expect((await send(null, { body: endless, duplex: 'half' })).status).toBe(413);
     expect(sent).toBeLessThan(200_000);
     expect(calls).toEqual([]);
+  });
+
+  test('a skill that is only on the public main branch counts, and a name on neither list does not', async () => {
+    const asked = [];
+    let now = 0;
+    const more = skillsOnMain(async (url) => { asked.push(url); return Response.json({ ...LISTS, os: ['my-os'], skills: [...LISTS.skills, 'brand-new-skill'] }); }, () => now);
+    const report = (counts) => body([INSTALL, { day: today(), version: null, event: 'skills', counts }], { os: 'my-os' });
+    const go = async (b) => { calls.length = 0; expect((await handle(request(b), rpc, Date.now(), more)).status).toBe(200); return calls[0][1].p_rows; };
+    await go(report({ 'qr-code': 1 }));
+    expect(asked, 'known names need no question').toEqual([]);
+    const rows = await go(report({ 'qr-code': 1, 'brand-new-skill': 2, 'my-private-skill': 3 }));
+    expect(rows[1].skill_counts).toEqual({ 'qr-code': 1, 'brand-new-skill': 2 });
+    expect(rows[0].os, 'only the skill names come from there').toBe('other');
+    now = 3_599_999;
+    await go(report({ 'my-private-skill': 3 }));
+    expect(asked).toEqual([SKILLS_URL]);
+    now = 3_600_000;
+    await Promise.all([more(), more(), more()]);
+    expect(asked).toHaveLength(2);
+  });
+
+  test('a slow, broken or odd answer about new skills never fails a report or holds it up', async () => {
+    const b = body([INSTALL, { day: today(), version: null, event: 'skills', counts: { 'qr-code': 1, 'brand-new-skill': 2, 'Bad Name': 1 } }]);
+    const list = (skills) => async () => Response.json({ skills });
+    for (const get of [
+      async () => { throw new Error('no network'); }, () => { throw new Error('no network'); }, async () => new Response('gone', { status: 404 }), async () => new Response('{'), async () => new Response('null'),
+      () => new Promise(() => {}), async () => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([123])); } })), async () => new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(10_000).fill(32)); } })),
+      list('brand-new-skill'), list(['brand-new-skill', 'Bad Name']), list(['brand-new-skill', 'x'.repeat(65)]), list(['brand-new-skill', 7]), list(['brand-new-skill', ...Array.from({ length: 1000 }, (_, i) => 's' + i)]),
+    ]) {
+      calls.length = 0;
+      const start = Date.now();
+      const r = await handle(request(b), rpc, Date.now(), skillsOnMain(get, Date.now, 100));
+      expect(r.status).toBe(200);
+      expect(Date.now() - start).toBeLessThan(1_000);
+      expect(calls[0][1].p_rows[1].skill_counts).toEqual({ 'qr-code': 1 });
+    }
   });
 
   test('passes on the ceiling and database errors', async () => {
