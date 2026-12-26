@@ -90,6 +90,7 @@ While an install runs, `~/.gskills/install-unfinished.json` says which step it i
 | GSKILLS_RELEASE_FETCH_FAILED | 1 | none | 3 |
 | GSKILLS_RELEASE_DIGEST_MISMATCH | 1 | none | 0 |
 | GSKILLS_RELEASE_NO_MANIFEST | 1 | none | 0 |
+| GSKILLS_RELEASE_WITHDRAWN | 1 | none | 0 |
 | GSKILLS_RELEASE_INCOMPATIBLE | 1 | none | 0 |
 | GSKILLS_RELEASE_NOT_A_CHECKOUT | 1 | none | 0 |
 | GSKILLS_RELEASE_LINKED_FILE | 1 | none | 0 |
@@ -618,6 +619,10 @@ Do not install it. Check the release notes and the origin.
 ## gskills_release_no_manifest
 
 The release tag exists, and there is no `manifest/<tag>` tag with its manifest, so the release can't be checked. Releases from before manifests can't be installed by tag. Install a release that has one, or install from a checkout.
+
+## gskills_release_withdrawn
+
+The release was called back: the origin has a tag `withdrawn/<tag>` for it. gskills never installs such a release. The fix line names the current one.
 
 ## gskills_release_incompatible
 

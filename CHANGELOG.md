@@ -6,6 +6,8 @@
 
 - An existing install keeps what it did, and says so once: a working schedule stays automatic, check-only becomes notify, and updates that were off, or a schedule you removed, stay off. The older flags, settings and variables that turn updates off keep working.
 
+- A bad version can now be called back. gskills never installs a version that was called back. If you have it, automatic updates go back to the current version without the 24-hour wait, notify tells you once, and a pinned install is only told. Your edited skills, your own skills and the skills you turned off stay as they are.
+
 - `gskills updates --json` also prints `update_status`: the version you have, the one on offer, the command that installs it, your choice, and what holds an update back. The `main` channel is now also called `latest`.
 
 - `gskills sync` no longer lists an edit you made to a skill as not saved, and no longer exits with 6 for it, when it is saved in your history. An edit that isn't saved is listed as before. If an earlier sync left a saved edit on the list, the next sync takes it off.
