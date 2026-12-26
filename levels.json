@@ -5,7 +5,7 @@
   "classes": {
     "always-on": {
       "min_level": 1,
-      "about": "Every turn: read the clock and the calendar before saying anything about time, stop after the same tool call fails twice the same way, and check the live source before acting on a digest or summary."
+      "about": "Every turn: read the clock and the calendar before saying anything about time, stop after the same tool call fails twice the same way, check the live source before acting on a digest or summary, and keep the work a task made behind a written method and a checked copy."
     },
     "event": {
       "about": "On a kind of input, found by GBrain's skill resolver: a meeting page that just landed (follow-ups to draft, a grade for the meeting, an audit of the page), a promise, a draft."

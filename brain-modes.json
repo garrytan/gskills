@@ -1645,6 +1645,9 @@
         "reason": null
       }
     },
+    "task-keeper": {
+      "brain_mode": "none"
+    },
     "techmeme": {
       "brain_mode": "optional",
       "brain_ops": [

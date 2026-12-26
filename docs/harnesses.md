@@ -93,7 +93,7 @@ Level 0 static plugins (Grok Build and Muse Code) register every installed skill
 
 Level 2 hook-routed harnesses (Claude Code and Codex) add three capabilities on top:
 1. **Per-turn `UserPromptSubmit` skill routing:** the local `@gskills/core` index (or linked GBrain resolver) matches each prompt locally in under a second and injects only the relevant skills instead of relying solely on passive catalog descriptions.
-2. **Always-on habit pins:** short standalone guardrails (`live-state-check` and `tool-loop-breaker`) remain active across turns at [levels 1–3](levels.md).
+2. **Always-on habit pins:** short standalone guardrails (`live-state-check`, `task-keeper` and `tool-loop-breaker`) remain active across turns at [levels 1–3](levels.md).
 3. **Enforced MCP guard lock:** send, spend, delete, and publish tools ask for confirmation before running ([guard docs](guard.md)).
 
 ### Codex before vs. after `/hooks` approval
@@ -221,7 +221,7 @@ git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/'
 # Preview every workflow change without writing anything
 ~/gskills/install.mjs --harness grok-bot --dry-run
 
-# Project all 138 standalone skills into /home/box/agent-data/workflows
+# Project all 139 standalone skills into /home/box/agent-data/workflows
 ~/gskills/install.mjs --yes --harness grok-bot
 ```
 
@@ -230,7 +230,7 @@ Then verify in chat: `Try: make a QR code for https://example.com`.
 ### Day-2 commands and options
 
 - **Custom target folder:** `--grok-bot-dir <dir>` or `GSKILLS_GROK_BOT_DIR=<dir>`.
-- **Catalog footprint & narrowing:** Default `--harness grok-bot` projects all **138** standalone (`none` + `optional`) skills (~52.2 KB of `name` + single-line `description` metadata; ~68.0 KB across all 183 catalog skills). Pass `--set <name>` (e.g. `--set default`) to narrow projected workflows.
+- **Catalog footprint & narrowing:** Default `--harness grok-bot` projects all **139** standalone (`none` + `optional`) skills (~52.2 KB of `name` + single-line `description` metadata; ~68.0 KB across all 184 catalog skills). Pass `--set <name>` (e.g. `--set default`) to narrow projected workflows.
 - **Built-in collision & edit protection:** Built-in host workflow slugs (`canvas`, `meetings`, `routines`, etc.), extra `--grok-bot-reserved <slug,...>` names, pre-existing unmanaged folders, and symlinks are never overwritten. Local edits inside managed workflows are preserved on `gskills sync` (override one with `--take-upstream-skill <slug>`).
 - **Remote GBrain (`--with-brain`):** Opt into remote-compatible `brain_mode: required` skills using either a configured remote `gbrain` launcher (`--gbrain-root <dir>` or `--gbrain-bin <path>`) or a fallback `--brain-bridge <executable>`. Disable later with `--no-with-brain` (removes unedited managed remote workflows and moves locally edited ones to `~/.gskills/set-aside/grok-bot/<slug>`).
 - **Health, sync, and scoped detach:** `gskills status`, `gskills doctor`, `gskills sync`, `gskills skills off|on <slug>`, `gskills uninstall --harness grok-bot --dry-run`, and `gskills uninstall --harness grok-bot --yes` (detaches managed workflows while keeping `~/.gskills` intact; run `gskills uninstall --yes` to remove `~/.gskills` too).

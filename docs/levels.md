@@ -1,6 +1,6 @@
 # Levels
 
-The level decides how much the agent does without being asked. There are four. Level 2 is the default. The table describes a linked install. Standalone also pins `context-now`, `live-state-check` and `tool-loop-breaker` at level 1 and up. The built-in session briefs wait until you link GBrain.
+The level decides how much the agent does without being asked. There are four. Level 2 is the default. The table describes a linked install. Standalone also pins `context-now`, `live-state-check`, `task-keeper` and `tool-loop-breaker` at level 1 and up. The built-in session briefs wait until you link GBrain.
 
 | Level | Name | What changes |
 |---|---|---|
