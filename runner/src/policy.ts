@@ -32,7 +32,7 @@ export interface GskillsPolicy {
 
 /** Tier 1 workhorses + low-cost primary (84 behavioral skills). */
 export const TIER1_MODELS = [
-  "claude-opus-5-5",
+  "claude-opus-5-6",
   "google/gemini-4-carbon",
   "google/gemini-4-neon",
   "particle-ai/particle-1",
@@ -41,14 +41,14 @@ export const TIER1_MODELS = [
 /** Tier 2 heavyweights (<= 38 deterministically escalated skills). */
 export const TIER2_MODELS = [
   "claude-fable-5-2",
-  "gpt-6.2-astra",
+  "gpt-6.3-astra",
 ] as const;
 
 /** Full active subject roster (zero gpt-6.2-sol). */
 export const ALL_SUBJECT_MODELS = [...TIER1_MODELS, ...TIER2_MODELS] as const;
 
 /** Strictly non-Google primary production judges. */
-export const PRODUCTION_JUDGES = ["claude-opus-5-5", "gpt-6.3-astra"] as const;
+export const PRODUCTION_JUDGES = ["claude-opus-5-6", "gpt-6.3-astra"] as const;
 
 /**
  * Explicit strictly non-Google third-family fallback judges for single calls that mix both
@@ -67,7 +67,7 @@ export const MIXED_FAMILY_FALLBACK_JUDGES = [
  * Google models are excluded from judging Google benchmark rows and never sit in this pool.
  */
 export const CALIBRATION_JUDGE_POOL = [
-  "claude-opus-5-5",
+  "claude-opus-5-6",
   "gpt-6.3-astra",
   "x-ai/grok-4.7",
   "meta/muse-spark-1.3",
@@ -103,7 +103,10 @@ export const RETIRED_MODELS: ReadonlySet<string> = new Set([
 
 /** Canonical alias map normalizing shorthand and provider-prefixed forms to runner/policy.json keys. */
 export const MODEL_ALIASES: Readonly<Record<string, string>> = {
-  opus: "claude-opus-5-5",
+  opus: "claude-opus-5-6",
+  "opus-5-6": "claude-opus-5-6",
+  "anthropic/claude-opus-5-6": "claude-opus-5-6",
+  "anthropic:claude-opus-5-6": "claude-opus-5-6",
   "opus-5-5": "claude-opus-5-5",
   "anthropic/claude-opus-5-5": "claude-opus-5-5",
   "anthropic:claude-opus-5-5": "claude-opus-5-5",
@@ -142,6 +145,12 @@ export const MODEL_ALIASES: Readonly<Record<string, string>> = {
   "openai:gpt-6-luna": "gpt-6-luna",
 };
 
+/** What a shorthand meant before, for a supplied historical policy that lacks the newest model in the role. */
+const HISTORICAL_SHORTHANDS: Readonly<Record<string, string>> = {
+  opus: "claude-opus-5-5",
+  astra: "gpt-6.2-astra",
+};
+
 export const PROVIDER_KEY_ENV: Readonly<Record<PolicyProvider, string>> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
@@ -168,9 +177,8 @@ export function activeModelsForRole(policy: GskillsPolicy, role: PolicyRole): st
 
 /**
  * Normalizes a model identifier or shorthand alias to its canonical runner/policy.json key.
- * When role is "subject", the legacy `astra` shorthand resolves to Tier 2 subject `gpt-6.2-astra`
- * so existing subject callers keep working, while judge/adjudicator and default resolution point
- * `astra` to active frontier judge `gpt-6.3-astra`.
+ * `opus` and `astra` name the newest models, or their predecessors when the supplied policy is a
+ * historical one that allows only the predecessor in that role.
  */
 export function canonicalModelId(raw: string, role?: PolicyRole, policy?: GskillsPolicy): string {
   const trimmed = raw.trim();
@@ -181,14 +189,10 @@ export function canonicalModelId(raw: string, role?: PolicyRole, policy?: Gskill
     policy && typeof policy === "object" && !Array.isArray(policy) && policy.models && typeof policy.models === "object"
       ? policy
       : undefined;
-  if (lower === "astra") {
-    if (validRole === "subject") return "gpt-6.2-astra";
-    if (validPolicy) {
-      const checkRole: PolicyRole = validRole ?? "judge";
-      if (!isActiveRole(validPolicy, "gpt-6.3-astra", checkRole) && isActiveRole(validPolicy, "gpt-6.2-astra", checkRole)) {
-        return "gpt-6.2-astra";
-      }
-    }
+  if (validPolicy && Object.hasOwn(HISTORICAL_SHORTHANDS, lower)) {
+    const checkRole: PolicyRole = validRole ?? "judge";
+    const previous = HISTORICAL_SHORTHANDS[lower]!;
+    if (!isActiveRole(validPolicy, MODEL_ALIASES[lower]!, checkRole) && isActiveRole(validPolicy, previous, checkRole)) return previous;
   }
   if (Object.hasOwn(MODEL_ALIASES, lower)) return MODEL_ALIASES[lower]!;
   return trimmed;
@@ -200,12 +204,7 @@ function isActiveRole(policy: GskillsPolicy, id: string, role: PolicyRole): bool
 }
 
 function canonicalJudgeModelId(raw: string, policy: GskillsPolicy): string {
-  const trimmed = raw.trim();
-  const lower = trimmed.toLowerCase();
-  if (lower === "astra" && !isActiveRole(policy, "gpt-6.3-astra", "judge") && isActiveRole(policy, "gpt-6.2-astra", "judge")) {
-    return "gpt-6.2-astra";
-  }
-  return canonicalModelId(raw, "judge");
+  return canonicalModelId(raw, "judge", policy);
 }
 
 /** True when the given model identifier names a retired model such as gpt-6.2-sol. */
@@ -257,7 +256,7 @@ export function resolveSubjectModels(
           fix: "Use active Tier 1/Tier 2 models instead (" + validList + ").",
         };
       }
-      const id = canonicalModelId(raw, "subject");
+      const id = canonicalModelId(raw, "subject", policy);
       const row = policy.models[id];
       if (!row || row.refused_because || !row.roles.includes("subject")) {
         const reason = row?.refused_because ? " (" + row.refused_because + ")" : "";
@@ -308,9 +307,9 @@ export function resolveSubjectModels(
 /**
  * Allowed strictly non-Google cross-family production judges for a single subject model:
  * - Anthropic subjects (opus, fable) -> gpt-6.3-astra
- * - OpenAI subject (gpt-6.2-astra) -> claude-opus-5-5
- * - Google subjects (carbon, neon) -> claude-opus-5-5 or gpt-6.3-astra (never Google)
- * - Particle subject (particle-1) -> claude-opus-5-5 or gpt-6.3-astra
+ * - OpenAI subject (gpt-6.3-astra) -> claude-opus-5-6
+ * - Google subjects (carbon, neon) -> claude-opus-5-6 or gpt-6.3-astra (never Google)
+ * - Particle subject (particle-1) -> claude-opus-5-6 or gpt-6.3-astra
  */
 function primaryProductionCandidates(policy: GskillsPolicy): string[] {
   const seen = new Set<string>();
@@ -322,7 +321,9 @@ function primaryProductionCandidates(policy: GskillsPolicy): string[] {
       out.push(id);
     }
   };
-  for (const judge of PRODUCTION_JUDGES) push(judge);
+  push("claude-opus-5-6");
+  push("claude-opus-5-5");
+  push("gpt-6.3-astra");
   for (const def of Object.values(policy.defaults?.judge ?? {})) {
     const id = canonicalJudgeModelId(def, policy);
     const fam = modelFamily(id);
@@ -368,9 +369,9 @@ function isEligibleJudge(judge: string, families: ReadonlySet<ModelFamily>, poli
 
 /**
  * Resolves the default strictly non-Google cross-family judge for one or more subjects in a call:
- * 1. Seats the first eligible primary production judge (`claude-opus-5-5`, `gpt-6.3-astra`, or
- *    the policy's active primary Anthropic/OpenAI judge such as `gpt-6.2-astra` when a supplied
- *    historical policy predates 6.3 — preserving the single OpenAI seat without shifting to Grok).
+ * 1. Seats the first eligible primary production judge (`claude-opus-5-6`, `gpt-6.3-astra`, or
+ *    the policy's active primary Anthropic/OpenAI judge such as `claude-opus-5-5` or
+ *    `gpt-6.2-astra` when a supplied historical policy predates them, without shifting to Grok).
  * 2. When a single call mixes both Anthropic and OpenAI subjects, explicitly falls back to the
  *    documented third-family pool (`x-ai/grok-4.7` first, then `meta/muse-spark-1.3`, then
  *    `deepseek/deepseek-v4-pro`), keeping zero self-family votes and zero Google judges.
@@ -458,7 +459,7 @@ export function validateJudgeAssignment(
       return {
         ok: false,
         code: "E_JUDGE_POLICY",
-        message: "self-family judging is forbidden: judge " + canonical + " (" + jFamily + ") shares family with subject " + canonicalModelId(s, "subject"),
+        message: "self-family judging is forbidden: judge " + canonical + " (" + jFamily + ") shares family with subject " + canonicalModelId(s, "subject", policy),
         fix: rec ? "Pass --judge-model " + rec + " (or split subjects by provider family)." : "Split subjects into separate calls so every judge is cross-family.",
       };
     }
@@ -482,11 +483,14 @@ export function calibrationJudgesFor(
   const seenFamilies = new Set<ModelFamily>();
   const out: string[] = [];
 
-  // Prefer active 6.3 for the single OpenAI seat, falling back to policy's active
-  // OpenAI judge (e.g. gpt-6.2-astra) when a supplied historical policy lacks 6.3.
+  // Prefer the newest Opus and Astra for the single Anthropic and OpenAI seats, falling back to
+  // claude-opus-5-5 and the policy's active OpenAI judge (e.g. gpt-6.2-astra) when a supplied
+  // historical policy lacks them.
   // seenFamilies guarantees strictly one vote per provider family.
   const pool = [
-    ...CALIBRATION_JUDGE_POOL.slice(0, 2),
+    "claude-opus-5-6",
+    "claude-opus-5-5",
+    "gpt-6.3-astra",
     ...Object.values(policy.defaults?.judge ?? {})
       .map((id) => canonicalJudgeModelId(id, policy))
       .filter((id) => modelFamily(id) === "openai"),
@@ -511,7 +515,7 @@ export function requiredProviderKeys(
 ): string[] {
   const policy = options.policy ?? readGskillsPolicy().policy;
   const all = [
-    ...models.map((m) => canonicalModelId(m, "subject")),
+    ...models.map((m) => canonicalModelId(m, "subject", policy)),
     ...(options.judgeModel ? [canonicalJudgeModelId(options.judgeModel, policy)] : []),
     ...(options.includeUsersim ? [canonicalModelId(policy.defaults.usersim)] : []),
   ];

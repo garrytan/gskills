@@ -318,8 +318,8 @@ describeAge('authoring with stand-in providers', () => {
       expect(sealedVisits.has('family-' + Math.floor(Number(/Visit (\d+)/.exec(d.task.prompt)[1]) / 2))).toBe(false);
     }
     const seal = readLog(c.root).find((l) => l.kind === 'SEAL');
-    expect(seal.sends['openai/gpt-6.2-sol'][seal.cases[0]]).toBe(1);
-    expect(seal.sends['anthropic/claude-opus-5-5'][seal.cases[0]]).toBe(1);
+    expect(seal.sends['openai/gpt-6.3-astra'][seal.cases[0]]).toBe(1);
+    expect(seal.sends['anthropic/claude-opus-5-6'][seal.cases[0]]).toBe(1);
     const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'sealed.manifest.json'), 'utf8'));
     expect(manifest.case_ids).toEqual([...seal.cases].sort());
     expect(manifest.digest).toBe(seal.digest);

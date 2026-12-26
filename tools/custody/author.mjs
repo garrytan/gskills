@@ -18,9 +18,9 @@ import { send } from './providers.mjs';
 import { checkRunnerDir, dockerEnv, runnerImages } from './run.mjs';
 import { DECLARATION, loadScriptInput, runScriptCheck, sampleCase, SCRIPT_SHARE, writerNote } from './script-input.mjs';
 
-export const AUTHOR_MODEL = 'openai/gpt-6.2-sol';
-export const CHECK_MODEL = 'anthropic/claude-opus-5-5';
-// Opus 5.5 always thinks before it answers, and its thinking counts against
+export const AUTHOR_MODEL = 'openai/gpt-6.3-astra';
+export const CHECK_MODEL = 'anthropic/claude-opus-5-6';
+// Opus 5.6 always thinks before it answers, and its thinking counts against
 // max_tokens, so the check's budget covers the thinking as well as the verdict.
 const CHECK_TOKENS = 8000;
 // The writer's reply grows with the jobs it is asked for: room for its
@@ -28,7 +28,7 @@ const CHECK_TOKENS = 8000;
 const writeTokens = (jobs) => 8000 + 1500 * jobs;
 // The most jobs one writer call asks for. A non-streaming reply for 50 jobs
 // can take over five minutes, so each call stays well under the provider
-// client's timeout, and its token budget well under GPT-6.2 Sol's 128,000.
+// client's timeout, and its token budget well under GPT-6.3 Astra's 128,000.
 export const WRITE_BATCH = 25;
 // The most candidates one set or top-up asks for.
 const MAX_CANDIDATES = 150;

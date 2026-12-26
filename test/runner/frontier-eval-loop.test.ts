@@ -3638,7 +3638,10 @@ describe("hardening regressions: calls decoding, override isolation, journal rec
 
     const subjGuard = resolveReasoningModelGuards("astra", { role: "subject", timeoutMs: 300_000 });
     expect(subjGuard.ok).toBe(true);
-    if (subjGuard.ok) expect(subjGuard.model).toBe("gpt-6.2-astra");
+    if (subjGuard.ok) expect(subjGuard.model).toBe("gpt-6.3-astra");
+
+    const opusGuard = resolveReasoningModelGuards("claude-opus-5-6", { role: "subject" });
+    expect(opusGuard).toMatchObject({ ok: true, is_reasoning: true });
 
     const judgeGuard = resolveReasoningModelGuards("astra", { role: "judge", timeoutMs: 300_000 });
     expect(judgeGuard.ok).toBe(true);

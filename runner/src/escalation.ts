@@ -32,7 +32,7 @@ const STATE_SET: ReadonlySet<string> = new Set(TRIAL_OUTCOME_STATES);
 export const isTrialOutcomeState = (v: unknown): v is TrialOutcomeState => typeof v === "string" && STATE_SET.has(v);
 export const isScoredOutcome = (v: TrialOutcomeState | null | undefined): v is ScoredOutcomeState => v === "pass" || v === "fail";
 
-/** Hard escalation cap for Tier 2 heavyweights (claude-fable-5-2, gpt-6.2-astra). */
+/** Hard escalation cap for Tier 2 heavyweights (claude-fable-5-2, gpt-6.3-astra). */
 export const MAX_TIER2_ESCALATIONS = 38;
 export const DEFAULT_BASELINE_CEILING = 0.75;
 export const DEFAULT_SPREAD_FLOOR_PTS = 15;

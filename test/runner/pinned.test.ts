@@ -24,8 +24,8 @@ if (!ready && process.env.GSKILLS_EVAL_REQUIRE_RUNNER === "1") throw new Error("
 const tasksRoot = join(HERE, "proof", "tasks");
 
 describe.skipIf(!ready)("with the pinned runner", () => {
-  test("runner/pin.json pins gstack-evals at commit e49918bf1b3f with zero pin drift", () => {
-    expect(PIN.commit).toBe("e49918bf1b3ff08bccc040a51004d232c5e0c092");
+  test("runner/pin.json pins gstack-evals at commit a26d96d0cfc4 with zero pin drift", () => {
+    expect(PIN.commit).toBe("a26d96d0cfc4d36f3ab978f842ee279b99dd08a6");
     expect(pinProblems(dir)).toEqual([]);
   });
 
@@ -43,18 +43,23 @@ describe.skipIf(!ready)("with the pinned runner", () => {
     expect(policy.models["claude-fable-5-2"]?.smoke_only).toBeUndefined();
     expect(policy.defaults.judge).toEqual({
       anthropic: "gpt-6.3-astra",
-      openai: "claude-opus-5-5",
-      openrouter: "claude-opus-5-5",
+      openai: "claude-opus-5-6",
+      openrouter: "claude-opus-5-6",
     });
     expect(policy.defaults.adjudicator).toEqual({
       anthropic: "gpt-6.3-astra",
-      openai: "claude-opus-5-5",
+      openai: "claude-opus-5-6",
       openrouter: "gpt-6.3-astra",
     });
 
     expect(modelProblem(loaded, "gpt-6.3-astra", "judge", { smoke: false })).toBeNull();
     expect(modelProblem(loaded, "gpt-6.3-astra", "adjudicator", { smoke: false })).toBeNull();
-    expect(modelProblem(loaded, "gpt-6.3-astra", "subject", { smoke: false })).toBeTruthy();
+    expect(modelProblem(loaded, "gpt-6.3-astra", "subject", { smoke: false })).toBeNull();
+    for (const role of ["subject", "judge", "adjudicator"]) {
+      expect(modelProblem(loaded, "claude-opus-5-6", role, { smoke: false })).toBeNull();
+      expect(modelProblem(loaded, "claude-opus-5-5", role, { smoke: false })).toBeNull();
+    }
+    expect(routable("anthropic", "claude-opus-5-6")).toBe(true);
     expect(modelProblem(loaded, "gpt-6.2-astra", "judge", { smoke: false })).toBeNull();
     expect(modelProblem(loaded, "gpt-6.2-astra", "adjudicator", { smoke: false })).toBeNull();
     expect(routable("openai", "gpt-6.3-astra")).toBe(true);
@@ -75,6 +80,7 @@ describe.skipIf(!ready)("with the pinned runner", () => {
 
   test("live pricing table matches the pinned runner's chatPrice rates for active subjects and judges", async () => {
     const { chatPrice } = await import(join(dir, "src/runner/pricing/prices.ts"));
+    expect(RUNNER_MODEL_PRICING["claude-opus-5-6"]).toBeDefined();
     expect(RUNNER_MODEL_PRICING["gpt-6.3-astra"]).toBeDefined();
     expect(RUNNER_MODEL_PRICING["gpt-6.2-astra"]).toBeDefined();
     for (const row of Object.values(RUNNER_MODEL_PRICING)) {

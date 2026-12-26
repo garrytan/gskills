@@ -14,11 +14,12 @@ export const PROVIDERS = {
 
 // sealed: may receive a sealed body. roles: what it may do with one.
 export const MODELS = {
+  'anthropic/claude-opus-5-6': { provider: 'anthropic', lab: 'anthropic', api: 'claude-opus-5-6', sealed: true, roles: ['subject', 'check', 'judge'] },
   'anthropic/claude-opus-5-5': { provider: 'anthropic', lab: 'anthropic', api: 'claude-opus-5-5', sealed: true, roles: ['subject', 'check', 'judge'] },
   'anthropic/claude-fable-5-2': { provider: 'anthropic', lab: 'anthropic', api: 'claude-fable-5-2', sealed: true, roles: ['confirmation'] },
   'openai/gpt-6.2-sol': { provider: 'openai', lab: 'openai', api: 'gpt-6.2-sol', sealed: true, roles: ['subject', 'author'] },
   'openai/gpt-6.2-astra': { provider: 'openai', lab: 'openai', api: 'gpt-6.2-astra', sealed: true, roles: ['judge'] },
-  'openai/gpt-6.3-astra': { provider: 'openai', lab: 'openai', api: 'gpt-6.3-astra', sealed: true, roles: ['judge'] },
+  'openai/gpt-6.3-astra': { provider: 'openai', lab: 'openai', api: 'gpt-6.3-astra', sealed: true, roles: ['author', 'judge'] },
   'google/gemini-4-neon': { provider: 'openrouter', lab: 'google', api: 'google/gemini-4-neon', sealed: true, roles: ['subject'], vertexOnly: true },
   'particle/particle-1': { provider: 'particle', lab: 'particle', api: 'particle-1', sealed: false, roles: ['subject'] },
 };

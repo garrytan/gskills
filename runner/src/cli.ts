@@ -358,7 +358,7 @@ export function normalizeRunnerModelFlags(
         const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
         for (const p of parts) {
           if (isRetiredModel(p)) {
-            return { ok: false, code: "E_MODEL_POLICY", message: p + " is retired and forbidden across all gskills evals", fix: "Use active Tier 1/Tier 2 models (claude-opus-5-5, google/gemini-4-carbon, google/gemini-4-neon, particle-ai/particle-1, claude-fable-5-2, gpt-6.2-astra)." };
+            return { ok: false, code: "E_MODEL_POLICY", message: p + " is retired and forbidden across all gskills evals", fix: "Use active Tier 1/Tier 2 models (claude-opus-5-6, google/gemini-4-carbon, google/gemini-4-neon, particle-ai/particle-1, claude-fable-5-2, gpt-6.3-astra)." };
           }
         }
         const resolvedSubjects = resolveSubjectModels({ models: parts }, activePolicy);

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import fs from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
+import { AUTHOR_MODEL, CHECK_MODEL } from '../../tools/custody/author.mjs';
 import { checkModel, checkProviderPin, checkRequest, egressHosts, modelFamily, MODELS, providerKeys, REQUEST_TIMEOUT_MS, send } from '../../tools/custody/providers.mjs';
 import { runnerModel } from '../../tools/custody/bridge.mjs';
 import { REPO } from './helpers.mjs';
@@ -40,10 +41,13 @@ test('google/gemini-4-neon is accepted as a sealed subject only; all other Googl
   expect(modelFamily('openai/gpt-6.2-astra')).toBe('openai');
 });
 
-test('openai/gpt-6.3-astra is accepted as a sealed judge alongside historical openai/gpt-6.2-astra replay', async () => {
-  expect(checkModel('openai/gpt-6.3-astra', { role: 'judge', sealed: true })).toMatchObject({ provider: 'openai', lab: 'openai', api: 'gpt-6.3-astra', sealed: true, roles: ['judge'] });
+test('openai/gpt-6.3-astra is accepted as a sealed writer and judge alongside historical openai/gpt-6.2-astra replay', async () => {
+  expect(checkModel('openai/gpt-6.3-astra', { role: 'judge', sealed: true })).toMatchObject({ provider: 'openai', lab: 'openai', api: 'gpt-6.3-astra', sealed: true, roles: ['author', 'judge'] });
+  expect(checkModel(AUTHOR_MODEL, { role: 'author', sealed: true }).api).toBe('gpt-6.3-astra');
+  expect(checkModel(CHECK_MODEL, { role: 'check', sealed: true }).api).toBe('claude-opus-5-6');
+  expect(modelFamily(AUTHOR_MODEL)).not.toBe(modelFamily(CHECK_MODEL));
   expect(checkModel('openai/gpt-6.2-astra', { role: 'judge', sealed: true })).toMatchObject({ provider: 'openai', lab: 'openai', api: 'gpt-6.2-astra', sealed: true, roles: ['judge'] });
-  for (const role of ['subject', 'author', 'check', 'confirmation']) {
+  for (const role of ['subject', 'check', 'confirmation']) {
     expect(await code(() => checkModel('openai/gpt-6.3-astra', { role, sealed: true }))).toBe('ROLE_NOT_ALLOWED');
   }
   const url = 'https://api.openai.com/v1/responses';
