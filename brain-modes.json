@@ -652,6 +652,9 @@
         "reason": "requires host gbrain import, sync, and transcripts"
       }
     },
+    "cost-audit": {
+      "brain_mode": "none"
+    },
     "cron-doctor": {
       "brain_mode": "none"
     },
