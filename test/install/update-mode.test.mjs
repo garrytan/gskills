@@ -9,17 +9,18 @@ setDefaultTimeout(600_000);
 
 const LINES = (home) => 'gskills 1.1.0 is out (you have 1.0.0).\nInstall it: ' + home('sync') + '    Always do this: ' + home('updates auto') + '    Stop telling me: ' + home('updates off');
 
-function release(root, tag, fixture) {
+function release(root, tag, fixture, edit) {
   const r = publish(root, tag, fixture, { edit: (dir) => {
     fs.writeFileSync(path.join(dir, 'sets.json'), JSON.stringify({ schema_version: 1, sets: { default: { description: 'Default skills.', skills: [] } } }) + '\n');
     fs.appendFileSync(path.join(dir, 'lib', 'install', 'util.mjs'), '\n// ' + tag + '\n');
+    edit?.(dir);
   } });
   git(r.origin, 'tag', '-f', 'stable', tag + '^{}');
   return r;
 }
 
 // A home whose crontab is a file, and where nothing runs in CI mode.
-function home(name) {
+function home(name, edit) {
   const root = testDir(name);
   const bin = path.join(root, 'cron-bin');
   const crontab = path.join(root, 'crontab.txt');
@@ -30,7 +31,7 @@ function home(name) {
   const linked = makeLinkedEnv(root, { GSKILLS_AUTO_UPDATE: '', CI: '' });
   const env = { ...linked, PATH: bin + ':' + makeFakeGbrainShim(root) + ':' + linked.PATH };
   const paths = gskillsPaths(env);
-  const v1 = release(root, 'v1.0.0', 'skills-v1');
+  const v1 = release(root, 'v1.0.0', 'skills-v1', edit);
   const src = makeSource(root, 'skills-v1', { name: 'runner' });
   const args = ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'claude-code,codex'];
   const put = (extra = [], e = env) => { const r = install(src, [...args, ...extra], e); expect(r.status, r.out).toBe(0); return r; };
@@ -236,8 +237,8 @@ describe('what an older gskills left', () => {
 describe('a version that was called back', () => {
   // An install of v1.1.0 with an edit, a skill of the user's own and one turned
   // off, after v1.1.0 was called back and stable points at v1.0.0 again.
-  function calledBack(name, { mode = 'notify', args = [], stable = 'v1.0.0' } = {}) {
-    const h = home(name);
+  function calledBack(name, { mode = 'notify', args = [], stable = 'v1.0.0', older } = {}) {
+    const h = home(name, older);
     const { env, paths } = h;
     const v2 = release(h.root, 'v1.1.0', 'skills-v2');
     h.put(['--release', 'v1.1.0', ...args]);
@@ -330,8 +331,13 @@ describe('a version that was called back', () => {
     expect(snapshot(h.paths.skills)).toEqual(before);
   });
 
-  test.each([['runtime', 'touch'], ['skills', 'touch'], ['receipt', 'touch']])('going back, killed in %s (at %s), is finished by gskills sync', (step, at) => {
-    const h = calledBack('withdrawn-killed-' + step);
+  // A gskills from before versions could be called back.
+  const unaware = (dir) => {
+    const file = path.join(dir, 'lib', 'install', 'release.mjs');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace("'withdrawn/'", "'unknown/'"));
+  };
+  test.each([['runtime', 'touch', false], ['skills', 'touch', false], ['receipt', 'touch', false], ['skills', 'touch', true], ['receipt', 'touch', true]])('going back, killed in %s (at %s, to a gskills that cannot call back: %p), is finished by gskills sync', (step, at, old) => {
+    const h = calledBack('withdrawn-killed-' + step, { older: old ? unaware : undefined });
     const killed = gskills(['sync'], { ...h.env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: at });
     expect(readJson(h.paths.unfinished).step, killed.out).toBe(step);
     const again = gskills(['sync'], h.env);
