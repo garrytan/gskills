@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- You can now send gskills usage counts, so we can fix what breaks. They are off unless you turn them on, and an update never turns them on. `gskills telemetry anonymous` sends at most once a day whether installs, updates and checks worked, which of gskills' own skills were used, your gskills version and your kind of system, without your name or any ID. `gskills telemetry show` prints exactly what is sent, and `gskills telemetry off` stops it. [Usage counts](docs/telemetry.md) lists every field.
+- gskills can now count how it is used, so we can fix what breaks. A first install outside Europe starts with them on and tells you, and nothing goes out before the next day. In Europe it asks, and no answer means no. If you already have gskills, nothing changes: they stay off, also when you update or install again. They say, at most once a day, whether installs, updates and checks worked, which of gskills' own skills were used, your gskills version and your kind of system, without your name or any ID. `gskills telemetry show` prints exactly what is sent, and `gskills telemetry off` stops it. [Usage counts](docs/telemetry.md) lists every field.
 
 ## 1.2.0 (2026-12-26)
 
