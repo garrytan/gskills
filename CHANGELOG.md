@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skills copied from GBrain now have the text of GBrain 0.60.889.0. They no longer hold your text back from the models you set up. They ask before sending audio to a service you haven't set up, before a bulk import into a brain other people can read, and before putting a webhook live. You can stay on GBrain 0.60.849.0; the few optional commands in the new text that need a newer GBrain are simply not there.
+
 - You now choose how gskills updates with one command: `gskills updates notify` tells you once when a new version is out and installs nothing, `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them. A new install starts with notify and no longer adds a background job. The notice comes at the start of a session, after a `gskills` command, or in your OpenClaw chat, and names the three commands. gskills looks at most once a day, in the background.
 
 - An existing install keeps what it did, and says so once: a working schedule stays automatic, check-only becomes notify, and updates that were off, or a schedule you removed, stay off. The older flags, settings and variables that turn updates off keep working.

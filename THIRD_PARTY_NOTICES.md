@@ -7,7 +7,7 @@ host media encoder for its feature lists and does not bundle any encoder binary.
 
 ## GBrain
 
-These folders and files are copied unchanged from GBrain (https://github.com/garrytan/gbrain), release v0.60.849.0, and are covered by GBrain's licence below:
+These folders and files are copied unchanged from GBrain (https://github.com/garrytan/gbrain) and are covered by GBrain's licence below:
 
 - `skills/academic-verify/`
 - `skills/article-enrichment/`
@@ -40,7 +40,7 @@ These folders and files are copied unchanged from GBrain (https://github.com/gar
 - `skills/conventions/test-before-bulk.md`
 - `skills/conventions/untrusted-content.md`
 
-The release each copy comes from is named in [gskills.json](gskills.json), and the coverage check (`coverage/identity.ts`) confirms that each listed folder and file matches GBrain's copy byte for byte.
+The release the copies come from is named in [gskills.json](gskills.json) (`requires.gbrain.copies_tag`). It can be newer than the oldest GBrain release gskills supports. The coverage check (`coverage/identity.ts`) confirms that each listed folder and file matches GBrain's copy byte for byte.
 
 `skills/book-mirror/` was adapted from GBrain release v0.60.781.0 and is maintained in gskills (`maintained_in: "gskills"` in `coverage/gbrain-skills.json`), covered by GBrain's MIT licence below.
 

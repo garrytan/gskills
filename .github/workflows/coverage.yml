@@ -1,11 +1,12 @@
 name: GBrain coverage
 
 # Checks gskills against GBrain without secrets: every GBrain skill name is
-# mapped (keep or move), GBrain-origin skills are byte-identical to the floor
-# release, archived bench results are unchanged and add up, and the resolver
-# bench's own tests pass. The bench scores are only reported (bench/PREREG.md,
-# Amendment 250). The floor tag and GBrain's stable tag are required; the newest
-# GBrain (master) is advisory. The full resolver bench does not run here.
+# mapped (keep or move), GBrain-origin skills are byte-identical to the release
+# they were copied from (copies_tag in gskills.json), archived bench results are
+# unchanged and add up, and the resolver bench's own tests pass. The bench scores
+# are only reported (bench/PREREG.md, Amendment 250). The floor tag and GBrain's
+# stable tag are required; the newest GBrain (master) is advisory. The full
+# resolver bench does not run here.
 
 on:
   pull_request:
@@ -44,7 +45,6 @@ jobs:
             advisory: true
     env:
       GBRAIN_REF: ${{ matrix.ref }}
-      FLOOR_TAG: v0.60.849.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +61,6 @@ jobs:
           for attempt in 1 2 3; do
             rm -rf "$RUNNER_TEMP/gbrain"
             if git clone --quiet --depth 1 --branch "$GBRAIN_REF" https://github.com/garrytan/gbrain.git "$RUNNER_TEMP/gbrain" &&
-              git -C "$RUNNER_TEMP/gbrain" fetch --quiet --depth 1 origin "refs/tags/$FLOOR_TAG:refs/tags/$FLOOR_TAG" &&
               (cd "$RUNNER_TEMP/gbrain" && bun install --frozen-lockfile); then
               break
             fi
@@ -82,9 +81,17 @@ jobs:
       - name: Every GBrain skill is mapped
         run: bun coverage/check.ts --gbrain-root "$GBRAIN_ROOT"
 
-      - name: GBrain-origin skills match the floor release
+      - name: GBrain-origin skills match the release they were copied from
         if: matrix.floor
-        run: bun coverage/identity.ts --gbrain-root "$GBRAIN_ROOT" --tag "$FLOOR_TAG" --ignore-dir evals
+        run: |
+          copies_tag="$(node -p 'require("./gskills.json").requires.gbrain.copies_tag')"
+          for attempt in 1 2 3; do
+            rm -rf "$RUNNER_TEMP/gbrain-copies"
+            git clone --quiet --depth 1 --branch "$copies_tag" https://github.com/garrytan/gbrain.git "$RUNNER_TEMP/gbrain-copies" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
+          bun coverage/identity.ts --gbrain-root "$RUNNER_TEMP/gbrain-copies" --tag "$copies_tag" --ignore-dir evals
 
       - name: GBrain-origin skills match this release (drift report)
         if: ${{ !matrix.floor }}

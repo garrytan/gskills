@@ -3,9 +3,10 @@
   "version": "1.0.0",
   "requires": {
     "gbrain": {
-      "floor": "The first stable GBrain release whose skills match the copies gskills carries.",
+      "floor": "The oldest GBrain release gskills supports. The skills copied from GBrain come from the release in copies_tag, which can be newer.",
       "version": "0.60.849.0",
       "tag": "v0.60.849.0",
+      "copies_tag": "v0.60.889.0",
       "channel": "stable",
       "includes": [
         "https://github.com/garrytan/gbrain/pull/10008",
