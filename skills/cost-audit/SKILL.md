@@ -12,7 +12,8 @@ triggers:
   - "which runs did nothing and still cost money"
   - "what are my scheduled jobs setting me back"
   - "did any of the scheduled runs do nothing"
-  - "are my automations worth the money"
+  - "how much money do my cron jobs burn"
+  - "what am I paying for my nightly runs"
 tools:
   - exec
   - read

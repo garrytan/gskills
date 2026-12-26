@@ -4,7 +4,7 @@
 {"intent":"which scheduled runs did nothing and still cost money?","expected_skill":"cost-audit"}
 {"intent":"what am I spending on my agent's jobs, and which job costs the most?","expected_skill":"cost-audit"}
 {"intent":"hey, what are my scheduled jobs setting me back, and did any of the runs just do nothing?","expected_skill":"cost-audit"}
-{"intent":"are my automations worth the money they burn?","expected_skill":"cost-audit"}
+{"intent":"how much money do my automations burn every night?","expected_skill":"cost-audit"}
 {"intent":"which cron jobs are broken","expected_skill":"cron-doctor"}
 {"intent":"make this cron job cheaper","expected_skill":"cron-script-first"}
 {"intent":"what does a ticket to the science museum cost?","expected_skill":null}

@@ -1567,6 +1567,8 @@ test('Round-3 review regressions: physical trigger preservation, required etymol
   // 1. Required noun on origin/spelling-of avoids false abstention on ordinary engineering tasks
   assert.equal(hasNonActionFraming('Trace the origin of the login bug and write a postmortem.'), false);
   assert.equal(hasNonActionFraming('Check the spelling of the product names in the deck and update the slides'), false);
+  for (const q of ['did any of the scheduled runs just do nothing?', 'which of my jobs do nothing?', 'do any of my cron jobs do nothing?', 'list the runs that do nothing']) assert.equal(hasNonActionFraming(q), false, q);
+  for (const q of ['Do nothing yet, just read the audit doc', 'please do nothing for now', 'Did you see it? Do nothing.', 'if it fails, do nothing']) assert.equal(hasNonActionFraming(q), true, q);
   assert.equal(hasNonActionFraming('What is the etymology of the word benchmark?'), true);
   assert.equal(hasNonActionFraming('Tell me the origin of the phrase bite the bullet.'), true);
 
