@@ -1,16 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-26)
 
-- Skills copied from GBrain now have the text of GBrain 0.60.889.0. They no longer hold your text back from the models you set up. They ask before sending audio to a service you haven't set up, before a bulk import into a brain other people can read, and before putting a webhook live. You can stay on GBrain 0.60.849.0; the few optional commands in the new text that need a newer GBrain are simply not there.
-
-- You now choose how gskills updates with one command: `gskills updates notify` tells you once when a new version is out and installs nothing, `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them. A new install starts with notify and no longer adds a background job. The notice comes at the start of a session, after a `gskills` command, or in your OpenClaw chat, and names the three commands. gskills looks at most once a day, in the background.
+- New installs now ask before they update. A new install tells you once when a new version is out, installs nothing by itself, and no longer adds a background job. You choose how gskills updates with one command: `gskills updates notify` is this new default, `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them. The notice comes at the start of a session, after a `gskills` command, or in your OpenClaw chat, and names the three commands. gskills looks at most once a day, in the background.
 
 - An existing install keeps what it did, and says so once: a working schedule stays automatic, check-only becomes notify, and updates that were off, or a schedule you removed, stay off. The older flags, settings and variables that turn updates off keep working.
 
 - A bad version can now be called back. gskills never installs a version that was called back. If you have it, automatic updates go back to the current version without the 24-hour wait, notify tells you once, and a pinned install is only told. Your edited skills, your own skills and the skills you turned off stay as they are.
 
 - `gskills updates --json` also prints `update_status`: the version you have, the one on offer, the command that installs it, your choice, and what holds an update back. The `main` channel is now also called `latest`.
+
+- Skills copied from GBrain now have the text of GBrain 0.60.889.0. They no longer hold your text back from the models you set up. They ask before sending audio to a service you haven't set up, before a bulk import into a brain other people can read, and before putting a webhook live. You can stay on GBrain 0.60.849.0; the few optional commands in the new text that need a newer GBrain are simply not there.
 
 - `gskills sync` no longer lists an edit you made to a skill as not saved, and no longer exits with 6 for it, when it is saved in your history. An edit that isn't saved is listed as before. If an earlier sync left a saved edit on the list, the next sync takes it off.
 
