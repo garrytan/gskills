@@ -36,12 +36,12 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
   test("runner/policy.json seats the exact 2-tier 6-model + particle-1 roster with zero gpt-6.2-sol", () => {
     const { policy } = readGskillsPolicy(join(HERE, "policy.json"));
     expect(TIER1_MODELS).toEqual([
-      "claude-opus-5-5",
+      "claude-opus-5-6",
       "google/gemini-4-carbon",
       "google/gemini-4-neon",
       "particle-ai/particle-1",
     ]);
-    expect(TIER2_MODELS).toEqual(["claude-fable-5-2", "gpt-6.2-astra"]);
+    expect(TIER2_MODELS).toEqual(["claude-fable-5-2", "gpt-6.3-astra"]);
     expect(ALL_SUBJECT_MODELS).toEqual([...TIER1_MODELS, ...TIER2_MODELS]);
 
     for (const id of ALL_SUBJECT_MODELS) {
@@ -49,16 +49,17 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
       expect(policy.models[id]?.refused_because).toBeUndefined();
     }
     expect(policy.models["claude-fable-5-2"]?.smoke_only).toBeUndefined();
-    expect(policy.models["gpt-6.3-astra"]).toEqual({ provider: "openai", roles: ["judge", "adjudicator"] });
+    expect(policy.models["claude-opus-5-6"]).toEqual({ provider: "anthropic", roles: ["subject", "judge", "adjudicator"] });
+    expect(policy.models["gpt-6.3-astra"]).toEqual({ provider: "openai", roles: ["subject", "judge", "adjudicator"] });
     expect(policy.models["gpt-6.2-astra"]).toEqual({ provider: "openai", roles: ["subject", "judge", "adjudicator"] });
     expect(policy.defaults.judge).toEqual({
       anthropic: "gpt-6.3-astra",
-      openai: "claude-opus-5-5",
-      openrouter: "claude-opus-5-5",
+      openai: "claude-opus-5-6",
+      openrouter: "claude-opus-5-6",
     });
     expect(policy.defaults.adjudicator).toEqual({
       anthropic: "gpt-6.3-astra",
-      openai: "claude-opus-5-5",
+      openai: "claude-opus-5-6",
       openrouter: "gpt-6.3-astra",
     });
     expect(policy.models["gpt-6.2-sol"]?.refused_because).toBeTruthy();
@@ -101,9 +102,11 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
   });
 
   test("production judges are strictly non-Google and cross-family; calibration prefers Grok + Muse Spark ahead of DeepSeek", () => {
-    expect(PRODUCTION_JUDGES).toEqual(["claude-opus-5-5", "gpt-6.3-astra"]);
-    expect(CALIBRATION_JUDGE_POOL).toEqual(["claude-opus-5-5", "gpt-6.3-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]);
+    expect(PRODUCTION_JUDGES).toEqual(["claude-opus-5-6", "gpt-6.3-astra"]);
+    expect(CALIBRATION_JUDGE_POOL).toEqual(["claude-opus-5-6", "gpt-6.3-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]);
     expect(canonicalModelId("xai/grok-4.7")).toBe("x-ai/grok-4.7");
+    for (const id of ["opus", "opus-5-6", "anthropic/claude-opus-5-6", "anthropic:claude-opus-5-6"]) expect(canonicalModelId(id)).toBe("claude-opus-5-6");
+    expect(canonicalModelId("anthropic/claude-opus-5-5")).toBe("claude-opus-5-5");
     expect(canonicalModelId("astra")).toBe("gpt-6.3-astra");
     expect(canonicalModelId("openai/gpt-6.3-astra")).toBe("gpt-6.3-astra");
     expect(canonicalModelId("openai:gpt-6.3-astra")).toBe("gpt-6.3-astra");
@@ -111,10 +114,7 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     expect(canonicalModelId("openai:gpt-6.2-astra")).toBe("gpt-6.2-astra");
     expect(modelFamily("gpt-6.3-astra")).toBe("openai");
 
-    // gpt-6.3-astra is active as judge/adjudicator only; Tier 2 subjects stay unchanged.
-    const astra63Subject = resolveSubjectModels({ models: "gpt-6.3-astra" });
-    expect(astra63Subject.ok).toBe(false);
-    if (!astra63Subject.ok) expect(astra63Subject.code).toBe("E_MODEL_POLICY");
+    expect(resolveSubjectModels({ models: "opus,gpt-6.3-astra" })).toEqual({ ok: true, models: ["claude-opus-5-6", "gpt-6.3-astra"] });
 
     for (const gJudge of ["google/gemini-4-carbon", "google/gemini-4-neon"]) {
       const check = validateJudgeAssignment(["claude-opus-5-5"], gJudge);
@@ -152,12 +152,14 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
       ok: true,
       judge: "gpt-6.2-astra",
     });
-    expect(defaultProductionJudgeFor(["google/gemini-4-carbon"])).toBe("claude-opus-5-5");
+    expect(defaultProductionJudgeFor(["google/gemini-4-carbon"])).toBe("claude-opus-5-6");
+    expect(defaultProductionJudgeFor(["claude-opus-5-6"])).toBe("gpt-6.3-astra");
+    expect(defaultProductionJudgeFor(["gpt-6.3-astra"])).toBe("claude-opus-5-6");
     expect(defaultProductionJudgeFor(["claude-opus-5-5"])).toBe("gpt-6.3-astra");
-    expect(defaultProductionJudgeFor(["gpt-6.2-astra"])).toBe("claude-opus-5-5");
+    expect(defaultProductionJudgeFor(["gpt-6.2-astra"])).toBe("claude-opus-5-6");
 
     const forCarbon = calibrationJudgesFor("google/gemini-4-carbon");
-    expect(forCarbon).toEqual(["claude-opus-5-5", "gpt-6.3-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3"]);
+    expect(forCarbon).toEqual(["claude-opus-5-6", "gpt-6.3-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3"]);
     expect(forCarbon.every((m) => modelFamily(m) !== "google")).toBe(true);
 
     const forOpus = calibrationJudgesFor("claude-opus-5-5");
@@ -171,6 +173,7 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     expect(priceForModel("particle-ai/particle-1")).toMatchObject({ input: 0.07, output: 0.5, cache_read: 0.03, verified_on: "2026-12-08" });
     expect(priceForModel("google/gemini-4-carbon")).toMatchObject({ input: 4.0, output: 20.0, cache_read: 0.2 });
     expect(priceForModel("google/gemini-4-neon")).toMatchObject({ input: 3.0, output: 15.0, cache_read: 0.15 });
+    expect(priceForModel("anthropic/claude-opus-5-6")).toMatchObject({ price_id: "anthropic:claude-opus-5-6", input: 4.0, output: 20.0, cache_read: 0.2 });
     expect(priceForModel("gpt-6.3-astra")).toMatchObject({ price_id: "openai:gpt-6.3-astra", input: 8.0, output: 40.0, cache_read: 0.4, verified_on: "2026-12-11" });
     expect(priceForModel("openai/gpt-6.3-astra")).toEqual(RUNNER_MODEL_PRICING["gpt-6.3-astra"]);
     expect(priceForModel("openai:gpt-6.3-astra")).toEqual(RUNNER_MODEL_PRICING["gpt-6.3-astra"]);
@@ -221,7 +224,7 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     expect(tier1Sel).toMatchObject({ judge: "gpt-6.3-astra", tier: "production" });
 
     const googleSel = resolveDefaultProductionJudge(["google/gemini-4-carbon", "google/gemini-4-neon"]);
-    expect(googleSel).toMatchObject({ judge: "claude-opus-5-5", tier: "production" });
+    expect(googleSel).toMatchObject({ judge: "claude-opus-5-6", tier: "production" });
 
     const tier2Sel = resolveDefaultProductionJudge(TIER2_MODELS);
     expect(tier2Sel).toMatchObject({ judge: "x-ai/grok-4.7", tier: "mixed_family_fallback" });
@@ -376,10 +379,13 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     }
   });
 
-  test("legacy --policy lacking gpt-6.3-astra preserves single OpenAI judge seat and role-aware astra shorthand across CLI paths", async () => {
+  test("legacy --policy lacking gpt-6.3-astra and claude-opus-5-6 preserves single OpenAI judge seat and role-aware astra shorthand across CLI paths", async () => {
     const { policy } = readGskillsPolicy(join(HERE, "policy.json"));
     const legacyPolicy = structuredClone(policy);
     delete legacyPolicy.models["gpt-6.3-astra"];
+    delete legacyPolicy.models["claude-opus-5-6"];
+    legacyPolicy.defaults.judge.openai = legacyPolicy.defaults.judge.openrouter = "claude-opus-5-5";
+    legacyPolicy.defaults.adjudicator.openai = "claude-opus-5-5";
     legacyPolicy.defaults.judge.anthropic = "gpt-6.2-astra";
     legacyPolicy.defaults.adjudicator.anthropic = "gpt-6.2-astra";
     legacyPolicy.defaults.adjudicator.openrouter = "gpt-6.2-astra";
@@ -397,6 +403,15 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     expect(resolveDefaultProductionJudge(["claude-opus-5-5", "claude-fable-5-2"], { policy: legacyPolicy })).toMatchObject({ judge: "gpt-6.2-astra", tier: "production" });
     expect(resolveDefaultProductionJudge(["claude-opus-5-5", "claude-fable-5-2"], { policy: legacyNoOpenRouter })).toMatchObject({ judge: "gpt-6.2-astra", tier: "production" });
 
+    // A legacy policy keeps claude-opus-5-5 as judge, on panels and behind the opus shorthand.
+    for (const [pol, opus] of [[policy, "claude-opus-5-6"], [legacyPolicy, "claude-opus-5-5"]] as const) {
+      expect(resolveDefaultProductionJudge(["google/gemini-4-carbon"], { policy: pol })).toMatchObject({ judge: opus, tier: "production" });
+      expect(calibrationJudgesFor("google/gemini-4-carbon", { policy: pol })[0]).toBe(opus);
+      expect(calibrationJudgesFor("google/gemini-4-carbon", { policy: pol }).filter((j) => modelFamily(j) === "anthropic")).toEqual([opus]);
+      expect(resolveSubjectModels({ models: "opus" }, pol)).toEqual({ ok: true, models: [opus] });
+      expect(canonicalModelId("opus", "judge", pol)).toBe(opus);
+    }
+
     // Calibration panel seats exactly 4 families with one OpenAI seat (6.3 on current, 6.2 on legacy, never both).
     const currentCal = calibrationJudgesFor("claude-opus-5-5", { policy });
     const legacyCal = calibrationJudgesFor("claude-opus-5-5", { policy: legacyPolicy });
@@ -405,8 +420,8 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     expect(currentCal.filter((j) => modelFamily(j) === "openai")).toEqual(["gpt-6.3-astra"]);
     expect(legacyCal.filter((j) => modelFamily(j) === "openai")).toEqual(["gpt-6.2-astra"]);
 
-    // Role-aware astra shorthand: subject resolves to gpt-6.2-astra on both policies; judge resolves to 6.3 on current and 6.2 on legacy.
-    expect(canonicalModelId("astra", "subject", policy)).toBe("gpt-6.2-astra");
+    // Role-aware astra shorthand: subject and judge resolve to 6.3 on current and 6.2 on legacy.
+    expect(canonicalModelId("astra", "subject", policy)).toBe("gpt-6.3-astra");
     expect(canonicalModelId("astra", "subject", legacyPolicy)).toBe("gpt-6.2-astra");
     expect(canonicalModelId("astra", "judge", policy)).toBe("gpt-6.3-astra");
     expect(canonicalModelId("astra", "judge", legacyPolicy)).toBe("gpt-6.2-astra");
@@ -414,19 +429,19 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     expect(canonicalModelId("gpt-6.3-astra", "judge", policy)).toBe("gpt-6.3-astra");
     // Unary Array.prototype.map(canonicalModelId) passes (item, index, array); guard ignores non-role/array args.
     expect(["astra", "claude-opus-5-5", "gpt-6.2-astra"].map(canonicalModelId)).toEqual(["gpt-6.3-astra", "claude-opus-5-5", "gpt-6.2-astra"]);
-    // Self-family rejection message reports canonical subject id (gpt-6.2-astra), not judge-only gpt-6.3-astra.
+    // Self-family rejection message reports the canonical subject id.
     const astraSelfFam = validateJudgeAssignment(["astra"], "gpt-6.3-astra", policy);
     expect(astraSelfFam.ok).toBe(false);
     if (!astraSelfFam.ok) {
       expect(astraSelfFam.code).toBe("E_JUDGE_POLICY");
-      expect(astraSelfFam.message).toContain("subject gpt-6.2-astra");
+      expect(astraSelfFam.message).toContain("subject gpt-6.3-astra");
     }
 
-    // Subject-side astra succeeds on both current and legacy policies; explicit gpt-6.3-astra subject still fails closed.
-    expect(resolveSubjectModels({ models: "astra" }, policy)).toEqual({ ok: true, models: ["gpt-6.2-astra"] });
+    // Subject-side astra succeeds on both current and legacy policies; an explicit gpt-6.3-astra subject fails closed on legacy.
+    expect(resolveSubjectModels({ models: "astra" }, policy)).toEqual({ ok: true, models: ["gpt-6.3-astra"] });
     expect(resolveSubjectModels({ models: "astra" }, legacyPolicy)).toEqual({ ok: true, models: ["gpt-6.2-astra"] });
     for (const badSubject of ["gpt-6.3-astra", "openai/gpt-6.3-astra"]) {
-      const rejected = resolveSubjectModels({ models: badSubject }, policy);
+      const rejected = resolveSubjectModels({ models: badSubject }, legacyPolicy);
       expect(rejected.ok).toBe(false);
       if (!rejected.ok) expect(rejected.code).toBe("E_MODEL_POLICY");
     }
@@ -443,13 +458,13 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
         expect(normLegacyAnth.rest[normLegacyAnth.rest.indexOf("--judge-model") + 1]).toBe("gpt-6.2-astra");
       }
 
-      // Subject-side --model astra normalizes to gpt-6.2-astra on both policies; judge-side --judge-model astra tracks policy.
+      // Subject-side --model astra normalizes to gpt-6.3-astra on current; judge-side --judge-model astra tracks policy.
       const normSubjCur = normalizeRunnerModelFlags(["--model", "astra"]);
       expect(normSubjCur.ok).toBe(true);
       if (normSubjCur.ok) {
-        expect(normSubjCur.rest[normSubjCur.rest.indexOf("--model") + 1]).toBe("gpt-6.2-astra");
+        expect(normSubjCur.rest[normSubjCur.rest.indexOf("--model") + 1]).toBe("gpt-6.3-astra");
       }
-      expect(resolveDefaultProductionJudge(["astra"], { policy })).toMatchObject({ judge: "claude-opus-5-5", tier: "production" });
+      expect(resolveDefaultProductionJudge(["astra"], { policy })).toMatchObject({ judge: "claude-opus-5-6", tier: "production" });
       expect(resolveDefaultProductionJudge(["astra"], { policy: legacyPolicy })).toMatchObject({ judge: "claude-opus-5-5", tier: "production" });
       const normJudgeCur = normalizeRunnerModelFlags(["--model", "claude-opus-5-5", "--judge-model", "astra"]);
       expect(normJudgeCur.ok).toBe(true);
@@ -505,8 +520,8 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
       expect(currentAstraSubj.code).toBe(0);
       expect(currentAstraSubj.json).toMatchObject({
         ok: true,
-        models: ["gpt-6.2-astra"],
-        judge: "claude-opus-5-5",
+        models: ["gpt-6.3-astra"],
+        judge: "claude-opus-5-6",
         required: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
       });
 

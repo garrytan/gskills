@@ -1014,6 +1014,7 @@ const GEMINI_4_REASONING_MODELS: ReadonlySet<string> = new Set([
 const REASONING_MODEL_SET: ReadonlySet<string> = new Set([
   "google/gemini-4-carbon",
   "google/gemini-4-neon",
+  "claude-opus-5-6",
   "claude-opus-5-5",
   "claude-fable-5-2",
   "gpt-6.2-astra",

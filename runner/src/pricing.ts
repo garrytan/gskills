@@ -20,6 +20,15 @@ export interface ModelPriceRow {
 }
 
 export const RUNNER_MODEL_PRICING: Readonly<Record<string, ModelPriceRow>> = {
+  "claude-opus-5-6": {
+    model: "claude-opus-5-6",
+    price_id: "anthropic:claude-opus-5-6",
+    provider: "anthropic",
+    input: 4.0,
+    output: 20.0,
+    cache_read: 0.2,
+    verified_on: "2026-12-23",
+  },
   "claude-opus-5-5": {
     model: "claude-opus-5-5",
     price_id: "anthropic:claude-opus-5-5",
@@ -126,6 +135,7 @@ const BY_PRICE_ID: ReadonlyMap<string, ModelPriceRow> = new Map(
 );
 
 const PRICING_ALIASES: Readonly<Record<string, string>> = {
+  "anthropic/claude-opus-5-6": "claude-opus-5-6",
   "anthropic/claude-opus-5-5": "claude-opus-5-5",
   "anthropic/claude-fable-5-2": "claude-fable-5-2",
   "openai/gpt-6.2-astra": "gpt-6.2-astra",

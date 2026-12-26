@@ -75,7 +75,7 @@ Options:
   --scenario <list>                 qr-code (default), automate-workflow, negative-control, gbrain-personal-agent, or all
   --trials <n>                      Trials per (harness, scenario) in --live mode (default: 1)
   --grok-backend native|openrouter  Grok live backend (auto-selects native if XAI_API_KEY set)
-  --grok-openrouter-model <id>      OpenRouter model for Grok (default: x-ai/grok-4.20)
+  --grok-openrouter-model <id>      OpenRouter model for Grok (default: x-ai/grok-4.7)
   --codex-hook-trust bypass|default Codex hook approval mode in --live (default: bypass)
   --claude-mode default|resolver-only  Claude Code install/routing mode (default: default)
   --muse-mode default|resolver-only    Muse Code install/routing mode (default: default)
@@ -108,7 +108,7 @@ export function parseArgs(argv) {
     scenarios: ['qr-code'],
     trials: 1,
     grokBackend: null,
-    grokOpenRouterModel: 'x-ai/grok-4.20',
+    grokOpenRouterModel: 'x-ai/grok-4.7',
     codexHookTrust: 'bypass',
     claudeMode: 'default',
     museMode: 'default',
@@ -227,7 +227,7 @@ export function parseArgs(argv) {
         throw new HarnessProofError('HP_USAGE', `Invalid --model "${spec}".`, {
           expected: '<harness>=<model-id>',
           observed: spec,
-          fix: 'Pass --model claude-code=claude-opus-5-5',
+          fix: 'Pass --model claude-code=claude-opus-5-6',
         });
       }
       const hid = normalizeHarnessId(spec.slice(0, eq));
@@ -2017,7 +2017,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               stage: 'budget',
               expected: 'a model ID present in packages/core/src/util/model-pricing.ts',
               observed: probeInv.requestedModel,
-              fix: 'Pass --model hermes=<canonical-model-id> (for example anthropic:claude-opus-5-5)',
+              fix: 'Pass --model hermes=<canonical-model-id> (for example anthropic:claude-opus-5-6)',
               spend,
             },
           );

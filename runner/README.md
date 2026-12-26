@@ -95,7 +95,7 @@ If no handle can be verified, stop. There is no sweep or resume. After verified 
 ### Live behavioral runs (Layers 2–3)
 
 You need Docker, Bun 1.4.4, `ANTHROPIC_API_KEY` for Claude models, `OPENROUTER_API_KEY` for Gemini 4 Carbon, Gemini 4 Neon,
-Particle 1, and calibration judges, `OPENAI_API_KEY` for GPT-6.3 Astra, GPT-6.2 Astra, and the `gpt-6-luna` user simulator, and a ledger
+Particle 1, and calibration judges, `OPENAI_API_KEY` for GPT-6.3 Astra and the `gpt-6-luna` user simulator, and a ledger
 line item approved with `gstack-evals ledger init` (the runner's `docs/budget-ledger.md`).
 
 ```bash
@@ -103,7 +103,7 @@ line item approved with `gstack-evals ledger init` (the runner's `docs/budget-le
 ./runner/bin/gskills-eval doctor                     # the runner's doctor, the pin, runner/policy.json, the host image
 ./runner/bin/gskills-eval build --skill atom-keep-delete --host claude --arms untouched,full,told,target-absent,unmasked
 ./runner/bin/gskills-eval preflight --skill atom-keep-delete --host claude --gskills <commit> \
-  --tasks runner/proof/tasks/atom-keep-delete/tasks.json --model claude-opus-5-5 --trials 1 --spend-cap 85 --item <item>
+  --tasks runner/proof/tasks/atom-keep-delete/tasks.json --model claude-opus-5-6 --trials 1 --spend-cap 85 --item <item>
 ./runner/bin/gskills-eval skill-eval <same flags> --dry-run    # the matrix and its worst case, nothing spent
 ./runner/bin/gskills-eval skill-eval <same flags>              # the real run
 ./runner/bin/gskills-eval clean                                # delete this state folder's arms the last call did not use
@@ -121,13 +121,13 @@ every role, even under `--smoke`):
 
 | Role / Tier | Models | List price (in / out / cached per 1M tok; [verification dates](src/pricing.ts)) | Notes |
 |---|---|---|---|
-| **Tier 1 workhorses** | `claude-opus-5-5` | `$4.00 / $20.00 / $0.20` | Direct Anthropic API |
+| **Tier 1 workhorses** | `claude-opus-5-6` | `$4.00 / $20.00 / $0.20` | Direct Anthropic API |
 | **Tier 1 workhorses** | `google/gemini-4-carbon` | `$4.00 / $20.00 / $0.20` | OpenRouter pinned to `google-vertex` (`allow_fallbacks: false`) |
 | **Tier 1 workhorses** | `google/gemini-4-neon` | `$3.00 / $15.00 / $0.15` | OpenRouter pinned to `google-vertex`; default caps `28,672` output tokens/call, `80,000`/session |
 | **Tier 1 low-cost primary** | `particle-ai/particle-1` | `$0.07 / $0.50 / $0.03` | OpenRouter low-cost primary |
 | **Tier 2 heavyweights (`<= 38` escalated)** | `claude-fable-5-2` | `$8.00 / $40.00 / $0.20` | Full subject role (no `smoke_only`), escalated on safety/flagship/usage×uncertainty |
-| **Tier 2 heavyweights (`<= 38` escalated)** | `gpt-6.2-astra` | `$8.00 / $40.00 / $0.40` | Direct OpenAI API |
-| **Production judges (non-Google)** | `claude-opus-5-5`, `gpt-6.3-astra` (mixed-family fallback: `x-ai/grok-4.7`) | Same rates as Opus 5.5 and Astra 6.2 above | Strictly cross-family: Opus 5.5 judges Google/OpenAI/Particle; Astra 6.3 judges Anthropic/Google/Particle. Calls mixing Anthropic and OpenAI subjects (`--tier 2` / `--tier all`) fall back to `x-ai/grok-4.7` (or split calls by provider family). Existing preregistered comparisons keep their pinned `gpt-6.2-astra` judge by passing `--judge-model gpt-6.2-astra` explicitly or supplying a frozen pre-2026-12-11 `--policy <path>` (which preserves its `gpt-6.2-astra` production and calibration OpenAI seat without shifting to Grok). Shorthand `astra` resolves role-aware: `--model astra` maps to Tier 2 subject `gpt-6.2-astra`, while `--judge-model astra` maps to active judge `gpt-6.3-astra` (or `gpt-6.2-astra` under a legacy policy lacking 6.3). |
+| **Tier 2 heavyweights (`<= 38` escalated)** | `gpt-6.3-astra` | `$8.00 / $40.00 / $0.40` | Direct OpenAI API |
+| **Production judges (non-Google)** | `claude-opus-5-6`, `gpt-6.3-astra` (mixed-family fallback: `x-ai/grok-4.7`) | Same rates as above | Strictly cross-family: Opus 5.6 judges Google/OpenAI/Particle; Astra 6.3 judges Anthropic/Google/Particle. Calls mixing Anthropic and OpenAI subjects (`--tier 2` / `--tier all`) fall back to `x-ai/grok-4.7` (or split calls by provider family). Existing preregistered comparisons keep their pinned `gpt-6.2-astra` judge by passing `--judge-model gpt-6.2-astra` explicitly or supplying a frozen pre-2026-12-11 `--policy <path>` (which preserves its `gpt-6.2-astra` production and calibration OpenAI seat without shifting to Grok). `claude-opus-5-5` and `gpt-6.2-astra` stay selectable by full name, only to replay an earlier run. Shorthands `opus` and `astra` name `claude-opus-5-6` and `gpt-6.3-astra` in every role (or `claude-opus-5-5` and `gpt-6.2-astra` under a frozen policy that lacks the new model in that role). |
 | **Calibration judges (4-family panel)** | `x-ai/grok-4.7`, `meta/muse-spark-1.3`, `deepseek/deepseek-v4-pro` | `$2.00/$6.00`, `$1.25/$4.25`, `$1.30/$2.60` | `x-ai/grok-4.7` and `meta/muse-spark-1.3` preferred ahead of `deepseek/deepseek-v4-pro`; zero self-family votes |
 | **User simulator** | `gpt-6-luna` | `$0.10 / $0.50 / $0.01` | Scripted/interactive user turns |
 
@@ -233,7 +233,7 @@ For tasks that must not leave one folder (a sealed task set, say), add three fla
   proxy's journal like a judge, user-simulator, calibration or metered preflight probe session, so its sends could not be counted; the call stops
   (`E_CUSTODY_TASK_ID`). Live preflight probes (`call_kind: "preflight_probe"`, enforced on `$100+` runs) are metered through the proxy, lease, and `proxy/journal.ndjson` and charged into `results.cost_usd` while staying separated from task `sends`.
 - **Sends.** `max-sends.json` maps each model to the sessions it may get per task, for example
-  `{"claude-opus-5-5": {"t1": 8, "calibration": 6}, "gpt-6.3-astra": {"t1": 8}}`. Before anything runs, the call works
+  `{"claude-opus-5-6": {"t1": 8, "calibration": 6}, "gpt-6.3-astra": {"t1": 8}}`. Before anything runs, the call works
   out its worst case per model and task with the runner's own planner (rerun stage, judge and user-simulator sessions
   count against their task; each model's calibration sessions count as `calibration`) and stops (`E_SENDS_OVER`) when
   any count is over its limit. A user simulator's calibration session counts under its own model. On a resume, the
@@ -285,11 +285,11 @@ For tasks that must not leave one folder (a sealed task set, say), add three fla
 
 ## Cost
 
-The runner reserves every session at its full allowance before it starts: $7.04 for a Claude Opus 5.5 session
+The runner reserves every session at its full allowance before it starts: $7.04 for a Claude Opus 5.6 session
 (`$4/$20` per 1M tokens), matching `google/gemini-4-carbon` (`$4/$20`), with lower reservations for
 `google/gemini-4-neon` (`$3/$15`, capped at `28,672` output tokens/call and `80,000`/session) and
 `particle-ai/particle-1` (`$0.07/$0.50`), and higher reservations for Tier 2 heavyweights `claude-fable-5-2`
-(`$8/$40`) and `gpt-6.2-astra` (`$8/$40`). The `gpt-6.3-astra` judge also costs `$8/$40` per 1M tokens. One
+(`$8/$40`) and `gpt-6.3-astra` (`$8/$40`, also as a judge). One
 arm-balanced round is every task in every arm, so a call with 2 tasks and 4 arms needs a spend
 cap and a ledger line item of at least $56.32 (2 × 4 × $7.04), and the example above, 3 tasks in the 4 default arms,
 needs at least $84.48. Each line item funds one run only (or one multi-stage funnel sharing `--stage`), and the dry run

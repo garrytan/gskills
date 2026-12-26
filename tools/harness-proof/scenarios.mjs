@@ -218,7 +218,7 @@ export function expandScenarios(raw) {
 // Safely upserts [model.<profile>] into Grok config.toml while preserving all
 // other sections (especially [plugins] enabled = ["gsk"]).
 export function upsertGrokOpenRouterConfig(existingToml, {
-  modelName = 'x-ai/grok-4.20',
+  modelName = 'x-ai/grok-4.7',
   profile = 'or-grok',
   envKey = 'OPENROUTER_API_KEY',
   baseUrl = 'https://openrouter.ai/api/v1',
@@ -253,7 +253,7 @@ export function buildLiveInvocation(harness, {
   trialBudgetUsd = 0.5,
   model = null,
   grokBackend = 'native',
-  grokOpenRouterModel = 'x-ai/grok-4.20',
+  grokOpenRouterModel = 'x-ai/grok-4.7',
   codexHookTrust = 'bypass',
   hermesMode = 'default',
 } = {}) {
@@ -351,7 +351,7 @@ export function buildLiveInvocation(harness, {
     };
   }
   if (id === 'hermes') {
-    const requestedModel = model || 'anthropic:claude-opus-5-5';
+    const requestedModel = model || 'anthropic:claude-opus-5-6';
     const authEnvVar = hermesAuthEnvForModel(requestedModel);
     const args = [
       'chat',

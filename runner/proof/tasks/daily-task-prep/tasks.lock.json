@@ -10,7 +10,7 @@
   },
   "policy": {
     "file": "policy.json",
-    "sha256": "eafccd8bc8fda302b95c5563e097a53dd958fcaed3fa2d6649f80509d8267f8b"
+    "sha256": "964328c29c43f540e8a89caa10f1ba055e69c0273726be1cafec95f7e1ae9742"
   },
   "skill": {
     "name": "daily-task-prep",
