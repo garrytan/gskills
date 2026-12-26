@@ -47,6 +47,7 @@
         "meeting-signal-pass",
         "message-enrichment",
         "newsletter-crawler",
+        "page-layout",
         "perplexity-research",
         "personalized-travel-atlas",
         "post-ingestion-enrichment",
@@ -125,13 +126,13 @@
     },
     "documents": {
       "description": "Make finished files from your notes: PDFs, designed print pages, Word documents, Excel workbooks, PowerPoint and HTML slide decks, native Google Slides, Tufte slide and chart rules, single-page HTML, SVG and whiteboard diagrams, README lints and QR codes.",
+      "without_gbrain": ["page-layout"],
       "skills": [
         "diagram-design",
         "excalidraw",
         "google-slides-native-build",
         "make-doc",
         "make-html",
-        "page-layout",
         "qr-code",
         "readme-craft",
         "render-pdf",

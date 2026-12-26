@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gskillsPaths, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { resolverRuntime } from '../../lib/install/resolver.mjs';
+import { loadSets } from '../../lib/install/sets.mjs';
 import { commitAll, configSnapshot, fireHook, gskills, install, jsonError, makeEnv, publish, readJson, REPO, shimBin, testDir, whichReal } from '../install/helpers.mjs';
 
 setDefaultTimeout(60_000);
@@ -116,7 +117,7 @@ test('explicit set selection and followed Codex skills use the local index', asy
   const state = readJson(paths.state);
   expect(state.sets).toEqual(['default', 'writing']);
   const modes = readJson(path.join(REPO, 'brain-modes.json')).skills;
-  const sets = readJson(path.join(REPO, 'sets.json')).sets;
+  const sets = loadSets(REPO, 'standalone');
   expect(Object.keys(state.skills).sort()).toEqual([...sets.default.skills, ...sets.writing.skills].filter((n) => modes[n].brain_mode !== 'required').sort());
   const upgrade = install(REPO, ['--set', 'coding', '--harness', 'codex'], env);
   expect(upgrade.status, upgrade.out).toBe(0);
