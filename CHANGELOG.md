@@ -3,6 +3,7 @@
 ## Unreleased
 
 - New `task-keeper` skill, on by default at every level. It starts each multi-step task in a tracked folder with a `METHOD.md` to fill in (what came out, why, where it came from, how to redo it, what was checked, what is still open), copies the folder somewhere and reads each copy back before anything is deleted, and searches old methods so a familiar job is repeated instead of worked out again. Deletion stays off until you turn it on; a copy that does not match the file on disk, or storage that cannot be reached, means nothing is deleted. Keys and logins are never copied.
+- You can now send gskills usage counts, so we can fix what breaks. They are off unless you turn them on, and an update never turns them on. `gskills telemetry anonymous` sends at most once a day whether installs, updates and checks worked, which of gskills' own skills were used, your gskills version and your kind of system, without your name or any ID. `gskills telemetry show` prints exactly what is sent, and `gskills telemetry off` stops it. [Usage counts](docs/telemetry.md) lists every field.
 
 ## 1.2.0 (2026-12-26)
 

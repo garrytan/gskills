@@ -74,7 +74,8 @@ syncBuiltinESMExports();
   const un = run(bun(), ['--preload', saver, path.join(s.home, 'app', 'lib', 'install', 'cli.mjs'), 'uninstall', '--yes'], s.env);
   expect(un.status, un.out).toBe(0);
   expect(withText(s.env, s.home, 'kept-edits').length, un.out).toBe(3);
-  expect(fs.readdirSync(s.home).filter((n) => !['kept-edits', 'mine', 'install.lock'].includes(n))).toEqual([]);
+  expect(fs.readdirSync(s.home).filter((n) => !['kept-edits', 'mine', 'install.lock'].includes(n))).toEqual(['telemetry']);
+  expect(fs.readdirSync(path.join(s.home, 'telemetry'))).toEqual(['choice.json']);
 });
 
 test.each([[[]], [['--force']]])('edits in the gskills program folder and its shared files are kept by an uninstall (%j)', (more) => {
