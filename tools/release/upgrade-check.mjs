@@ -70,7 +70,9 @@ function makeHome(tmp, origin) {
     fs.symlinkSync(fs.realpathSync(found), path.join(bin, tool));
   }
   fs.writeFileSync(path.join(home, ".gitconfig"), '[url "file://' + origin.dir + '"]\n\tinsteadOf = ' + ORIGIN + "\n[user]\n\tname = upgrade-check\n\temail = upgrade-check@example.com\n");
-  const env = { HOME: home, USER: "upgrade-check", LOGNAME: "upgrade-check", SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "dumb", PATH: [path.join(home, ".bun", "bin"), bin, "/usr/local/bin", "/usr/bin", "/bin"].join(":") };
+  // CI=true keeps gskills from looking for a new version in a process of its own,
+  // which would still write here while the next step replaces this home.
+  const env = { CI: "true", HOME: home, USER: "upgrade-check", LOGNAME: "upgrade-check", SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "dumb", PATH: [path.join(home, ".bun", "bin"), bin, "/usr/local/bin", "/usr/bin", "/bin"].join(":") };
   return { home, env, skills: path.join(home, ".gskills", "skills"), gskills: (args, extra = {}) => run("gskills", args, { cwd: home, env: { ...env, ...extra } }) };
 }
 
