@@ -48,6 +48,11 @@ const COMPLETE_PHRASE_WEIGHT = 0.35;
  * skill has). "make" and "one" are in most bodies and say nothing about what a skill is for.
  */
 const BODY_WORD_MIN_IDF = 0.5;
+/**
+ * A trigger with one word that counts ("what's in this screenshot", "ETIMEDOUT") is enough by itself from this share
+ * of the highest idf. Below it are words such as "go", "know" and "build" that people also say about something else.
+ */
+const SINGLE_TRIGGER_MIN_IDF = 0.7;
 
 export interface CorpusStats {
   totalN: number;
@@ -76,9 +81,10 @@ export interface RankResult {
   /**
    * Lazy per-doc gate stats computed only for top candidates (avoids per-doc Set allocations in hot ranking loop).
    * directMatches counts the message's words the skill shares. Unless one of them is in its name, common words found
-   * only in its body are left out.
+   * only in its body are left out. wholeTrigger: the message's only word that counts is all of one of its triggers,
+   * and few skills have that word.
    */
-  gateStats(doc: number): { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean };
+  gateStats(doc: number): { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean; wholeTrigger: boolean };
   /** Materialized n-gram cosine similarity for doc (0 on v3 or non-matching doc). */
   ngramSimOf(doc: number): number;
 }
@@ -556,7 +562,7 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
     markDedupe(qi: number): void {
       dedupeGen[qi] = curDedupeGen;
     },
-    evalPhrase(u: number, rawQis: number[], M: number, isHub: boolean): { psi: number; qis: number[]; complete: number } {
+    evalPhrase(u: number, rawQis: number[], M: number, isHub: boolean): { psi: number; qis: number[]; complete: number; whole: boolean } {
       curDedupeGen = bump(dedupeGen, curDedupeGen);
       const qis: number[] = [];
       for (const qi of rawQis) {
@@ -565,7 +571,7 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
         dedupeGen[qi] = curDedupeGen;
         qis.push(qi);
       }
-      if (qis.length === 0) return { psi: 0, qis, complete: 0 };
+      if (qis.length === 0) return { psi: 0, qis, complete: 0, whole: false };
       let hitIdf = 0;
       let directHits = 0;
       for (const qi of qis) {
@@ -573,7 +579,8 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
         hitIdf += q.weight * q.localIdf;
         if (q.direct) directHits++;
       }
-      const complete = directHits >= 2 && directHits === qis.length && hitIdf >= ix.phraseIdf[u]! - 1e-9 ? idfMass(qis) : 0;
+      const whole = directHits > 0 && directHits === qis.length && hitIdf >= ix.phraseIdf[u]! - 1e-9;
+      const complete = whole && directHits >= 2 ? idfMass(qis) : 0;
       let psi = 1;
       if (isHub || nDirect > 2 || directHits === 0) {
         const totalIdf = ix.phraseIdf[u]!;
@@ -595,7 +602,7 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
           if (nDirect > QUERY_FOCUS_BASE2) psi *= Math.pow(QUERY_FOCUS_BASE2 / nDirect, QUERY_FOCUS_POW2 * hubAlpha);
         }
       }
-      return { psi, qis, complete };
+      return { psi, qis, complete, whole };
     },
     scoreStandalone(nameEntries: readonly CoreHitEntry[], extra1: readonly SparseTerm[], extra2?: readonly SparseTerm[]): number {
       curWorkGen = bump(workGen, curWorkGen);
@@ -808,7 +815,7 @@ export function rankIndex(
     return {
       ranked: [], idfSum: 0, nDirect, nameHits,
       matchedFields: () => ({ fields: {}, strong: false }),
-      gateStats: () => ({ directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false }),
+      gateStats: () => ({ directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false, wholeTrigger: false }),
       ngramSimOf: () => 0,
     };
   }
@@ -816,6 +823,7 @@ export function rankIndex(
   const ranked: Ranked[] = [];
   const winByDoc = new Map<number, WinSpec>();
   const scoredDocs = new Set<number>();
+  const wholeTriggerDocs = new Set<number>();
   let steps = 0;
   if (qIx.length > 0 && idfSum > 0) {
   const scorer = createSparseScorer(ix, qIx, expChildren, nDirect);
@@ -849,10 +857,11 @@ export function rankIndex(
     if (parentPhrases) {
       for (const ph of parentPhrases) {
         if ((++steps & 255) === 0) check();
-        const { psi, qis, complete: mass } = scorer.evalPhrase(ph.u, ph.qis, M, isHub);
+        const { psi, qis, complete: mass, whole } = scorer.evalPhrase(ph.u, ph.qis, M, isHub);
         if (psi <= 0) continue;
         if (mass > complete) complete = mass;
         const isRoute = ix.phraseKind[ph.u] === 1;
+        if (whole && nDirect === 1 && !isRoute && qIx[qis[0]!]!.idf >= SINGLE_TRIGGER_MIN_IDF * denom) wholeTriggerDocs.add(d);
         const add = (isRoute ? p.w.routing : p.w.triggers) * psi;
         let s: number;
         if (isHub) {
@@ -989,7 +998,7 @@ export function rankIndex(
   const tie = byName(ix);
   ranked.sort(ix.hasNgrams ? (a, b) => b.ratio - a.ratio || tie(a, b) : (a, b) => b.norm - a.norm || tie(a, b));
   const fieldCache = new Map<number, { fields: Record<string, string[]>; strong: boolean }>();
-  const gateCache = new Map<number, { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean }>();
+  const gateCache = new Map<number, { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean; wholeTrigger: boolean }>();
   return {
     ranked, idfSum, nDirect, nameHits,
     matchedFields(doc: number) {
@@ -1005,7 +1014,7 @@ export function rankIndex(
       if (res) return res;
       const win = winByDoc.get(doc);
       if (!win) {
-        res = { directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false };
+        res = { directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false, wholeTrigger: false };
         gateCache.set(doc, res);
         return res;
       }
@@ -1060,7 +1069,7 @@ export function rankIndex(
         const q = qIx[qi]!;
         if (q.direct && isActive(qi) && (nameHit || outsideBody.has(qi) || q.idf >= BODY_WORD_MIN_IDF * denom)) directMatches++;
       }
-      res = { directMatches, bodyOnly: !hasNonBody, nameHit, nameOrTrigger };
+      res = { directMatches, bodyOnly: !hasNonBody, nameHit, nameOrTrigger, wholeTrigger: wholeTriggerDocs.has(doc) };
       gateCache.set(doc, res);
       return res;
     },

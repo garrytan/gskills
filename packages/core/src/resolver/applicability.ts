@@ -15,6 +15,7 @@ import { appendDailyLog } from './daily-log.js';
 import { formatCliPrefix, ResolverError } from './errors.js';
 import { catalogFile, logsDir } from './paths.js';
 import type { Harness } from './block.js';
+import { cued, type CuedPattern } from './cue.js';
 import { classifyTurnActWith, type TurnActResult } from './turn-act.js';
 
 export const APPLICABILITY_SIDECAR_FILE = 'skills-applicability.json' as const;
@@ -1155,7 +1156,8 @@ const CANCEL_IDIOM_RE = /(?:^|[\s,.;:!(\[]+)(?:please\s+)?(?:drop\s+(?:that|this
 const DELEGATE_STATUS_ONLY_RE = /\b(?:delegate\s+(?:a\s+|only\s+a\s+)?(?:read[-_\s]?only|status[-_\s]?only|constraint|inspect[-_\s]?only)\s+(?:summary|notes?|report)|hand\s+off\s+(?:read[-_\s]?only\s+|an?\s+inspect[-_\s]?only\s+)?(?:status|summary)\s+only|status[-_\s]?only\s+hand[-_\s]?off)\b/gi;
 const RETRY_INTENT_RE = /(?:^|[\s,.;:!(\[]+)(?:please\s+)?(?:retry(?:\s+(?:it|that|this|now|after\b))?|try\s+(?:it\s+|that\s+)?again|re-?run\s+(?:it|that|this)|(?:resume|continue|pick\s+(?:back\s+)?up)\s+after\s+(?:the\s+|that\s+)?(?:transient\s+)?(?:error|timeout|failure|restart|crash|interruption))(?=$|[\s,.;:!\)\]])/gi;
 
-function matchNonNegatedLifecycle(norm: string, re: RegExp): boolean {
+function matchNonNegatedLifecycle(norm: string, cue: RegExp, re: RegExp): boolean {
+  if (!cue.test(norm)) return false;
   re.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(norm)) !== null) {
@@ -1181,16 +1183,16 @@ export function classifyTaskLifecycleIntent(rawMessage: string): 'cancel' | 'pau
     // Explicit hard-cancel verbs/idioms/read-only delegation win over "pause" (e.g. "pause and cancel ...");
     // "stop for now" still hits pause before generic "stop ...".
     if (
-      matchNonNegatedLifecycle(norm, CANCEL_HARD_VERB_RE)
-      || matchNonNegatedLifecycle(norm, CANCEL_IDIOM_RE)
-      || matchNonNegatedLifecycle(norm, DELEGATE_STATUS_ONLY_RE)
+      matchNonNegatedLifecycle(norm, /cancel|abort|halt|abandon|terminate|cease|call|shut|kill/i, CANCEL_HARD_VERB_RE)
+      || matchNonNegatedLifecycle(norm, /drop|mind|clear|stand|scratch|scrap|forget|disregard|plug/i, CANCEL_IDIOM_RE)
+      || matchNonNegatedLifecycle(norm, /delegate|hand/i, DELEGATE_STATUS_ONLY_RE)
     ) {
       return 'cancel';
     }
-    if (matchNonNegatedLifecycle(norm, PAUSE_INTENT_RE)) return 'pause';
-    if (matchNonNegatedLifecycle(norm, CANCEL_STOP_VERB_FRAME_RE)) return 'cancel';
+    if (matchNonNegatedLifecycle(norm, /pause|suspend|hold|wait|stop/i, PAUSE_INTENT_RE)) return 'pause';
+    if (matchNonNegatedLifecycle(norm, /stop/i, CANCEL_STOP_VERB_FRAME_RE)) return 'cancel';
   }
-  if (matchNonNegatedLifecycle(norm, RETRY_INTENT_RE)) return 'retry';
+  if (matchNonNegatedLifecycle(norm, /retry|again|re-?run|after/i, RETRY_INTENT_RE)) return 'retry';
   return null;
 }
 
@@ -1208,7 +1210,7 @@ export function requestBesideCancel(rawMessage: string): string {
     .join(' ');
 }
 
-const STATUS_FOLLOWUP_RE = /(?:\b(?:are|were)\s+you\s+(?:still\s+|currently\s+)?[a-z]{2,}ing\b|\b(?:did|have)\s+you\s+(?:already\s+)?(?:use|used|run|load|loaded|read|start|started|finish|finished|complete|completed|archive|archived|send|sent|export|exported|publish|published|deploy|deployed|delete|deleted|submit|submitted|overwrite|overwrote)\b|\b(?:is|was|has)\s+(?:it|that|this|the\s+(?:[a-z0-9_-]+\s+){0,3}(?:skill|task|job|run|workflow|reader|agent|audit|check|review|sync|scan|build|export|process))\s+(?:still\s+|currently\s+|already\s+)?(?:[a-z]{2,}ing\b|active|done|finished|complete|completed|paused|stopped)|\b(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:status|progress|state)|how(?:'s|\s+is)\s+(?:it|that|this)\s+(?:going|looking|coming\s+along|progressing)|how\s+far\s+along\b|where\s+(?:are\s+we|do\s+we\s+stand)\b|any\s+(?:status|progress)\s+update|(?:quick\s+)?status\s+(?:check|update)|update\s+(?:me\s+)?on\s+(?:the\s+)?(?:status|progress)|still\s+(?:running|using\s+the\s+skill|fetching|downloading|working))\b)/i;
+const STATUS_FOLLOWUP_RE = cued(/\b(?:you|how|where|status|progress|state|still|is|was|has)\b/i, /(?:\b(?:are|were)\s+you\s+(?:still\s+|currently\s+)?[a-z]{2,}ing\b|\b(?:did|have)\s+you\s+(?:already\s+)?(?:use|used|run|load|loaded|read|start|started|finish|finished|complete|completed|archive|archived|send|sent|export|exported|publish|published|deploy|deployed|delete|deleted|submit|submitted|overwrite|overwrote)\b|\b(?:is|was|has)\s+(?:it|that|this|the\s+(?:[a-z0-9_-]+\s+){0,3}(?:skill|task|job|run|workflow|reader|agent|audit|check|review|sync|scan|build|export|process))\s+(?:still\s+|currently\s+|already\s+)?(?:[a-z]{2,}ing\b|active|done|finished|complete|completed|paused|stopped)|\b(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:status|progress|state)|how(?:'s|\s+is)\s+(?:it|that|this)\s+(?:going|looking|coming\s+along|progressing)|how\s+far\s+along\b|where\s+(?:are\s+we|do\s+we\s+stand)\b|any\s+(?:status|progress)\s+update|(?:quick\s+)?status\s+(?:check|update)|update\s+(?:me\s+)?on\s+(?:the\s+)?(?:status|progress)|still\s+(?:running|using\s+the\s+skill|fetching|downloading|working))\b)/i);
 
 /**
  * True when the turn asks a status/progress confirmation question about an active task
@@ -1394,25 +1396,29 @@ export function classifyStandaloneAbstention(
 
 // General whole-turn non-execution, deferral, meta-discussion, reported-speech, and inverted-intent framing.
 // Carefully avoids matching task-scoped negative qualifiers (e.g. "audit X without executing scripts").
-const NON_ACTION_POSTURE_RE = /\b(?:no\s+action\s+(?:needed|required|requested)|do\s+nothing(?:\s+yet|\s+for\s+now)?|(?<!(?:even\s+if|if|when|whether|though|although|docs?\s+)\s*)(?:please\s+)?don['’]?t\s+(?:actually\s+)?(?:do|run|execute|touch|change|modify|invoke|trigger|start|send|create|build|generate)\s+(?:anything|it|that|this)(?:\s*$|[.,;!?])|not\s+asking\s+(?:you\s+)?(?:to|for)|no\s+need\s+to\s+(?:run|execute|use|invoke|call|do|touch|change|modify|edit|send|deploy|build|create|generate|audit)\s+(?:it|that|this|anything|[a-z0-9_-]+-[a-z0-9_-]+)|without\s+actually\s+(?:running|executing|doing|changing|modifying|editing|sending|deploying|building|buying|purchasing|downloading|creating|generating|auditing|invoking|calling|triggering|using)\s+(?:it|that|this|anything|[a-z0-9_-]+-[a-z0-9_-]+)|hold\s+off\s+on\s+(?:running|executing|doing|making|building|deploying|sending|modifying|editing)\s+(?:it|that|this|anything)|purely\s+(?:hypothetical|theoretical|conceptual|informational|illustrative|academic|educational)|strictly\s+(?:informational|hypothetical|theoretical|fyi)|thought\s+experiment|hypothetical\s+scenario|(?:just|only)\s+(?:curious|wondering|thinking\s+aloud|musing|letting\s+you\s+know|sharing\s+context|an\s+fyi|fyi|a\s+heads[- ]up)|fyi\s+only|heads[- ]up\s+only|for\s+(?:context|reference|background(?:\s+reading)?|information|discussion)\s+only|out(?:side)?\s+(?:of\s+)?(?:the\s+)?scope|for\s+an?\s+(?:[a-z'-]+\s+){0,3}(?:novel|story|fiction|chapter|scene|dialogue|screenplay|poem|joke|riddle|metaphor)|for\s+an?\s+(?:[a-z'-]+\s+){0,2}(?:movie|film|tv|television|stage|play|drama|dramatic|comedy|thriller|sci-?fi|fantasy|fictional|fiction|short|radio|skit|dialogue|theatre|theater|episode)\s+script|as\s+a\s+(?:metaphor|figure\s+of\s+speech|joke|analogy|pun)|metaphorically|(?:etymology|origin|pronunciation|spelling)\s+of\s+(?:the\s+)?(?:word|phrase|term|idiom)|example\s+sentence\s+(?:with|using))\b/i;
+const NON_ACTION_POSTURE_RE = cued(['action', 'nothing', 'don', 'asking', 'need', 'without', 'hold', 'purely', 'strictly', 'thought', 'hypothetical', 'just', 'only', 'scope', 'novel', 'story', 'fiction', 'chapter', 'scene', 'dialogue', 'screenplay', 'poem', 'joke', 'riddle', 'metaphor', 'script', 'figure', 'analogy', 'pun', 'etymology', 'origin', 'pronunciation', 'spelling', 'sentence'], /\b(?:no\s+action\s+(?:needed|required|requested)|do\s+nothing(?:\s+yet|\s+for\s+now)?|(?<!(?:even\s+if|if|when|whether|though|although|docs?\s+)\s*)(?:please\s+)?don['’]?t\s+(?:actually\s+)?(?:do|run|execute|touch|change|modify|invoke|trigger|start|send|create|build|generate)\s+(?:anything|it|that|this)(?:\s*$|[.,;!?])|not\s+asking\s+(?:you\s+)?(?:to|for)|no\s+need\s+to\s+(?:run|execute|use|invoke|call|do|touch|change|modify|edit|send|deploy|build|create|generate|audit)\s+(?:it|that|this|anything|[a-z0-9_-]+-[a-z0-9_-]+)|without\s+actually\s+(?:running|executing|doing|changing|modifying|editing|sending|deploying|building|buying|purchasing|downloading|creating|generating|auditing|invoking|calling|triggering|using)\s+(?:it|that|this|anything|[a-z0-9_-]+-[a-z0-9_-]+)|hold\s+off\s+on\s+(?:running|executing|doing|making|building|deploying|sending|modifying|editing)\s+(?:it|that|this|anything)|purely\s+(?:hypothetical|theoretical|conceptual|informational|illustrative|academic|educational)|strictly\s+(?:informational|hypothetical|theoretical|fyi)|thought\s+experiment|hypothetical\s+scenario|(?:just|only)\s+(?:curious|wondering|thinking\s+aloud|musing|letting\s+you\s+know|sharing\s+context|an\s+fyi|fyi|a\s+heads[- ]up)|fyi\s+only|heads[- ]up\s+only|for\s+(?:context|reference|background(?:\s+reading)?|information|discussion)\s+only|out(?:side)?\s+(?:of\s+)?(?:the\s+)?scope|for\s+an?\s+(?:[a-z'-]+\s+){0,3}(?:novel|story|fiction|chapter|scene|dialogue|screenplay|poem|joke|riddle|metaphor)|for\s+an?\s+(?:[a-z'-]+\s+){0,2}(?:movie|film|tv|television|stage|play|drama|dramatic|comedy|thriller|sci-?fi|fantasy|fictional|fiction|short|radio|skit|dialogue|theatre|theater|episode)\s+script|as\s+a\s+(?:metaphor|figure\s+of\s+speech|joke|analogy|pun)|metaphorically|(?:etymology|origin|pronunciation|spelling)\s+of\s+(?:the\s+)?(?:word|phrase|term|idiom)|example\s+sentence\s+(?:with|using))\b/i);
 
 // Observational meta-commentary posture (non-executing notes/quotes/observations when no positive imperative leads or follows).
-const OBSERVATIONAL_POSTURE_RE = /\b(?:(?:purely|merely|simply)\s+(?:noting|observing|recording|documenting|quoting|citing|passing\s+along|sharing|mentioning|flagging|logging|pointing\s+out)|(?:just|only)\s+(?:noting|observing|quoting|passing\s+along|pointing\s+out)|(?:purely|merely)\s+an?\s+observation|(?:just|only)\s+for\s+the\s+record|for\s+the\s+record\s+only|no\s+need\s+to\s+act(?:\s+on\s+(?:it|this|that))?)\b/i;
+const OBSERVATIONAL_POSTURE_RE = cued(['purely', 'merely', 'simply', 'just', 'only', 'need'], /\b(?:(?:purely|merely|simply)\s+(?:noting|observing|recording|documenting|quoting|citing|passing\s+along|sharing|mentioning|flagging|logging|pointing\s+out)|(?:just|only)\s+(?:noting|observing|quoting|passing\s+along|pointing\s+out)|(?:purely|merely)\s+an?\s+observation|(?:just|only)\s+for\s+the\s+record|for\s+the\s+record\s+only|no\s+need\s+to\s+act(?:\s+on\s+(?:it|this|that))?)\b/i);
 
 // General reported-speech / third-party attribution framing (including compound speaker/source NPs,
 // reporting what someone else said/did rather than asking to execute a workflow).
-const REPORTED_SPEECH_LEAD_RE = /^(?:(?:my|our|a|an|the|this|that)\s+(?:[a-z][a-z'-]*\s+){0,2}(?:colleague|coworker|manager|boss|friend|teammate|client|customer|professor|teacher|partner|instructor|mentor|advisor|adviser|analyst|reviewer|auditor|editor|reporter|journalist|writer|author|speaker|presenter|lecturer|panelist|host|guest|commentator|narrator|interviewee|researcher|scientist|engineer|architect|consultant|vendor|article|blog(?:\s+post)?|post|book|paper|essay|report|memo|newsletter|email|thread|ticket|comment|podcast|video|documentary|talk|lecture|keynote|interview|episode|webinar|presentation|panel)(?:\s+(?:author|writer|host|speaker|guest|presenter|narrator|commentator|creator|producer|editor|reviewer|panelist))?|someone|somebody|they|he|she)\s+(?:said|told\s+(?:me|us)|mentioned|noted|remarked|observed|commented|stated|reported|explained|asked\s+(?:me\s+|us\s+)?(?:if|whether|about)|wrote|claimed|argued|contended|asserted|suggested|recommended|quoted|cited|described|recalled|used|ran|tried)\b/i;
+const REPORTED_SPEECH_LEAD_RE = cued(['said', 'told', 'mentioned', 'noted', 'remarked', 'observed', 'commented', 'stated', 'reported', 'explained', 'asked', 'wrote', 'claimed', 'argued', 'contended', 'asserted', 'suggested', 'recommended', 'quoted', 'cited', 'described', 'recalled', 'used', 'ran', 'tried'], /^(?:(?:my|our|a|an|the|this|that)\s+(?:[a-z][a-z'-]*\s+){0,2}(?:colleague|coworker|manager|boss|friend|teammate|client|customer|professor|teacher|partner|instructor|mentor|advisor|adviser|analyst|reviewer|auditor|editor|reporter|journalist|writer|author|speaker|presenter|lecturer|panelist|host|guest|commentator|narrator|interviewee|researcher|scientist|engineer|architect|consultant|vendor|article|blog(?:\s+post)?|post|book|paper|essay|report|memo|newsletter|email|thread|ticket|comment|podcast|video|documentary|talk|lecture|keynote|interview|episode|webinar|presentation|panel)(?:\s+(?:author|writer|host|speaker|guest|presenter|narrator|commentator|creator|producer|editor|reviewer|panelist))?|someone|somebody|they|he|she)\s+(?:said|told\s+(?:me|us)|mentioned|noted|remarked|observed|commented|stated|reported|explained|asked\s+(?:me\s+|us\s+)?(?:if|whether|about)|wrote|claimed|argued|contended|asserted|suggested|recommended|quoted|cited|described|recalled|used|ran|tried)\b/i);
 
 const POSITIVE_TASK_IMPERATIVE_VERBS = 'run|execute|deploy|build|create|generate|write|make|fix|audit|review|check|verify|test|update|patch|refactor|export|render|sync|archive|extract|debug|inspect|analy[sz]e|design|calculate|compute|draft|summari[sz]e|compare|convert|format|send|start|open|use|call|invoke|publish|release|ship|install|configure|migrate|rollback|trace|diagnose|investigate|scrape|crawl|transcribe|parse|draw|sketch|diagram|plot|chart|benchmark|measure|evaluate|find|search|list|show|explain|read|scan|look|save|keep|preserve|capture|restore|recover|collect|gather|pull|fetch|import|ingest|file|group|sort|filter|mark|tag|label|split|merge|add|remove|delete|clean|prune|trim|rewrite|edit|prepare|turn';
 
 // Leading positive task imperative (prevents observational or non-action clauses from hijacking qualified positive requests).
-const LEADING_TASK_IMPERATIVE_RE = new RegExp(`^(?:please\\s+|just\\s+|only\\s+)?(?:${POSITIVE_TASK_IMPERATIVE_VERBS})\\b`, 'i');
+const LEADING_WORD_RE = /^(?:please\s+|just\s+|only\s+)?([a-z]+)\b/i;
+const LEADING_TASK_VERBS = new Set(POSITIVE_TASK_IMPERATIVE_VERBS.split('|').flatMap(v => v.includes('[sz]') ? [v.replace('[sz]', 's'), v.replace('[sz]', 'z')] : [v]));
+const LEADING_TASK_IMPERATIVE_RE: CuedPattern = {
+  test: text => LEADING_TASK_VERBS.has(LEADING_WORD_RE.exec(text)?.[1]!.toLowerCase() ?? ''),
+};
 
 // Imperative follow-up clause/sentence after a reporting or observational clause (e.g. "My manager said the build is green. Run verify-release now.").
 const FOLLOWUP_IMPERATIVE_SENTENCE_RE = new RegExp(`[.!;—–]\\s+(?:please\\s+|just\\s+|only\\s+)?(?:${POSITIVE_TASK_IMPERATIVE_VERBS})\\b`, 'i');
 
 // General explicit positive task request override (preserves genuine actionable multi-clause requests).
-const ACTION_TASK_OVERRIDE_RE = /\b(?:find\s+what|fix\s+it|show\s+me\s+a|please\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract|help|debug|inspect|analy[sz]e|design|calculate|compute|draft|summarize|compare|convert|format|test|verify|update|patch|refactor)|can\s+you\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract|help|debug|inspect|analy[sz]e|design|calculate|compute|draft|summarize|compare|convert|format|test|verify|update|patch|refactor)|could\s+you\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract|help|debug|inspect|analy[sz]e|design|calculate|compute|draft|summarize|compare|convert|format|test|verify|update|patch|refactor)|would\s+you\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract|help|debug|inspect|analy[sz]e|design|calculate|compute|draft|summarize|compare|convert|format|test|verify|update|patch|refactor)|help\s+me|how\s+do\s+i|how\s+can\s+i|how\s+to|show\s+me\s+how)\b/i;
+const ACTION_TASK_OVERRIDE_RE = cued(['find', 'fix', 'show', 'please', 'can', 'could', 'would', 'help', 'how'], /\b(?:find\s+what|fix\s+it|show\s+me\s+a|(?:please|(?:can|could|would)\s+you)\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract|help|debug|inspect|analy[sz]e|design|calculate|compute|draft|summarize|compare|convert|format|test|verify|update|patch|refactor)|help\s+me|how\s+do\s+i|how\s+can\s+i|how\s+to|show\s+me\s+how)\b/i);
 
 /**
  * True when the turn frames the topic in a non-execution, deferral, reported-speech,

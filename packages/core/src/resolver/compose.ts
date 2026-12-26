@@ -1629,7 +1629,7 @@ export function hasDiskComposesOnLegacyIndex(catalog: ComposeCatalogView, doc: n
       // Use nonblocking regular-file read so a FIFO can never hang the turn,
       // and parse frontmatter cleanly so composes: [] or nested keys never loop stale.
       const head = readHeadRegular(meta.path, SKILL_PROBE_CAP_BYTES);
-      if (head) {
+      if (head?.bytes.includes('composes')) {
         const parsed = parseSkillDoc(head.bytes.toString('utf8'));
         found = Boolean(parsed.composes?.length || parsed.composesProblems?.length);
       }

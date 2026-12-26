@@ -738,6 +738,8 @@ export class IndexReader {
   private readonly validatedNgramBuckets: Uint8Array | null;
   private readonly metaCache = new Map<number, SkillMeta>();
   private readonly decoder = new TextDecoder();
+  /** Doc of every id read so far, so naming a skill the turn already ranked needs no search. */
+  private readonly readIds = new Map<string, number>();
   private idMap: Map<string, number> | null = null;
   private idLookups = 0;
   private _readBytes = 0;
@@ -1311,6 +1313,7 @@ export class IndexReader {
         throw corruptIndexError(`malformed metadata JSON for doc ${doc}`, this.errOpts);
       }
       this.metaCache.set(doc, m);
+      this.readIds.set(m.id, doc);
     }
     return m;
   }
@@ -1319,6 +1322,8 @@ export class IndexReader {
   docOfId(id: string, check?: () => void): number {
     if (this.n === 0) return -1;
     if (this.idMap) return this.idMap.get(id) ?? -1;
+    const read = this.readIds.get(id);
+    if (read !== undefined) return read;
     if (this.header.ids_sorted === false || ++this.idLookups > 64) return this.loadIdMap(check).get(id) ?? -1;
     let lo = 0;
     let hi = this.n - 1;
