@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `gskills sync` no longer lists an edit you made to a skill as not saved, and no longer exits with 6 for it, when it is saved in your history. An edit that isn't saved is listed as before. If an earlier sync left a saved edit on the list, the next sync takes it off.
+
 - `gskills status` no longer says GBrain's OpenClaw resolver index is "behind the last install" when the index is current and gskills' folder holds a skill that GBrain lists under another name than its folder, or leaves out, such as one with `disable-model-invocation: true`.
 
 ## 1.1.4 (2026-12-26)
