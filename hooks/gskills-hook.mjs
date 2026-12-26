@@ -315,6 +315,7 @@ function syncNoticeDetail(home, nowMs = Date.now()) {
 // The line about a new version of gskills, said once per version across every
 // tool. It reads what an earlier look saved; the next look runs by itself.
 async function updateLook(home) {
+  await sendCounts(home);
   try {
     const [m, { gskillsPaths }] = await Promise.all([import('../lib/install/update-notice.mjs'), import('../lib/install/util.mjs')]);
     const env = { ...process.env, GSKILLS_HOME: home };
@@ -326,6 +327,25 @@ async function updateLook(home) {
       delivered: () => m.noticeDelivered(paths, notice),
     };
   } catch { return null; }
+}
+
+// Counts one use of a built-in skill when the person turned usage counts on.
+async function countUse(home, name) {
+  if (typeof name !== 'string' || !fs.existsSync(path.join(home, 'telemetry', 'choice.json'))) return;
+  try {
+    const [{ countSkill }, { gskillsPaths }] = await Promise.all([import('../lib/install/telemetry.mjs'), import('../lib/install/util.mjs')]);
+    const env = { ...process.env, GSKILLS_HOME: home };
+    countSkill(gskillsPaths(env), env, name);
+  } catch {}
+}
+
+async function sendCounts(home) {
+  if (!fs.existsSync(path.join(home, 'telemetry', 'choice.json'))) return;
+  try {
+    const [{ startSend }, { gskillsPaths }] = await Promise.all([import('../lib/install/telemetry.mjs'), import('../lib/install/util.mjs')]);
+    const env = { ...process.env, GSKILLS_HOME: home };
+    startSend(gskillsPaths(env), env);
+  } catch {}
 }
 
 async function restoreFollowNotices(home, notices) {
@@ -403,7 +423,7 @@ async function handleHermes(event, home, state, resolverKillSwitch = false) {
       const cfgFile = state.harnesses?.hermes?.config_file;
       const disabledSet = new Set(cfgFile ? inspectHermesConfig(cfgFile, { hermesHome: state.harnesses?.hermes?.home }).disabledSkills : []);
       const skillRoots = [state.skills_dir || path.join(home, 'skills'), path.join(home, 'hermes-followed', 'skills')].filter(Boolean);
-      await recordHermesActivation(state.resolver_state_root ?? home, {
+      const used = await recordHermesActivation(state.resolver_state_root ?? home, {
         hookEventName: f.hook_event_name,
         sessionId: f.session_id,
         toolName: f.tool_name,
@@ -413,6 +433,7 @@ async function handleHermes(event, home, state, resolverKillSwitch = false) {
         result: f['extra.result'],
         senderId: f['extra.sender_id'],
       }, { installedSet, shadowSet, disabledSet, skillRoots, homeDir: process.env.HOME || os.homedir() });
+      if (used) await countUse(home, f['tool_input.name'] || path.basename(path.dirname(rawReadPath)));
       return;
     }
 
@@ -733,6 +754,7 @@ async function handlePostToolActivation(event, harness, home, state, resolverKil
       const { noteActivated, recordMandatoryCheckSkillActivation, resolveClaudeSkillActivation } = await import('../lib/core/hooks.js');
       const { hookEnv, stateRoot, configFile } = await resolveHarnessHookRuntime(home, state, 'claude-code');
       await noteActivated(stateRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
+      if (ev.id.startsWith('gsk:')) await countUse(home, ev.id.slice(4));
       const claudeCats = [state.harnesses?.['claude-code']?.catalog || 'claude-code-user', 'claude-code-plugins'];
       await recordMandatoryCheckSkillActivation?.(stateRoot, 'claude-code', claudeCats, ev.id, { sessionId: ev.session_id, configFile, env: hookEnv, allowEstablish: true }).catch(() => {});
       if (resolverKillSwitch || !state.install_profile) return;
@@ -806,6 +828,7 @@ async function handlePostToolActivation(event, harness, home, state, resolverKil
       },
       { homeDir: process.env.HOME || os.homedir(), configFile, env: hookEnv },
     );
+    if (act.activated) await countUse(home, act.id?.replace(/^gsk:/, ''));
 
     if (!resolverKillSwitch && harness === 'claude-code' && act.id && state.install_profile) {
       let routingAllowed = false;

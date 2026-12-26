@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import { pausedUpdates, readSyncState, syncPaths } from '../lib/install/sync-state.mjs';
 import { noticeDelivered, startUpdateCheck, updateNotice } from '../lib/install/update-notice.mjs';
+import { startSend } from '../lib/install/telemetry.mjs';
 import { gskillsPaths } from '../lib/install/util.mjs';
 import { alertFingerprint, findActiveEntry, readLedger, recordNotifications } from './notified.mjs';
 
@@ -43,6 +44,7 @@ export function takePausedNotice(home, { event, ctx, config, gbrainState = null,
   const paths = gskillsPaths(homeEnv);
   const notice = updateNotice(paths, homeEnv);
   startUpdateCheck(paths, homeEnv);
+  startSend(paths, homeEnv);
   if (notice) {
     if (!noticeDelivered(paths, notice)) return null;
     return '<gskills_update>\nTell the user this once, alongside your answer, and nobody else. Run none of the commands unless they ask you to.\n' + notice.text + '\n</gskills_update>';

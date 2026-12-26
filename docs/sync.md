@@ -10,7 +10,7 @@ One command each:
 | `gskills updates auto` | Installs new versions by itself, with a job that looks every 6 hours. It takes a version once it has been out for 24 hours. |
 | `gskills updates off` | Never looks for a new version. `gskills sync` still updates when you run it. |
 
-With notify there is no background job. gskills looks at most once a day, in a process of its own, when a session starts or you run a `gskills` command, so nothing waits for the network. A version found that way is told the next time. The look reads the release repository's tags and sends nothing about your install. It never runs when `CI=true`.
+With notify there is no background job. gskills looks at most once a day, in a process of its own, when a session starts or you run a `gskills` command, so nothing waits for the network. A version found that way is told the next time. The look reads the release repository's tags and sends nothing about your install. [Usage counts](telemetry.md) are separate, and off unless you turn them on. It never runs when `CI=true`.
 
 An install from before this setting keeps what it did, and says so once: a working schedule becomes auto, `check-only` becomes notify, and an install where updates were turned off, or whose schedule was removed, stays off. An install that never had a schedule, because it was made with `--no-schedule`, an off switch or in CI, also stays off. Where a schedule was wanted but the machine has no scheduler, it becomes notify.
 

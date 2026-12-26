@@ -90,6 +90,8 @@ export function makeEnv(root, extra = {}) {
     TMPDIR: os.tmpdir(),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     GSKILLS_AUTO_UPDATE: 'off',
+    // Usage counts have nowhere to go, so no test can reach the real server.
+    GSKILLS_TELEMETRY_URL: '',
     ...extra,
   };
   if (process.env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR && !('GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR' in extra)) env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR = process.env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR;
