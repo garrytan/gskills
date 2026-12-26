@@ -17,7 +17,8 @@ To turn them off: `gskills telemetry off`.
 Outside Europe:
 
 ```text
-gskills counts how it's used, without your name or any ID, so we can fix what breaks.
+gskills is open source. Garry Tan is constantly gardening it, and this helps him make it better:
+gskills counts how it's used, without your name or any ID.
   Sent, at most once a day: whether installs, updates and checks worked, which of
     gskills' own skills were used, your gskills version and your kind of system.
   Never sent: your prompts, files, folder names, error text or your own skills' names.
@@ -28,7 +29,8 @@ Turn it off: gskills telemetry off      See what is sent: gskills telemetry show
 In Europe:
 
 ```text
-May gskills count how it's used, without your name or any ID, so we can fix what breaks?
+gskills is open source. Garry Tan is constantly gardening it, and this helps him make it better:
+May gskills count how it's used, without your name or any ID?
   Sent, at most once a day: whether installs, updates and checks worked, which of
     gskills' own skills were used, your gskills version and your kind of system.
   Never sent: your prompts, files, folder names, error text or your own skills' names.
