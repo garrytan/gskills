@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(SELF), "../..");
@@ -69,16 +70,36 @@ function makeHome(tmp, origin) {
     fs.symlinkSync(fs.realpathSync(found), path.join(bin, tool));
   }
   fs.writeFileSync(path.join(home, ".gitconfig"), '[url "file://' + origin.dir + '"]\n\tinsteadOf = ' + ORIGIN + "\n[user]\n\tname = upgrade-check\n\temail = upgrade-check@example.com\n");
-  const env = { HOME: home, USER: "upgrade-check", LOGNAME: "upgrade-check", SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "dumb", PATH: [path.join(home, ".bun", "bin"), bin, "/usr/local/bin", "/usr/bin", "/bin"].join(":") };
+  // CI=true keeps gskills from looking for a new version in a process of its own,
+  // which would still write here while the next step replaces this home.
+  const env = { CI: "true", HOME: home, USER: "upgrade-check", LOGNAME: "upgrade-check", SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "dumb", PATH: [path.join(home, ".bun", "bin"), bin, "/usr/local/bin", "/usr/bin", "/bin"].join(":") };
   return { home, env, skills: path.join(home, ".gskills", "skills"), gskills: (args, extra = {}) => run("gskills", args, { cwd: home, env: { ...env, ...extra } }) };
 }
 
 // v1.1.1 removed daily_cap_attempts, daily_cap_usd and dispatch_cmd with the background merges they controlled, so an update may drop them.
-const optOuts = (h) => {
-  const s = readJson(path.join(h.home, ".gskills", "state.json"));
-  const sync = readJson(path.join(h.home, ".gskills", "sync", "state.json"));
-  return JSON.stringify({ off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, sync: { ...sync.config, track_channel_explicit: undefined, daily_cap_attempts: undefined, daily_cap_usd: undefined, dispatch_cmd: undefined }, files: ["mine.off", "follow/auto.off"].filter((f) => fs.existsSync(path.join(h.home, ".gskills", f))) });
-};
+export function readChoices(home) {
+  const s = readJson(path.join(home, ".gskills", "state.json"));
+  const sync = readJson(path.join(home, ".gskills", "sync", "state.json"));
+  return {
+    choices: JSON.parse(JSON.stringify({ off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, sync: { ...sync.config, track_channel_explicit: undefined, daily_cap_attempts: undefined, daily_cap_usd: undefined, dispatch_cmd: undefined }, files: ["mine.off", "follow/auto.off"].filter((f) => fs.existsSync(path.join(home, ".gskills", f))) })),
+    schedule: sync.schedule ?? null,
+  };
+}
+
+// The choices an update must leave behind. v1.2.0 brought gskills updates
+// off|notify|auto, and an update from an older version records what that install
+// did: off when its schedule was removed or never made, notify when it was
+// check-only. Written out here instead of taken from the updater, so a mistake
+// there fails the check. Everything else stays as it was.
+export function expectedChoices({ choices, schedule }) {
+  if (choices.sync.updates != null) return choices;
+  const settled = (updates, updates_source) => ({ ...choices, sync: { ...choices.sync, mode: "check-only", updates, updates_source } });
+  if (schedule?.removed_at) return settled("off", "kept");
+  if (choices.sync.mode === "check-only") return settled("notify", "kept");
+  return schedule ? choices : settled("off", "assumed");
+}
+
+export const choicesKept = (before, after) => isDeepStrictEqual(after.choices, expectedChoices(before));
 
 function check(from, { tag, manifest, commit }) {
   const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gskills-upgrade-check-"));
@@ -111,7 +132,7 @@ function check(from, { tag, manifest, commit }) {
     fs.mkdirSync(path.join(h.skills, OWN));
     fs.writeFileSync(path.join(h.skills, OWN, "SKILL.md"), '---\nname: ' + OWN + '\nversion: 1.0.0\ndescription: "A skill the user wrote."\n---\n# Mine\n');
     const before = files(h.skills);
-    const choices = optOuts(h);
+    const choices = readChoices(h.home);
     console.log(from + " installed: " + installed.length + " skills, " + edited.length + " edited");
 
     const kept = (when) => {
@@ -122,8 +143,8 @@ function check(from, { tag, manifest, commit }) {
       });
       expect(!lost.length, when + ": every edit is still in place", lost.join(", "));
       expect(now[path.join(OWN, "SKILL.md")] === before[path.join(OWN, "SKILL.md")], when + ": the user's own skill is untouched");
-      const after = optOuts(h);
-      expect(after === choices, when + ": every opt-out is unchanged", choices + "\n" + after);
+      const after = readChoices(h.home);
+      expect(choicesKept(choices, after), when + ": every opt-out is unchanged", "expected " + JSON.stringify(expectedChoices(choices)) + "\nfound    " + JSON.stringify(after.choices));
     };
     const updated = (when, r) => {
       // 4 and 6 mean the update is in and some edits wait for the user.
