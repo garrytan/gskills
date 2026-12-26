@@ -6,6 +6,8 @@
 
 - New `cost-audit` skill, on by default. Ask "What do my scheduled jobs cost, and which runs did nothing?" and it reads the logs OpenClaw and Claude Code already keep. You get one table with a line per job: runs, dollars with failed and quiet runs included, dollars per useful result, the largest cause of the cost, and one suggestion. What counts as useful is a stand-in until you name a better sign for a job. When a price or a call is missing it says so and gives that job no rate. It changes nothing and sends nothing.
 
+- gskills now suggests a skill for a question such as "did any of the runs do nothing?". It used to take "do nothing" as an order to hold off and suggested nothing. If GBrain makes the suggestions for you, this reaches you with a later GBrain release.
+
 ## 1.2.0 (2026-12-26)
 
 - New installs now ask before they update. A new install tells you once when a new version is out, installs nothing by itself, and no longer adds a background job. You choose how gskills updates with one command: `gskills updates notify` is this new default, `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them. The notice comes at the start of a session, after a `gskills` command, or in your OpenClaw chat, and names the three commands. gskills looks at most once a day, in the background.
