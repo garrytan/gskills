@@ -69,9 +69,95 @@ function load() {
     return { tasks: {}, files: {}, runs: [] };
   }
 }
+/**
+ * Write the ledger, after reading it again while holding the lock, so a record
+ * another command wrote a moment ago is kept instead of overwritten.
+ */
 function save(ledger) {
+  acquireLock();
+  try {
+    const disk = load();
+    const tasks = {};
+    for (const name of new Set([...Object.keys(disk.tasks), ...Object.keys(ledger.tasks)])) {
+      tasks[name] = { ...(disk.tasks[name] || {}), ...(ledger.tasks[name] || {}) };
+    }
+    const files = { ...disk.files, ...ledger.files };
+    const runs = [];
+    const seen = new Set();
+    for (const r of [...disk.runs, ...ledger.runs]) {
+      const k = JSON.stringify(r);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      runs.push(r);
+    }
+    const merged = { tasks, files, runs: runs.slice(-50) };
+    Object.assign(ledger, merged);
+    fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
+    writeAtomic(LEDGER, JSON.stringify(merged, null, 1));
+  } finally { releaseLock(); }
+}
+
+/* ---------------- one command at a time ----------------
+ * The ledger is a single file that each command reads, edits and writes back.
+ * Two commands running at once would each write their own copy and one record
+ * would be lost, so copying, finishing, pruning and starting all take one
+ * exclusive lock first, and each of them reads the ledger again once it holds it. */
+const LOCK = path.join(HOME, 'ledger.lock');
+const LOCK_WAIT_MS = Number(process.env.TASK_KEEPER_LOCK_WAIT_SECONDS ?? 120) * 1000;
+const sleep = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* fall through */ } };
+
+function lockHolder() {
+  try { return JSON.parse(fs.readFileSync(LOCK, 'utf8')); } catch { return null; }
+}
+function alive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
+  // A process that has exited but is not reaped yet still answers signal 0, so its
+  // lock would never look stale. On Linux the state field says whether it is gone.
+  try {
+    const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+    const state = stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3);
+    if (state === 'Z' || state === 'X') return false;
+  } catch { /* not Linux, or the process is gone */ }
+  return true;
+}
+let lockDepth = 0;
+function acquireLock() {
+  const mine = lockHolder();
+  if (mine && mine.pid === process.pid) { lockDepth += 1; return; } // finish calls backup
   fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
-  writeAtomic(LEDGER, JSON.stringify(ledger, null, 1));
+  const until = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const fd = fs.openSync(LOCK, 'wx', 0o600);
+      try { fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: now() })); } finally { fs.closeSync(fd); }
+      return;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+    const held = lockHolder();
+    let age = 0;
+    try { age = Date.now() - fs.statSync(LOCK).mtimeMs; } catch { /* gone already */ }
+    // A lock whose process is gone, or a lock file left with no readable pid, is stale and may be cleared.
+    if (held ? !alive(held.pid) : age > 5000) { fs.rmSync(LOCK, { force: true }); continue; }
+    if (Date.now() > until) {
+      throw new Error('Another task-keeper command' + (held && held.pid ? ' (pid ' + held.pid + ')' : '') + ' is still holding ' + LOCK + '. Let it finish, then run this again.');
+    }
+    sleep(50);
+  }
+}
+function releaseLock() {
+  if (lockDepth > 0) { lockDepth -= 1; return; }
+  const held = lockHolder();
+  if (held && held.pid === process.pid) fs.rmSync(LOCK, { force: true });
+}
+async function locked(fn) {
+  acquireLock();
+  try { return await fn(); } finally { releaseLock(); }
+}
+function withLock(fn) {
+  acquireLock();
+  try { return fn(); } finally { releaseLock(); }
 }
 function prepare() {
   for (const d of [HOME, path.join(HOME, 'staging'), path.join(HOME, 'methods')]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -209,16 +295,22 @@ function start(name, asked) {
   prepare();
   const dir = path.join(ROOT, name);
   fs.mkdirSync(dir, { recursive: true });
-  const ledger = load();
-  ledger.tasks[name] ??= { asked, created: now() };
-  ledger.tasks[name].asked = asked;
-  save(ledger);
+  withLock(() => {
+    const ledger = load();
+    ledger.tasks[name] ??= { asked, created: now() };
+    ledger.tasks[name].asked = asked;
+    save(ledger);
+  });
   const m = path.join(dir, 'METHOD.md');
   if (!fs.existsSync(m)) fs.writeFileSync(m, template(name, asked));
   console.log(dir);
 }
 
 async function run(names) {
+  return locked(() => runLocked(names));
+}
+
+async function runLocked(names) {
   const ledger = load();
   const idle = Date.now() - IDLE_DAYS * 864e5;
   const quiet = Date.now() - QUIET_MINUTES * 6e4;
@@ -250,13 +342,15 @@ async function finish(name) {
   const m = path.join(ROOT, name, 'METHOD.md');
   if (!fs.existsSync(m)) throw new Error('No METHOD.md in ' + path.join(ROOT, name));
   if (fs.readFileSync(m, 'utf8').includes(TODO)) throw new Error('METHOD.md still says "' + TODO + '". Fill it in: ' + m);
-  const code = await run([name]);
-  if (code) throw new Error('the copy did not finish cleanly; nothing was marked done. Run backup again. See the lines above.');
-  keepMethod(name);
-  const ledger = load();
-  ledger.tasks[name] ??= { asked: '', created: now() };
-  ledger.tasks[name].finished = now();
-  save(ledger);
+  await locked(async () => {
+    const code = await runLocked([name]);
+    if (code) throw new Error('the copy did not finish cleanly; nothing was marked done. Run backup again. See the lines above.');
+    keepMethod(name);
+    const ledger = load();
+    ledger.tasks[name] ??= { asked: '', created: now() };
+    ledger.tasks[name].finished = now();
+    save(ledger);
+  });
   console.log('Copied and checked: ' + name);
 }
 
@@ -268,23 +362,27 @@ async function prune() {
     console.log(0);
     return;
   }
-  const ledger = load();
+  const paths = Buffer.concat(bufs).toString('utf8').split('\0');
   let n = 0;
   let kept = 0;
-  for (const raw of Buffer.concat(bufs).toString('utf8').split('\0')) {
-    const abs = path.resolve(raw);
-    if (!abs.startsWith(ROOT + path.sep)) { if (raw.trim()) kept += 1; continue; }
-    const rel = abs.slice(ROOT.length + 1).split(path.sep).join('/');
-    const st = statOf(rel);
-    if (!st || !st.isFile()) { kept += 1; continue; }
-    if (!RECREATABLE.test(rel) && !covered(ledger, rel, st)) { kept += 1; continue; }
-    try {
-      fs.unlinkSync(abs);
-      ledger.files[rel].deleted = now(); // the record of the copy stays, so it can be restored
-      n += 1;
-    } catch { kept += 1; }
-  }
-  save(ledger);
+  await locked(async () => {
+    // Read the ledger only after the lock is held, so a copy recorded a moment ago counts.
+    const ledger = load();
+    for (const raw of paths) {
+      const abs = path.resolve(raw);
+      if (!abs.startsWith(ROOT + path.sep)) { if (raw.trim()) kept += 1; continue; }
+      const rel = abs.slice(ROOT.length + 1).split(path.sep).join('/');
+      const st = statOf(rel);
+      if (!st || !st.isFile()) { kept += 1; continue; }
+      if (!RECREATABLE.test(rel) && !covered(ledger, rel, st)) { kept += 1; continue; }
+      try {
+        fs.unlinkSync(abs);
+        ledger.files[rel].deleted = now(); // the record of the copy stays, so it can be restored
+        n += 1;
+      } catch { kept += 1; }
+    }
+    save(ledger);
+  });
   console.error('task-keeper: deleted ' + n + ', kept ' + kept + ' without a checked copy');
   console.log(n);
 }

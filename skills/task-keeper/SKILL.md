@@ -28,6 +28,7 @@ env:
   - TASK_KEEPER_BACKUP_DIR
   - TASK_KEEPER_HOME
   - TASK_KEEPER_IDLE_DAYS
+  - TASK_KEEPER_LOCK_WAIT_SECONDS
   - TASK_KEEPER_PREFIX
   - TASK_KEEPER_QUIET_MINUTES
   - TASK_KEEPER_ROOT
@@ -181,6 +182,11 @@ node skills/task-keeper/scripts/task-keeper.mjs backup
 - It does not schedule itself. To run `backup` hourly, the user adds their own
   cron entry or harness job for the `backup` line above; the skill only makes
   the command safe to repeat, because each run copies only what is not covered.
+- It runs one command at a time. `start`, `backup`, `finish` and `prune` take
+  an exclusive lock on `$TASK_KEEPER_HOME/ledger.lock`, and each reads the
+  ledger again once it holds that lock, so a `start` that lands while a slow
+  copy is still working waits instead of writing over the copy's records. A
+  lock whose process is gone is cleared automatically.
 
 ## Settings
 
@@ -191,5 +197,6 @@ node skills/task-keeper/scripts/task-keeper.mjs backup
 | `TASK_KEEPER_BACKUP_DIR` | `$HOME/.task-keeper/copies` | where a folder copy goes |
 | `TASK_KEEPER_STORAGE` | `folder` | `folder` or `s3` |
 | `TASK_KEEPER_PREFIX` | `tasks` | top-level key prefix for bucket copies |
+| `TASK_KEEPER_LOCK_WAIT_SECONDS` | `120` | how long a command waits for another `task-keeper` command to finish before it gives up |
 | `TASK_KEEPER_IDLE_DAYS` | `0` | days a file must be quiet before a run copies it |
 | `TASK_KEEPER_QUIET_MINUTES` | `0` | minutes a task must be quiet before a run copies it |

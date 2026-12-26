@@ -4,7 +4,7 @@ import { test, expect } from 'bun:test';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const KEEPER = join(import.meta.dir, '..', '..', '..', 'skills', 'task-keeper', 'scripts', 'task-keeper.mjs');
 
@@ -25,7 +25,7 @@ function box() {
     return p;
   };
   const prune = (...paths) => run(['prune'], {}, paths.join('\0') + '\0');
-  return { b, run, put, prune, done: () => rmSync(b, { recursive: true, force: true }) };
+  return { b, env, run, put, prune, done: () => rmSync(b, { recursive: true, force: true }) };
 }
 
 test('a copy is made, deleted, and restored with the same bytes', () => {
@@ -132,6 +132,34 @@ test('paths outside the work folder are never deleted, and neither is a symlink'
   expect(existsSync(precious)).toBe(true);
   x.done();
 });
+
+test('a start that lands during a slow backup keeps both records', async () => {
+  const x = box();
+  // Many small files make the copy run slow enough that the second command starts while it is still working.
+  for (let i = 0; i < 400; i += 1) x.put('report/part-' + i + '.txt', 'x'.repeat(2048));
+  const lock = join(x.env.TASK_KEEPER_HOME, 'ledger.lock');
+  const call = (args) => {
+    // The child's output is dropped on purpose: a pipe nobody reads would fill up and stall the copy.
+    const child = spawn(process.execPath, [KEEPER, ...args], { env: x.env, stdio: 'ignore' });
+    const done = new Promise((r) => child.on('exit', (code) => r({ code })));
+    return { child, done };
+  };
+  const backup = call(['backup']);
+  const until = Date.now() + 30000;
+  while (!existsSync(lock) && Date.now() < until) await new Promise((r) => setTimeout(r, 2));
+  expect(existsSync(lock), 'the backup took the ledger lock').toBe(true);
+  // This start runs while the backup still holds the lock: it waits, then reads the ledger
+  // again with the lock held, so neither record is written over the other.
+  const started = call(['start', 'other', 'a different task']);
+  const [b, s] = await Promise.all([backup.done, started.done]);
+  expect(b.code).toBe(0);
+  expect(s.code).toBe(0);
+  const ledger = JSON.parse(readFileSync(join(x.env.TASK_KEEPER_HOME, 'ledger.json'), 'utf8'));
+  expect(Object.keys(ledger.tasks)).toContain('other'); // the record start wrote
+  expect(Object.keys(ledger.files).length).toBe(400); // the records the backup wrote
+  expect(existsSync(lock)).toBe(false); // the lock is released when both commands are done
+  x.done();
+}, 60000);
 
 test('status --check is ok after a clean run and reports an empty one', () => {
   const x = box();
