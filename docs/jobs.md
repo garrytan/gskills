@@ -446,7 +446,7 @@ git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~
 
 Say something like: "What do my scheduled jobs cost, and which runs did nothing?"
 
-- **Skill:** [cost-audit](../skills/cost-audit/SKILL.md), in the default set. What do my agents' jobs cost?
+- **Skill:** [cost-audit](../skills/cost-audit/SKILL.md), in the default set. What do my agents' scheduled jobs cost, and which runs did nothing?
 - **Works:** standalone (no GBrain needed; included in a default 114-skill standalone install).
 - **It needs:** Node.js 22.15+ and the logs OpenClaw or Claude Code already keep on the machine that runs the jobs. No account, no key, nothing is sent anywhere.
 - **Saves to your brain:** no.

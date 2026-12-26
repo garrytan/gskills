@@ -30,6 +30,7 @@ function openclaw({ jobs, runs, sessions = [], keepOpen = false }) {
   state.exec(`pragma journal_mode=wal;
     create table cron_jobs (job_id text primary key, name text not null, job_json text not null);
     create table task_runs (task_id text primary key, runtime text, source_id text, child_session_key text, agent_id text, run_id text, status text, created_at integer, started_at integer, ended_at integer, detail_json text)`);
+  state.exec('begin');
   for (const j of jobs) state.prepare('insert into cron_jobs values (?,?,?)').run(j.id, j.name, JSON.stringify({ payload: { kind: j.kind ?? 'agentTurn' }, sessionTarget: j.session ?? 'isolated', delivery: { mode: j.delivery ?? 'announce' } }));
   for (const [i, r] of runs.entries()) {
     const detail = { status: 'ok', sessionId: r.session, delivered: true, deliveryStatus: 'delivered', summary: 'made-up answer', ...r.detail };
@@ -38,11 +39,12 @@ function openclaw({ jobs, runs, sessions = [], keepOpen = false }) {
   const agent = new DatabaseSync(path.join(dir, 'agents/main/agent/openclaw-agent.sqlite'));
   agent.exec(`pragma journal_mode=wal;
     create table session_windows (session_id text primary key, session_key text, previous_session_id text, reason text, created_at integer, spawned_by text, parent_session_key text);
-    create table transcript_events (session_id text, seq integer, event_json text, event_zstd blob, message_role text);
+    create table transcript_events (session_id text, seq integer, event_json text, event_zstd blob, message_role text, primary key (session_id, seq));
     create table session_usage_sources (source_id integer primary key, session_id text, family_key text);
     create table session_usage_tools (source_id integer, quarter_time integer, tool text, calls integer);
     create table session_transcript_archives (session_id text, session_key text, encoding text, archive_blob blob, created_at integer);
     create table session_usage_models (source_id integer, quarter_time integer, model text, calls integer, input real, output real, cache_read real, cache_write real, total_cost real, missing_cost_entries integer)`);
+  agent.exec('begin');
   for (const [i, s] of sessions.entries()) {
     if (!s.cleared) agent.prepare('insert into session_windows values (?,?,?,?,?,?,?)').run(s.id, s.key, null, 'initial', s.at, s.parent ?? null, s.parent ?? null);
     if (s.cleared === 'archived') agent.prepare('insert into session_transcript_archives values (?,?,?,?,?)').run(s.id, s.key, 'zstd', zlib.zstdCompressSync(Buffer.from(`{"type":"session"}\n${s.events.map((message, seq) => JSON.stringify({ type: 'message', id: `${s.id}-${seq}`, timestamp: iso(s.at + 1000 + seq), message })).join('\n')}\n`)), s.at + HOUR);
@@ -56,6 +58,8 @@ function openclaw({ jobs, runs, sessions = [], keepOpen = false }) {
       agent.prepare('insert into session_usage_models values (?,?,?,?,?,?,?,?,?,?)').run(i, 0, 'example/model', s.total.calls, 10, 10, 0, 0, s.total.cost, 0);
     }
   }
+  state.exec('commit');
+  agent.exec('commit');
   if (keepOpen) return { dir, close() { state.close(); agent.close(); } };
   state.close();
   agent.close();
@@ -96,8 +100,8 @@ describe('OpenClaw', () => {
     one([user('secret question'), billed('a', 0.02, { text: 'secret answer' })], { zstd: true, detail: { summary: 'secret answer' } });
     for (const args of [[], ['--runs'], ['--json'], ['--useful', 'digest=text:secret']]) expect(audit(...args).stdout).not.toContain('secret answer');
     const { stdout } = audit();
-    expect(stdout).toContain('| digest, OpenClaw | 1 | $0.020 (reported) | $0.020 (1 delivered) |');
-    expect(stdout).toContain('only a stand-in: message delivered. Nobody checked whether it helped.');
+    expect(stdout).toContain('| digest, OpenClaw | 1 | $0.020 (reported) | $0.020 (1 confirmed delivery) |');
+    expect(stdout).toContain('only a stand-in: a confirmed delivery. Nobody checked whether it helped.');
   });
 
   test('a call that is in two logs counts once', () => {
@@ -156,7 +160,7 @@ describe('OpenClaw', () => {
     expect(job).toMatchObject({ cost_usd: null, cost_known_usd: 0.02, cost_per_useful_usd: null });
     expect(audit().stdout).toContain('at least $0.020, 1 of 1 run not known | no rate, cost not known');
     home = path.join(home, 'first'); one([user()], { detail: { status: 'error', delivered: false, error: 'job execution timed out (last phase: model-call-started)' } });
-    expect(audit().stdout).toContain('| not known | no rate, cost not known (0 delivered) |');
+    expect(audit().stdout).toContain('| not known | no rate, cost not known (0 confirmed deliveries) |');
   });
 
   test('a free model costs $0, a refused call costs $0, a model without a price is missing', () => {
@@ -196,6 +200,71 @@ describe('OpenClaw', () => {
     expect(json().jobs).toHaveLength(1);
     expect(json().jobs[0]).toMatchObject({ runs: 1, cost_usd: 0, largest_cause: 'a command, no model' });
   });
+
+  test('every way OpenClaw ends a run gets its own state', () => {
+    const none = { status: undefined, sessionId: undefined, delivered: undefined, deliveryStatus: undefined, summary: undefined };
+    const state = (r, events) => {
+      home = path.join(root, `state-${n += 1}`);
+      openclaw({ jobs: [{ id: J, name: 'watch' }], runs: [{ job: J, session: uuid(1), at: at(), ...(events ? {} : { key: `agent:main:cron:${J}` }), ...r }], sessions: events ? [own(J, 1, events)] : [] });
+      const [job] = json().jobs;
+      return job && { ...job.run_list[0], useful: job.useful, unclear: job.useful_unclear, missing: job.missing, sign: job.useful_sign, unknown_runs: job.unknown };
+    };
+    const talk = [user(), billed('a', 0.02)];
+    const quiet = { ok: true, quiet: true, unknown: false, failure: null, cost_usd: 0, calls: 0, useful: 0, missing: null };
+    expect(state({ status: 'succeeded', detail: { ...none, triggerFired: false, triggerStateChanged: false } })).toMatchObject(quiet);
+    expect(state({ status: 'failed', detail: { ...none, status: 'skipped', triggerFired: false, error: 'queued manual run skipped: trigger condition not met' } })).toMatchObject(quiet);
+    expect(state({ detail: { ...none, status: 'error', triggerFired: false, error: 'made-up script error' } })).toMatchObject({ ok: false, failure: 'could not run the check that comes before it', cost_usd: 0, missing: null });
+    expect(state({ detail: { ...none, status: 'ok', deliveryStatus: 'not-requested', summary: 'Automation scratch is explicitly empty' } })).toMatchObject(quiet);
+    expect(state({ detail: { delivered: false, deliveryStatus: 'not-delivered', result: { outcome: 'no_change' } } }, talk)).toMatchObject({ quiet: true, cost_usd: 0.02 });
+    expect(state({ detail: { delivered: false, deliveryStatus: 'not-delivered', deliverySuppressionReason: 'channel_transform' } }, talk)).toMatchObject({ ok: true, quiet: false, useful: 0 });
+    expect(state({ detail: { delivery: { messageToolSentTo: [{ channel: 'example' }] } } }, [user(), billed('a', 0.02, { text: 'NO_REPLY' })])).toMatchObject({ quiet: false, useful: 1 });
+    expect(state({}, talk)).toMatchObject({ ok: true, quiet: false, unknown: false, useful: 1, cost_usd: 0.02 });
+    expect(state({ status: 'failed', detail: { completionStatus: 'failed', delivered: false, deliveryStatus: 'not-delivered' } }, talk)).toMatchObject({ ok: false, failure: 'could not deliver its message', cost_usd: 0.02 });
+    expect(state({ status: 'failed', detail: { completionStatus: 'unknown', delivered: undefined, deliveryStatus: 'unknown' } }, talk)).toMatchObject({ ok: true, unknown: true, failure: null, unclear: 1, cost_usd: 0.02 });
+    expect(audit().stdout).toContain('| 1 (1 unknown) | $0.020 (reported) | no rate, not known for 1 run');
+    expect(state({ status: 'succeeded', detail: none }, talk)).toMatchObject({ ok: true, unknown: true, unknown_runs: 1, unclear: 1 });
+    expect(state({ status: 'cancelled', detail: none })).toMatchObject({ ok: false, failure: 'was cancelled', cost_usd: null, missing: ['the log does not say whether a model ran'] });
+    expect(state({ status: 'lost', detail: none })).toMatchObject({ ok: false, failure: 'was interrupted', cost_usd: null });
+    expect(state({ status: 'timed_out', detail: { ...none, status: 'error', error: 'cron: agent setup timed out before runner start' } })).toMatchObject({ ok: false, failure: 'timed out', cost_usd: 0, missing: null });
+    for (const status of ['queued', 'running']) expect(state({ status, detail: none })).toBeUndefined();
+  });
+
+  test('a run that timed out inside a command has no broken-off call', () => {
+    const result = { role: 'toolResult', toolName: 'exec', isError: true };
+    const timeout = (step) => ({ detail: { status: 'error', delivered: false, error: `cron: job execution timed out (last phase: ${step})` } });
+    one([user(), billed('a', 0.02, { stop: 'toolUse' }), result], timeout('tool-execution-started'));
+    expect(json().jobs[0]).toMatchObject({ failed: 1, cost_usd: 0.02, missing: null });
+    for (const step of ['model-call-started', 'assistant-output-started', 'turn-accepted']) {
+      home = path.join(root, `step-${step}`); one([user(), billed('a', 0.02, { stop: 'toolUse' }), result], timeout(step));
+      expect(json().jobs[0].cost_usd).toBeNull();
+    }
+  });
+
+  test('a delivery and an answer never share a name', () => {
+    openclaw({
+      jobs: [{ id: J, name: 'digest' }, { id: uuid(901), name: 'tidy', delivery: 'none' }],
+      runs: [{ job: J, session: uuid(1), at: at() }, ...[2, 3].map((i) => ({ job: uuid(901), session: uuid(i), at: at(), detail: { delivered: false, deliveryStatus: 'not-requested' } }))],
+      sessions: [own(J, 1, [user(), billed('a', 0.02)]), ...[2, 3].map((i) => own(uuid(901), i, [user(), billed(`b${i}`, 0.01)]))],
+    });
+    const { stdout } = audit();
+    expect(stdout).toContain('$0.020 (1 confirmed delivery)');
+    expect(stdout).toContain('$0.010 (2 answers without a delivery)');
+    expect(audit('--useful', 'digest=answered').stdout).toContain('(1 answer, delivered or not)');
+  });
+
+  test('a long history reads each conversation once', () => {
+    const jobs = Array.from({ length: 20 }, (_, i) => ({ id: uuid(800 + i), name: `job ${i}`, session: i ? 'isolated' : 'session:room' }));
+    const start = Date.now() - 100 * HOUR;
+    const runs = Array.from({ length: 2000 }, (_, i) => ({ job: jobs[i % 20].id, session: uuid(i % 20 ? 1000 + i : 1), at: start + i * 100_000, ...(i % 20 ? {} : { key: 'agent:main:room' }) }));
+    const room = runs.filter((r) => r.key).flatMap((r, i) => [user('x', { at: r.at + 1 }), billed(`room${i}`, 0.01, { at: r.at + 2 }), ...Array.from({ length: 40 }, (_, k) => user('a person', { at: r.at + 70_000 + k }))]);
+    openclaw({ jobs, runs, sessions: [{ id: uuid(1), key: 'agent:main:room', at: start, events: room }, ...runs.filter((r) => !r.key).map((r, i) => ({ id: r.session, key: `agent:main:cron:${r.job}`, at: r.at, events: [user(), billed(`a${i}`, 0.01), user(), billed(`b${i}`, 0.01)] })),
+      ...Array.from({ length: 3000 }, (_, i) => ({ id: uuid(5000 + i), key: `agent:main:chat:${i}`, at: start, events: [] }))] });
+    const from = Date.now();
+    const out = json();
+    expect(Date.now() - from).toBeLessThan(10_000);
+    expect(out.jobs.reduce((t, j) => t + j.runs, 0)).toBe(2000);
+    expect(out.jobs.reduce((t, j) => t + j.cost_usd, 0)).toBeCloseTo(1900 * 0.02 + 100 * 0.01, 6);
+  }, 60_000);
 
   test('reading leaves the folder as it was, and works while OpenClaw has it open', () => {
     const list = (dir) => fs.readdirSync(dir, { recursive: true }).map(String).sort();
@@ -281,6 +350,23 @@ describe('Claude Code', () => {
     expect(json('--all').jobs).toHaveLength(2);
   });
 
+  test('calls Claude Code makes on its own make a loop an "at least", never a made-up figure', () => {
+    const loop = (c, ids) => { for (const id of ids) { c.raw({ type: 'system', subtype: 'scheduled_task_fire', taskId: 'abc123', cron: '0 * * * *' }); c.turn('scheduled', 'check', { scheduledTaskId: 'abc123' }); c.answer(id); } };
+    const make = (name, build) => { home = path.join(root, `own-calls-${name}`); claude('a', build); return json().jobs[0]; };
+    expect(make('open', (c) => { c.turn('human'); c.answer('m1'); loop(c, ['m2', 'm3']); })).toMatchObject({ at_least: true, cost_usd: null, cost_per_useful_usd: null, missing: null, useful: 2 });
+    expect(json().jobs[0].cost_known_usd).toBeCloseTo(2 * callCost, 10);
+    expect(audit().stdout).toContain('It does not say what they cost.');
+    expect(make('gap', (c) => { c.turn('human'); c.answer('m1'); loop(c, ['m2', 'm3']); c.total(3 * callCost + 0.5); }).at_least).toBe(true);
+    const { stdout } = audit();
+    expect(stdout).toContain('no rate, calls are missing (2 answers without a delivery)');
+    expect(stdout).toContain('such as suggesting the next prompt');
+    expect(stdout).toContain('In the finished sessions here they cost $0.500 of $0.500');
+    expect(make('whole', (c) => { c.turn('human'); c.answer('m1'); loop(c, ['m2', 'm3']); c.total(3 * callCost); })).toMatchObject({ at_least: false, missing: null });
+    expect(json().jobs[0].cost_usd).toBeCloseTo(2 * callCost, 10);
+    expect(make('single', (c) => { loop(c, ['m2']); c.total(callCost + 0.5); })).toMatchObject({ at_least: false });
+    expect(json().jobs[0].cost_usd).toBeCloseTo(callCost + 0.5, 10);
+  });
+
   test('a run OpenClaw made through Claude Code is counted once, under the OpenClaw job', () => {
     const J = uuid(900);
     openclaw({ jobs: [{ id: J, name: 'digest' }], runs: [{ job: J, session: uuid(1), at: Date.now() - 3 * HOUR }], sessions: [own(J, 1, [user(), { ...tokensOnly('x', 'claude-haiku-5-5'), provider: 'claude-cli', responseId: undefined }])] });
@@ -305,6 +391,28 @@ describe('prices and output', () => {
     expect(cost({ model: 'm', input: 1000, speed: 'fast' })).toBeNull();
     expect(cost({ model: 'm', cacheRead: 1000 })).toBeNull();
     expect(modelKey('anthropic/claude-opus-4.6-20260101')).toBe('claude-opus-4-6');
+  });
+
+  test('OpenAI cache writes cost what OpenAI says, also when the log has $0 for them', () => {
+    const prices = loadPrices();
+    const cost = (c) => priceCall({ model: 'openai/gpt-6.3-astra', ...c }, prices).cost;
+    expect(cost({ cacheWrite: 100_000 })).toBeCloseTo(1, 12);
+    expect(cost({ cacheWrite: 100_000, cacheWrite12h: 100_000 })).toBeCloseTo(2, 12);
+    expect(cost({ cacheWrite: 300_000 })).toBeCloseTo(6, 12);
+    expect(cost({ cacheWrite: 100_000, output: 1000, programTotal: 0.04 })).toBeCloseTo(1.04, 12);
+    expect(cost({ cacheWrite: 100_000, programTotal: 1.5 })).toBe(1.5);
+    expect(priceCall({ model: 'gpt-5.5', cacheWrite: 100_000 }, prices).cost).toBeCloseTo(0.5, 12);
+    for (const [name, row] of Object.entries(prices.models).filter(([k]) => k.startsWith('gpt-'))) {
+      for (const part of [row, row.over].filter(Boolean)) {
+        const late = part.cache_write_12h !== undefined;
+        expect([name, part.cache_write / part.input]).toEqual([name, late ? 1.25 : 1]);
+        if (late) expect(part.cache_write_12h / part.input).toBe(2.5);
+      }
+    }
+    const J = uuid(900);
+    const wrote = (id, write) => ({ ...billed(id, 0), model: 'gpt-6.3-astra', usage: { input: 1000, output: 0, cacheWrite: 100_000, totalTokens: 101_000, cost: { input: 0.008, cacheWrite: write, total: 0.008 + write } } });
+    openclaw({ jobs: [{ id: J, name: 'digest' }], runs: [0, 1, 2].map((i) => ({ job: J, session: uuid(i + 1), at: at() })), sessions: [0, 1, 2].map((write) => own(J, write + 1, [user(), wrote(`w${write}`, write)])) });
+    expect(json().jobs[0].run_list.map((r) => Number(r.cost_usd.toFixed(6)))).toEqual([1.008, 1.008, 2.008]);
   });
 
   test('nothing to read is said, not shown as $0', () => {

@@ -71,7 +71,7 @@ These set descriptions apply to linked installations. Standalone installs select
 | [content-atom-extractor](../skills/content-atom-extractor/SKILL.md) | default | Mine a full text the user provides (an article, essay, book chapter, newsletter, talk transcript, thread) for content atoms: the stories, quotes, insights, frameworks and... | no |
 | [context-now](../skills/context-now/SKILL.md) | default | Read the machine clock and GBrain calendar pages before stating the user's current local time, date, countdown, or upcoming call; never compute a clock offset or countdown from... | every turn, level 1 (assist) and up |
 | [conversation-archive](../skills/conversation-archive/SKILL.md) | default | Import AI-assistant chat exports (ChatGPT, Claude, Perplexity) and agent session transcripts into the brain as one dated page per conversation under conversations/, validate each... | no |
-| [cost-audit](../skills/cost-audit/SKILL.md) | default | What do my agents' jobs cost? | no |
+| [cost-audit](../skills/cost-audit/SKILL.md) | default | What do my agents' scheduled jobs cost, and which runs did nothing? | no |
 | [daily-task-manager](../skills/daily-task-manager/SKILL.md) | default | Task lifecycle management with stable task IDs. | no |
 | [daily-task-prep](../skills/daily-task-prep/SKILL.md) | default | Morning preparation. | no |
 | [essay-review](../skills/essay-review/SKILL.md) | default | Review an essay, article or long post before it is published, with two models from different labs reading it independently for factual errors, weak arguments, lines a hostile... | no |

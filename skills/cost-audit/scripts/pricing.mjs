@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const LIST = fileURLToPath(new URL('../prices.json', import.meta.url));
-const KEYS = ['input', 'output', 'cache_read', 'cache_write', 'cache_write_1h'];
+const KEYS = ['input', 'output', 'cache_read', 'cache_write', 'cache_write_1h', 'cache_write_12h'];
 
 export function modelKey(model) {
   return String(model ?? '').toLowerCase().replace(/^.*\//, '').replace(/^global\.anthropic\./, '')
@@ -28,11 +28,15 @@ export function loadPrices(extraFile = null, freeModels = []) {
   return { asOf: list.as_of, extraFile, models, free: new Set(freeModels.map((m) => m.toLowerCase())) };
 }
 
-// A call: {id, model, at, input, output, cacheRead, cacheWrite, cacheWrite1h, webSearches, tier, speed, geo, reported, programCost, programTotal, summed}
+// A call: {id, model, at, input, output, cacheRead, cacheWrite, cacheWrite1h, cacheWrite12h, webSearches, tier, speed, geo, reported, programCost, programTotal, summed}
 // `summed` marks a row that adds up several calls, so its prompt size says nothing about one call.
 export function priceCall(call, prices) {
   if (call.reported !== undefined) return { cost: call.reported, basis: 'reported', input: call.reportedParts?.input, output: call.reportedParts?.output };
-  if (call.programTotal !== undefined) return { cost: call.programTotal, basis: 'program' };
+  if (call.programTotal !== undefined) {
+    // OpenClaw has no price for a cache write on some OpenAI models and adds it as $0, so its own total is then too low.
+    const own = call.cacheWrite > 0 && /^gpt-/.test(modelKey(call.model)) ? priceCall({ ...call, programTotal: undefined }, prices) : null;
+    return own?.cost > call.programTotal * 1.01 ? own : { cost: call.programTotal, basis: 'program' };
+  }
   const missing = (why) => (call.programCost > 0 ? { cost: call.programCost, basis: 'program' } : { cost: null, why });
   const tokens = [call.input, call.output, call.cacheRead, call.cacheWrite].map((n) => n ?? 0);
   if (!tokens.some((n) => n > 0) && !call.webSearches) return { cost: 0, basis: 'calculated', input: 0, output: 0 };
@@ -49,7 +53,8 @@ export function priceCall(call, prices) {
     row = row.over;
   }
   const hour = Math.min(call.cacheWrite1h ?? 0, tokens[3]);
-  const parts = [[tokens[0], 'input'], [tokens[2], 'cache_read'], [tokens[3] - hour, 'cache_write'], [hour, 'cache_write_1h']];
+  const long = Math.min(call.cacheWrite12h ?? 0, tokens[3] - hour);
+  const parts = [[tokens[0], 'input'], [tokens[2], 'cache_read'], [tokens[3] - hour - long, 'cache_write'], [hour, 'cache_write_1h'], [long, 'cache_write_12h']];
   let input = 0;
   for (const [n, key] of parts) {
     if (!n) continue;

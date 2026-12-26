@@ -41,14 +41,26 @@ export function linkExternal(sources) {
   const claude = sources.find((s) => s.program === 'Claude Code');
   const openclaw = sources.find((s) => s.program === 'OpenClaw');
   let loose = 0;
+  const byJob = Map.groupBy(openclaw?.runs ?? [], (r) => r.job);
   for (const turn of claude?.external ?? []) {
-    const run = openclaw?.runs.find((r) => r.job === turn.job && turn.at >= r.start - 1000 && turn.at <= r.end + 1000);
+    const run = byJob.get(turn.job)?.find((r) => turn.at >= r.start - 1000 && turn.at <= r.end + 1000);
     if (!run) { loose += 1; continue; }
     if (!run.linked) { run.linked = true; run.calls = run.calls.filter((c) => !c.viaCli && !(c.summed && !c.helper)); }
     run.calls.push(...turn.calls);
     if (turn.calls.length) run.missing = null;
   }
   if (loose) claude.notes.push(`${plural(loose, 'run')} that OpenClaw made through Claude Code ${loose === 1 ? 'is' : 'are'} left out here, because OpenClaw's own record of ${loose === 1 ? 'it was' : 'them was'} not read.`);
+}
+
+// Claude Code makes calls of its own that its log leaves out. Only the total it writes when a session ends shows them.
+function sessionGap(session, prices) {
+  if (!session) return null;
+  if (session.gap === undefined) {
+    const logged = session.calls().map((c) => priceCall(c, prices).cost);
+    const gap = session.total - sum(logged, (c) => c ?? 0);
+    session.gap = logged.includes(null) ? null : gap > session.total * 0.01 + 1e-9 ? gap : 0;
+  }
+  return session.gap;
 }
 
 export function priceRuns(runs, prices) {
@@ -59,7 +71,7 @@ export function priceRuns(runs, prices) {
     const key = `${run.program}:${run.job}:${run.id}`;
     if (once.has(key)) continue;
     once.add(key);
-    const r = { ...run, cost: 0, bases: new Set(), why: run.missing ? [run.missing] : [], helpers: 0, input: 0, output: 0, callCount: 0, promptTokens: 0, split: true };
+    const r = { ...run, cost: 0, bases: new Set(), why: run.missing ? [run.missing] : [], helpers: 0, input: 0, output: 0, callCount: 0, promptTokens: 0, split: true, atLeast: Boolean(run.partial) && sessionGap(run.session, prices) !== 0 };
     for (const call of run.calls) {
       if (seen.has(call.id)) continue;
       seen.add(call.id);
@@ -77,6 +89,7 @@ export function priceRuns(runs, prices) {
       if (run.missing) { /* a total that lacks a call is no total */ } else if (r.why.length) Object.assign(r, { cost: run.programTotal, why: [], split: false, bases: new Set(['program']) });
       else if (run.programTotal > r.cost * 1.01 + 1e-9 && !r.bases.has('free')) { r.input += run.programTotal - r.cost; r.cost = run.programTotal; r.bases.add('program'); }
     }
+    if (r.bases.has('free') && r.cost === 0) r.atLeast = false;
     kept.push(r);
   }
   return kept;
@@ -90,14 +103,18 @@ export function parseSign(text) {
   return { kind: m[1], value: m[1] === 'text' ? new RegExp(m[2], 'iu') : m[1] === 'count' ? Number(m[2]) : m[2], source: m[2] };
 }
 
+// One name for each kind of result: a delivery is never called an answer, nor an answer a delivery.
 const SIGN_WORDS = {
-  delivered: () => ['delivered', 'message delivered'], answered: () => ['with an answer', 'answered'], finished: () => ['finished', 'finished without an error'],
-  tool: (s) => [`used ${s.source}`, `used ${s.source}`], text: () => ['matching your text', 'the answer matches your text'], count: () => ['counted by you', 'counted by you'],
+  delivered: () => ['confirmed delivery', 'confirmed deliveries', 'a confirmed delivery'],
+  answered: (s, any) => (any ? ['answer, delivered or not', 'answers, delivered or not', 'an answer, delivered or not'] : ['answer without a delivery', 'answers without a delivery', 'an answer without a delivery']),
+  finished: () => ['finished', 'finished', 'a run that finished without an error'],
+  tool: (s) => [`used ${s.source}`, `used ${s.source}`, `used ${s.source}`], text: () => ['matching your text', 'matching your text', 'the answer matches your text'], count: () => ['counted by you', 'counted by you', 'counted by you'],
 };
 
 // true, false, or null when the log can't tell
 function isUseful(run, sign) {
   if (!run.ok) return false;
+  if (run.ended === false) return null;
   if (sign.kind === 'finished') return true;
   if (sign.kind === 'delivered') return run.delivered;
   if (sign.kind === 'answered') return run.quiet ? false : run.text === null ? null : run.text !== '';
@@ -135,10 +152,11 @@ function advise(job, meta) {
   if (cause.kind === 'output') return [`writing the answer, ${share}`, 'Ask for only what is new, in a shorter form.'];
   if (cause.kind === 'work') return [`the work itself, ${share}`, 'The log does not split this cost further. Look at the most expensive run with --runs.'];
   const calls = sum(runs, (r) => r.callCount);
+  const active = runs.filter((r) => r.callCount).length;
   const each = Math.round(sum(runs, (r) => r.promptTokens) / Math.max(1, calls));
   const label = `text the model reads, ${share}: ${plural(calls, 'call')} of about ${each.toLocaleString('en-US')} tokens`;
-  if (meta.shared && runs.length > 1) return [label, 'Its runs share one conversation that keeps growing. Start each run in a new one.'];
-  if (calls / runs.length >= 4) return [label, 'Let a script fetch the data in one step, so the model does not read everything again at every step.'];
+  if (meta.shared && active > 1) return [label, 'Its runs share one conversation that keeps growing. Start each run in a new one.'];
+  if (calls / active >= 4) return [label, 'Let a script fetch the data in one step, so the model does not read everything again at every step.'];
   return [label, 'Shorten its instructions and hand it only the data it needs.'];
 }
 
@@ -160,12 +178,12 @@ export function audit({ sources, prices, signs = [], labels = new Map(), all = f
       const sign = given?.sign ?? (source.program === 'Claude Code' || meta.noDelivery ? { kind: 'answered' } : { kind: 'delivered' });
       const marks = sign.kind === 'count' ? null : runs.map((r) => isUseful(r, sign));
       const job = {
-        program: source.program, name, runs, failed: runs.filter((r) => !r.ok).length, quiet: runs.filter((r) => r.ok && r.quiet).length, cost: sum(runs, (r) => r.cost),
+        program: source.program, name, runs, failed: runs.filter((r) => !r.ok).length, quiet: runs.filter((r) => r.ok && r.quiet).length, unknown: runs.filter((r) => r.unknown).length, atLeast: runs.some((r) => r.atLeast), cost: sum(runs, (r) => r.cost),
         basis: [...new Set(runs.flatMap((r) => [...r.bases]))].sort(), missing: [...new Set(runs.flatMap((r) => r.why))], unpriced: runs.filter((r) => r.why.length).length,
-        sign: SIGN_WORDS[sign.kind](sign), own: Boolean(given), useful: marks ? marks.filter((m) => m === true).length : sign.value, unclear: marks ? marks.filter((m) => m === null).length : 0,
+        sign: SIGN_WORDS[sign.kind](sign, given || runs.some((r) => r.delivered)), own: Boolean(given), useful: marks ? marks.filter((m) => m === true).length : sign.value, unclear: marks ? marks.filter((m) => m === null).length : 0,
       };
       job.missing = job.missing.length ? job.missing : null;
-      job.perUseful = !job.missing && !job.unclear && job.useful > 0 ? job.cost / job.useful : null;
+      job.perUseful = !job.missing && !job.atLeast && !job.unclear && job.useful > 0 ? job.cost / job.useful : null;
       job.cause = causeOf(job);
       [job.causeText, job.suggestion] = advise(job, meta);
       if (meta.unnamed && runs.length === 1 && !all && !labels.has(meta.short)) hidden.push(job); else jobs.push(job);
@@ -180,7 +198,8 @@ function headline(jobs) {
   if (!jobs.length) return 'No scheduled runs were found in this period.';
   const total = sum(jobs, (j) => j.cost);
   const gaps = jobs.filter((j) => j.missing);
-  const tail = gaps.length ? ` ${plural(gaps.length, 'job')} could not be priced fully, so the real total is higher.` : '';
+  const low = jobs.filter((j) => j.atLeast && !j.missing).length;
+  const tail = gaps.length ? ` ${plural(gaps.length, 'job')} could not be priced fully, so the real total is higher.` : low ? ` The cost of ${plural(low, 'job')} is only an "at least", so the real total can be higher.` : '';
   if (total === 0) return gaps.length ? `No total can be given: ${gaps.length === jobs.length ? 'no job' : `only ${jobs.length - gaps.length} of ${jobs.length} jobs`} could be priced.` : `${plural(jobs.length, 'job')} ran, and none of them cost anything.`;
   const waste = jobs.map((j) => ({ j, kind: 'quiet', n: j.quiet, cost: sum(j.runs.filter((r) => r.ok && r.quiet), (r) => r.cost) }))
     .concat(jobs.map((j) => ({ j, kind: 'failed', n: j.failed, cost: sum(j.runs.filter((r) => !r.ok), (r) => r.cost) }))).sort((a, b) => b.cost - a.cost)[0];
@@ -188,6 +207,12 @@ function headline(jobs) {
   if (waste.cost >= total * 0.1) return `${waste.j.name}: ${waste.n} of ${plural(waste.j.runs.length, 'run')} ${waste.kind === 'quiet' ? 'had nothing to say' : 'failed'} and cost ${money(waste.cost)}, ${pct(waste.cost)} of the ${money(total)} all jobs cost together.${tail}`;
   const top = jobs[0];
   return `${top.name} costs the most: ${money(top.cost)}, ${pct(top.cost)} of the ${money(total)} all jobs cost together.${tail}`;
+}
+
+function gapWords(jobs) {
+  const sessions = [...new Set(jobs.flatMap((j) => j.runs.filter((r) => r.atLeast && r.session?.gap > 0).map((r) => r.session)))];
+  if (!sessions.length) return 'It does not say what they cost.';
+  return `In the finished sessions here they cost ${money(sum(sessions, (s) => s.gap))} of ${money(sum(sessions, (s) => s.total))}, and nothing shows which run they belong to.`;
 }
 
 const BASIS = { reported: 'reported', calculated: 'calculated', program: 'program total', free: 'free' };
@@ -198,18 +223,20 @@ export function render(result, { since, until, prices, sources }) {
   if (result.jobs.length) {
     out.push('| Job | Runs | Cost, all runs | Cost per useful result | Largest cause | Suggestion |', '|---|---|---|---|---|---|');
     for (const j of result.jobs) {
-      const bad = [j.failed && `${j.failed} failed`, j.quiet && `${j.quiet} quiet`].filter(Boolean).join(', ');
-      const cost = j.missing ? (j.cost > 0 ? `at least ${money(j.cost)}, ${j.unpriced} of ${plural(j.runs.length, 'run')} not known` : 'not known') : `${money(j.cost)}${j.basis.length ? ` (${j.basis.map((b) => BASIS[b]).join(' + ')})` : ''}`;
-      const useful = `${j.useful} ${j.sign[0]}`;
-      const rate = j.missing ? `no rate, cost not known (${useful})` : j.unclear ? `no rate, not known for ${plural(j.unclear, 'run')} (${useful})` : j.useful === 0 ? `none ${j.sign[0]}` : `${money(j.perUseful)} (${useful})`;
+      const bad = [j.failed && `${j.failed} failed`, j.quiet && `${j.quiet} quiet`, j.unknown && `${j.unknown} unknown`].filter(Boolean).join(', ');
+      const cost = j.missing ? (j.cost > 0 ? `at least ${money(j.cost)}, ${j.unpriced} of ${plural(j.runs.length, 'run')} not known` : 'not known') : `${j.atLeast ? 'at least ' : ''}${money(j.cost)}${j.basis.length ? ` (${j.basis.map((b) => BASIS[b]).join(' + ')})` : ''}`;
+      const useful = `${j.useful} ${j.useful === 1 ? j.sign[0] : j.sign[1]}`;
+      const rate = j.missing ? `no rate, cost not known (${useful})` : j.atLeast ? `no rate, calls are missing (${useful})` : j.unclear ? `no rate, not known for ${plural(j.unclear, 'run')} (${useful})` : j.useful === 0 ? `none (${useful})` : `${money(j.perUseful)} (${useful})`;
       out.push(`| ${j.name}, ${j.program} | ${j.runs.length}${bad ? ` (${bad})` : ''} | ${cost} | ${rate} | ${j.causeText} | ${j.suggestion} |`);
     }
     out.push('');
   }
   out.push(`Period: ${day(since)} to ${day(until)} UTC. Read: ${sources.map((s) => s.program).join(' and ') || 'nothing'}.`, '');
-  const signs = new Set(result.jobs.filter((j) => !j.own).map((j) => j.sign[1]));
+  const signs = new Set(result.jobs.filter((j) => !j.own).map((j) => j.sign[2]));
   if (signs.size) out.push(`- What counts as useful here is only a stand-in: ${[...signs].join(', or ')}. Nobody checked whether it helped. Name a better sign for a job with --useful.`);
-  if (result.jobs.some((j) => j.quiet)) out.push('- Quiet: the run ended without an error and had nothing to say. It may still have changed files.');
+  if (result.jobs.some((j) => j.quiet)) out.push('- Quiet: the run ended without an error and had nothing to say, or its check found nothing to do and no model started. It may still have changed files.');
+  if (result.jobs.some((j) => j.unknown)) out.push('- Unknown: the run ended, but OpenClaw did not note whether its message arrived, or how the run ended. It is not counted as failed.');
+  if (result.jobs.some((j) => j.atLeast)) out.push(`- At least: Claude Code makes calls of its own that its log leaves out, such as suggesting the next prompt, naming or recapping the session, shortening it, reading web pages, and hooks that ask a model. ${gapWords(result.jobs)}`);
   const bases = new Set(result.jobs.flatMap((j) => j.basis));
   if (bases.has('reported')) out.push('- Reported: the dollars the provider charged, as the log has them.');
   if (bases.has('calculated')) out.push(`- Calculated: tokens in the log times the makers' list prices of ${prices.asOf}${prices.extraFile ? ' and your own prices' : ''}. Discounts are not in it.`);
@@ -229,16 +256,16 @@ function renderRuns(result, only) {
   for (const j of result.jobs) {
     if (only && j.name.toLowerCase() !== only.toLowerCase()) continue;
     for (const r of j.runs) {
-      const state = !r.ok ? `failed: it ${r.failure}` : r.quiet ? 'nothing to say' : r.delivered ? 'delivered' : 'finished';
-      out.push(`| ${j.name}, ${j.program} | ${new Date(r.start).toISOString().slice(0, 19).replace('T', ' ')} | ${state} | ${r.why.length ? `not known: ${clean(r.why[0])}` : money(r.cost)} | ${r.callCount} |`);
+      const state = !r.ok ? `failed: it ${r.failure}` : r.quiet ? 'nothing to say' : r.unknown ? (r.ended ? 'unknown: delivery not confirmed' : 'unknown: how it ended was not noted') : r.delivered ? 'delivered' : 'finished';
+      out.push(`| ${j.name}, ${j.program} | ${new Date(r.start).toISOString().slice(0, 19).replace('T', ' ')} | ${state} | ${r.why.length ? `not known: ${clean(r.why[0])}` : `${r.atLeast ? 'at least ' : ''}${money(r.cost)}`} | ${r.callCount} |`);
     }
   }
   return out.join('\n');
 }
 
-const plain = (j) => ({ program: j.program, job: j.name, runs: j.runs.length, failed: j.failed, quiet: j.quiet, cost_usd: j.missing ? null : j.cost, cost_known_usd: j.cost, basis: j.basis, missing: j.missing,
-  useful: j.useful, useful_sign: j.sign[1], useful_sign_chosen_by_person: j.own, useful_unclear: j.unclear, cost_per_useful_usd: j.perUseful, largest_cause: j.causeText, suggestion: j.suggestion,
-  run_list: j.runs.map((r) => ({ started: new Date(r.start).toISOString(), ok: r.ok, quiet: r.quiet, delivered: r.delivered, failure: r.failure, cost_usd: r.why.length ? null : r.cost, calls: r.callCount })) });
+const plain = (j) => ({ program: j.program, job: j.name, runs: j.runs.length, failed: j.failed, quiet: j.quiet, unknown: j.unknown, at_least: j.atLeast, cost_usd: j.missing || j.atLeast ? null : j.cost, cost_known_usd: j.cost, basis: j.basis, missing: j.missing,
+  useful: j.useful, useful_sign: j.sign[2], useful_sign_chosen_by_person: j.own, useful_unclear: j.unclear, cost_per_useful_usd: j.perUseful, largest_cause: j.causeText, suggestion: j.suggestion,
+  run_list: j.runs.map((r) => ({ started: new Date(r.start).toISOString(), ok: r.ok, quiet: r.quiet, unknown: Boolean(r.unknown), delivered: r.delivered, failure: r.failure, cost_usd: r.why.length || r.atLeast ? null : r.cost, cost_known_usd: r.cost, calls: r.callCount })) });
 
 const pair = (text) => {
   const i = text.lastIndexOf('=') < 0 ? -1 : text.search(/=(delivered|answered|finished|tool:|text:|count:)/) >= 0 ? text.search(/=(delivered|answered|finished|tool:|text:|count:)/) : text.indexOf('=');

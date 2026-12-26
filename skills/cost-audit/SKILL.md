@@ -1,7 +1,7 @@
 ---
 name: cost-audit
 version: 1.0.0
-description: "What do my agents' jobs cost? Reads the logs the agent programs already keep and prints one table: dollars per job with failed and quiet runs included, dollars per useful result, the largest cause of the cost, and one suggestion. Changes nothing, sends nothing."
+description: "What do my agents' scheduled jobs cost, and which runs did nothing? For any question about the money that cron jobs, automations, /loop or claude -p runs take. Reads the logs the agent programs already keep and prints one table: dollars per job with failed and quiet runs included, dollars per useful result, the largest cause of the cost, and one suggestion. Changes nothing, sends nothing."
 triggers:
   - "what do my scheduled jobs cost"
   - "how much do my cron jobs cost"
@@ -10,6 +10,9 @@ triggers:
   - "cost per useful result"
   - "which job costs the most"
   - "which runs did nothing and still cost money"
+  - "what are my scheduled jobs setting me back"
+  - "did any of the scheduled runs do nothing"
+  - "are my automations worth the money"
 tools:
   - exec
   - read
@@ -41,13 +44,15 @@ The person sees only your answer, not what the command printed.
 ## Run it
 
 ```bash
-A=skills/cost-audit/scripts/cost-audit.mjs
+A=<this skill's folder>/scripts/cost-audit.mjs
 node $A                      # the last 7 days, every program it finds here
 node $A --days 1             # another period
 node $A --runs --job digest  # the runs of one job, one by one
 node $A --all                # also one-off claude -p runs
 node $A --json               # the same figures for another program
 ```
+
+`<this skill's folder>` is the full path of the folder you read this file from.
 
 It needs Node.js 22.15 or newer, and reads:
 
@@ -63,9 +68,10 @@ so; don't treat it as $0.
 ## Say what counts as useful
 
 A log can't tell whether a result helped anyone. Until the person says
-otherwise, the script counts a delivered message (OpenClaw), or a run that
-ended with an answer (Claude Code, and OpenClaw jobs that deliver nothing).
-Both are only stand-ins. **Never call a delivery useful without saying that.**
+otherwise, the script counts a confirmed delivery (OpenClaw), or an answer
+without a delivery (Claude Code, and OpenClaw jobs that deliver nothing). The
+table says which of the two it counted; keep them apart. Both are only
+stand-ins. **Never call a delivery useful without saying that.**
 
 Ask the person once what a useful run is for the jobs that cost the most, and
 run it again with their answer:
@@ -100,6 +106,8 @@ These are for the second part, below the pasted output.
 | What it says | What to do |
 |---|---|
 | no price for a model | Look up the maker's price and pass `--prices FILE`, in the format of [prices.json](prices.json). For a model on the person's own machine, pass `--free MODEL`. |
+| at least | Claude Code made calls of its own that its log leaves out. Say that the real cost can be higher, and give no figure for the rest. |
+| unknown | The run ended, but OpenClaw didn't note whether its message arrived, or how the run ended. It isn't a failure. |
 | one of its calls broke off | The run was stopped in the middle of an answer. The provider may have charged for it, and only the provider's own usage page knows how much. |
 | a Claude Code job with a code for a name | Name it with `--label "CODE=NAME"`, or start it with `claude -p --name NAME`. |
 | prices are old | The date is under the table. Check the makers' pages listed in `prices.json`. |
@@ -108,6 +116,10 @@ These are for the second part, below the pasted output.
 
 - Claude Code doesn't note whether a timer or a person started `claude -p`, so
   both are in the list. Name scheduled ones with `--name`.
+- Claude Code leaves some of its own calls out of its log. The total it writes
+  when a `claude -p` or a session ends has them, so a `/loop` in a session that
+  is still open reads "at least". The run `/loop` does at once, before the first
+  timer, belongs to what the person typed and isn't counted.
 - On a Claude Pro or Max plan, the Claude Code amounts are what the same
   tokens cost through the API, not the bill.
 - OpenClaw keeps its run history for 7 days.

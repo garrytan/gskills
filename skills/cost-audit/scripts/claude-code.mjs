@@ -149,7 +149,7 @@ export async function readClaudeCode({ dir, since, until, now = Date.now() }) {
     const ok = finished && !t.error;
     runs.push({ program: 'Claude Code', job: id, id: t.id, start: t.start, end: t.end, ok, calls, tools: t.tools, text: t.text, delivered: false, quiet: QUIET.test(t.text ?? ''),
       failure: ok ? null : t.error ? `was refused by the provider (${t.error})` : t.stop === 'refusal' ? 'was declined by the model' : 'stopped before it was finished',
-      programTotal: t.programTotal, missing: t.waiting ? 'one of its calls broke off, and the log does not say what it cost' : t.compacted && t.programTotal === undefined ? 'Claude Code shortened the conversation, and this log does not say what that cost' : null });
+      programTotal: t.programTotal, session: t.session, partial: t.programTotal === undefined && (t.kind === 'loop' || t.session !== undefined || ['WebFetch', 'WebSearch'].some((tool) => t.tools.has(tool))), missing: t.waiting ? 'one of its calls broke off, and the log does not say what it cost' : t.compacted && t.programTotal === undefined ? 'Claude Code shortened the conversation, and this log does not say what that cost' : null });
   }
   const notes = [];
   if (running) notes.push(`${running} Claude Code run(s) still going, not counted.`);
@@ -166,17 +166,23 @@ function fileAge(turn) {
   return ages.get(turn.file);
 }
 
-// Claude Code writes a running total when a `claude -p` ends. It also holds calls the log doesn't list, such as shortening a long conversation.
+// Claude Code writes a running total when a `claude -p` or a session ends. It also holds calls the log doesn't list, such as shortening a long conversation.
+// For a session of several turns the total can't be split over them, but it shows whether calls are missing.
 function addUnlisted(states, since) {
   let loose = 0;
   states.sort((a, b) => a.at - b.at);
-  states.forEach((s, i) => {
+  const byStart = new Map();
+  for (const s of states) {
     const fresh = s.turns.filter((t) => !t.copy);
-    const earlier = states.slice(0, i).filter((e) => e.start === s.start);
+    const earlier = byStart.get(s.start) ?? [];
+    byStart.set(s.start, [...earlier, s]);
     const before = earlier.findLast((e) => e.file === s.file) ?? earlier.findLast((e) => e.at <= (fresh[0]?.start ?? s.at));
     if (!s.turns.length && s.at >= since && !s.unknown) loose += Math.max(0, s.total - (before?.total ?? 0));
-    if (fresh.length !== 1 || s.unknown || !Number.isFinite(s.total)) return;
-    fresh[0].programTotal = Math.max(0, s.total - (before?.total ?? 0));
-  });
+    if (!fresh.length || s.unknown || !Number.isFinite(s.total)) continue;
+    const total = Math.max(0, s.total - (before?.total ?? 0));
+    if (fresh.length === 1) { fresh[0].programTotal = total; continue; }
+    const session = { total, calls: () => fresh.flatMap((t) => [...t.calls.values()]) };
+    for (const t of fresh) t.session = session;
+  }
   return loose;
 }
