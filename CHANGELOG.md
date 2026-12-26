@@ -8,7 +8,7 @@
 
 - Skill suggestions are faster again. With 1,000 skills a turn takes about a sixth less time than in 1.1.3, and the first turn in a new process about 40% less with Node.js.
 
-- A message that is one of a skill's triggers with a single telling word, such as "ETIMEDOUT" or "what's in this screenshot", suggests that skill again. Everyday words such as "go" or "build" still suggest nothing by themselves.
+- A message that is one of a skill's triggers with a single telling word, such as "diarize" or "atomize this", suggests that skill again. Everyday words such as "go" or "build" still suggest nothing by themselves.
 
 - `@gskills/core` is now 1.3.3, with these two changes. If you use GBrain or OpenClaw, they reach you only with a later GBrain release, because GBrain makes the suggestions there with its own copy.
 
