@@ -566,6 +566,59 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     }
   });
 
+  test('a skills_read for a gskills skill that OpenClaw does not have leads to gskills_read; every other result stays as it is', async () => {
+    const h = makeFakeOpenclawEnv('oc-skills-read');
+    const r = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], h.env);
+    expect(r.status, r.out).toBe(0);
+    const pluginDir = path.join(h.gskillsHome, 'plugins', 'openclaw', OPENCLAW_PLUGIN_ID);
+    expect(readJson(path.join(pluginDir, 'openclaw.plugin.json')).contracts.agentToolResultMiddleware).toEqual(['openclaw']);
+    const mod = await import(pathToFileURL(path.join(pluginDir, 'index.js')).href + '?t=' + Date.now());
+
+    const registered = [];
+    const api = { config: {}, pluginConfig: {}, on() {}, registerTool() {} };
+    mod.default.register(api);
+    mod.default.register({ ...api, registerAgentToolResultMiddleware: (fn, opts) => registered.push({ fn, opts }) });
+    expect(registered.map((x) => x.opts)).toEqual([{ matcher: ['skills_read', 'dispatch_action'] }]);
+
+    const ctx = { runtime: 'openclaw', agentId: 'main', sessionId: 's1' };
+    const missing = (name) => 'Skill ' + JSON.stringify(name) + ' is not available to this agent. Search the available skills instead.';
+    const direct = (name, text = missing(name), extra = {}) => ({ toolName: 'skills_read', args: { name }, isError: true, result: { content: [{ type: 'text', text }], details: { status: 'error' } }, ...extra });
+    const dispatched = (name, id = 'skills_read') => ({
+      ...direct(name, JSON.stringify({ status: 'error', tool: 'dispatch_action', error: missing(name) })), toolName: 'dispatch_action', args: { id, args: { name } },
+    });
+    const use = (opts = {}) => mod.createPluginHandlers({ env: h.env, openclawConfig: {}, preWarm: false, ...opts });
+    const handlers = use();
+    const excluded = use({ pluginConfig: { excludedAgentIds: ['main'] } });
+    const narrow = use({ openclawConfig: { agents: { list: [{ id: 'main', skills: ['render-pdf'] }] } } });
+    const off = use({ env: { ...h.env, GSKILLS_RESOLVER: 'off' } });
+    try {
+      for (const event of [direct('qr-code'), dispatched('qr-code')]) {
+        const out = handlers.redirectSkillsRead(event, ctx);
+        expect(out.result.content).toEqual([{ type: 'text', text: 'skills_read cannot open "qr-code" because it is a GSkills skill. Load it now with gskills_read({"id":"qr-code"}).' }]);
+        expect(out.result.details).toEqual(event.result.details);
+        for (const other of [excluded, narrow, off]) expect(other.redirectSkillsRead(event, ctx)).toBeUndefined();
+      }
+      for (const event of [
+        direct('my-own-skill'),
+        direct('../qr-code'),
+        direct('qr-code', '# the person\'s own qr-code skill', { isError: false }),
+        direct('qr-code', 'Skill "qr-code" exceeds the 262144-byte instruction limit.'),
+        direct('qr-code', undefined, { args: { name: 'qr-code', relativePath: 'references/a.md' } }),
+        dispatched('qr-code', 'exec'),
+        { toolName: 'dispatch_action', args: {}, isError: true, result: {} },
+      ]) expect(handlers.redirectSkillsRead(event, ctx)).toBeUndefined();
+
+      const read = await handlers.executeGskillsRead({ id: 'qr-code' }, { agentId: 'main', sessionId: 's1' });
+      expect(read.content[0].text).toContain('name: qr-code');
+      expect(read.details.content).toBe(read.content[0].text);
+
+      const turn = await handlers.beforePromptBuild({ prompt: 'Make a QR code for https://example.com' }, { agentId: 'main', sessionId: 's1', sessionKey: 'agent:main:main' });
+      expect(turn.appendContext).toContain('gskills_read({id}). Not skills_read.');
+    } finally {
+      for (const x of [handlers, excluded, narrow, off]) await x.close();
+    }
+  }, 60_000);
+
   test('tells the owner once a day that automatic updates are paused, and nobody else', async () => {
     const h = makeFakeOpenclawEnv('oc-paused-line');
     const r = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], h.env);

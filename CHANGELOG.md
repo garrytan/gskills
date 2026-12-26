@@ -8,6 +8,10 @@
 
 - gskills now suggests a skill for a question such as "did any of the runs do nothing?". It used to take "do nothing" as an order to hold off and suggested nothing. If GBrain makes the suggestions for you, this reaches you with a later GBrain release.
 
+- On OpenClaw without GBrain, an agent that tries to open a gskills skill with OpenClaw's own `skills_read` is now told to use `gskills_read` and opens it. It used to hear that the skill isn't available, and could answer without it. The suggestion also says which of the two to use.
+
+- On OpenClaw with a model that works in Code Mode, such as Claude Opus 5.6, `gskills_read` now hands over the skill's instructions. It used to report success without them, so the agent carried on without the skill.
+
 ## 1.2.0 (2026-12-26)
 
 - New installs now ask before they update. A new install tells you once when a new version is out, installs nothing by itself, and no longer adds a background job. You choose how gskills updates with one command: `gskills updates notify` is this new default, `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them. The notice comes at the start of a session, after a `gskills` command, or in your OpenClaw chat, and names the three commands. gskills looks at most once a day, in the background.
