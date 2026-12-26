@@ -315,6 +315,7 @@ describe('the error contract', () => {
     const canary = ['sk', 'ant', 'api03', '1f2e3d4c5b6a79887766554433221100'].join('-');
     fs.writeFileSync(path.join(gskillsDir, 'state.json'), '{"value":"' + canary + '"');
     fs.writeFileSync(path.join(gskillsDir, 'install-journal.json'), '{ corrupt');
+    fs.rmSync(path.join(gskillsDir, 'sync'), { recursive: true, force: true });
     const before = snapshot(gskillsDir);
 
     for (const argv of [
