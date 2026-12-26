@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.4 (2026-12-26)
 
 - page-layout is now in the default set for installs with GBrain, so a new install has it and an existing one gets it with its next update. It isn't installed if you turned it off with `gskills skills off page-layout`, and it doesn't replace a skill of your own with that name. If you removed the documents set, page-layout comes back once; turn it off to keep it out. Installs without GBrain are unchanged: they get it with the documents set.
 
@@ -10,7 +10,7 @@
 
 - A message that is one of a skill's triggers with a single telling word, such as "ETIMEDOUT" or "what's in this screenshot", suggests that skill again. Everyday words such as "go" or "build" still suggest nothing by themselves.
 
-- `@gskills/core` is now 1.3.3, with these two changes. If you use GBrain, they reach you with a later GBrain release.
+- `@gskills/core` is now 1.3.3, with these two changes. If you use GBrain or OpenClaw, they reach you only with a later GBrain release, because GBrain makes the suggestions there with its own copy.
 
 ## 1.1.3 (2026-12-25)
 
