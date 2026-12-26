@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `gskills sync` no longer lists an edit you made to a skill as not saved, and no longer exits with 6 for it, when it is saved in your history. An edit that isn't saved is listed as before. If an earlier sync left a saved edit on the list, the next sync takes it off.
+
 ## 1.1.4 (2026-12-26)
 
 - page-layout is now in the default set for installs with GBrain, so a new install has it and an existing one gets it with its next update. It isn't installed if you turned it off with `gskills skills off page-layout`, and it doesn't replace a skill of your own with that name. If you removed the documents set, page-layout comes back once; turn it off to keep it out. Installs without GBrain are unchanged: they get it with the documents set.
