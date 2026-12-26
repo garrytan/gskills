@@ -25,7 +25,7 @@ function small(label) {
 }
 
 test('an install turned on by hand sends one report a day, and these exact bytes', async () => {
-  const m = machine('telemetry-bytes');
+  const m = machine('telemetry-bytes', { TZ: 'Europe/Berlin' });
   const { origin } = m.release('v1.0.0');
   const from = ['--release', 'v1.0.0', '--origin', origin, '--yes'];
   expect((await m.install(from)).status).toBe(0);
@@ -92,7 +92,7 @@ test('an install nobody turned on counts and sends nothing, through installs, up
 });
 
 test('off stays off through an update, a reinstall, and an uninstall followed by an install', async () => {
-  const m = machine('telemetry-off');
+  const m = machine('telemetry-off', { TZ: 'Europe/Berlin' });
   const { origin } = m.release('v1.0.0');
   const from = ['--release', 'v1.0.0', '--origin', origin, '--yes'];
   await m.install(from);

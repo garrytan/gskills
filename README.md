@@ -124,7 +124,7 @@ This public repository starts at `v1.0.0` as a single clean export from a privat
 - [Proposing local skill improvements upstream](docs/proposing.md) (`gskills reconcile status`, zero-network privacy-firewalled `gskills propose`)
 - [Core resolver library (`@gskills/core`)](packages/core/README.md) and [Skill resolver](docs/skill-resolver.md)
 - [Levels](docs/levels.md), [Sets](docs/sets.md), [Guard](docs/guard.md), and [Connect your mail and calendar](docs/mail-and-calendar.md)
-- [Usage counts](docs/telemetry.md) (off unless you turn them on)
+- [Usage counts](docs/telemetry.md) (on for new installs outside Europe, asked in Europe; `gskills telemetry off` turns them off)
 - [Go back or uninstall](docs/uninstall.md), [Troubleshooting](docs/troubleshooting.md), and [All docs](docs/README.md)
 
 ## Project

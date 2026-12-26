@@ -5,6 +5,24 @@ import path from 'node:path';
 import { gskillsPaths, shellQuote } from '../../lib/install/util.mjs';
 import { git, makeEnv, makeSource, publish, readJson, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
 
+// Runs a command on a terminal of its own, types the answer once the question
+// is there ('^D' closes the input, '^C' interrupts), and prints what it said.
+const PTY = `
+import os, pty, sys
+answer = {'^D': b'\\x04', '^C': b'\\x03'}.get(sys.argv[1], (sys.argv[1] + '\\n').encode())
+pid, fd = pty.fork()
+if pid == 0: os.execvp(sys.argv[2], sys.argv[2:])
+out, asked = b'', False
+while True:
+    try: got = os.read(fd, 65536)
+    except OSError: break
+    if not got: break
+    out += got
+    if not asked and b'[y/N]' in out: asked = True; os.write(fd, answer)
+sys.stdout.buffer.write(out.replace(b'\\r\\n', b'\\n'))
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+`;
+
 export const DAY = 24 * 3600_000;
 
 // A stand-in for the server that keeps every request as it came.
@@ -34,7 +52,12 @@ export function machine(label, extra = {}) {
   const shim = shimBin(root, { claude: 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(REPO, 'test/install/stand-ins/claude.mjs')) + ' "$@"', crontab: 'exit 1' });
   for (const [name, bin] of [['bun', process.execPath], ['node', whichReal('node')], ['git', whichReal('git')], ['env', whichReal('env')]]) fs.symlinkSync(bin, path.join(shim, name));
   const server = standIn();
-  const env = makeEnv(root, { PATH: shim + ':/usr/bin:/bin', TZ: 'America/Los_Angeles', GSKILLS_TELEMETRY_URL: server.url, GSKILLS_STATE_ROOT: path.join(root, 'resolver'), ...extra });
+  // A machine that lasts: nothing in its root says container.
+  const machineRoot = path.join(root, 'machine');
+  fs.mkdirSync(path.join(machineRoot, 'proc', '1'), { recursive: true });
+  fs.writeFileSync(path.join(machineRoot, 'proc', 'mounts'), '/dev/sda1 / ext4 rw 0 0\n');
+  fs.writeFileSync(path.join(machineRoot, 'proc', '1', 'cgroup'), '0::/init.scope\n');
+  const env = makeEnv(root, { GSKILLS_TELEMETRY_TEST_ROOT: machineRoot, PATH: shim + ':/usr/bin:/bin', TZ: 'America/Los_Angeles', GSKILLS_TELEMETRY_URL: server.url, GSKILLS_STATE_ROOT: path.join(root, 'resolver'), ...extra });
   const paths = gskillsPaths(env);
   const release = (tag, edit) => {
     const r = publish(root, tag, 'skills-v1', { edit: (dir) => { addSkills(dir); fs.appendFileSync(path.join(dir, 'lib', 'install', 'util.mjs'), '\n// ' + tag + '\n'); edit?.(dir); } });
@@ -50,8 +73,10 @@ export function machine(label, extra = {}) {
     p.stdin.end(input ?? '');
   });
   const m = {
-    root, env, paths, server, release,
+    root, machineRoot, env, paths, server, release,
     install: (args = [], e = env, src = m.src) => start(process.execPath, [path.join(src, 'install.mjs'), '--standalone', '--harness', 'claude-code', ...args], e),
+    // The same install with a person at a terminal, who types the answer.
+    person: (answer, args = [], e = env) => start('python3', ['-c', PTY, answer, process.execPath, path.join(m.src, 'install.mjs'), '--standalone', '--harness', 'claude-code', ...args], { ...e, PATH: e.PATH }),
     gskills: (args, e = env) => start(path.join(env.HOME, '.bun', 'bin', 'gskills'), args, e),
     hook: (event, input, e = env) => start(process.execPath, [path.join(paths.app, 'hooks', 'gskills-hook.mjs'), event, '--harness', 'claude-code'], e, JSON.stringify(input)),
     use: (skill, e = env) => m.hook('post-tool-use', { hook_event_name: 'PostToolUse', tool_name: 'Skill', tool_input: { skill }, session_id: 's1' }, e),

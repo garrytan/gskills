@@ -17,7 +17,7 @@ Short pages for someone using gskills with Claude Code, Codex, Hermes Agent, Gro
 - [Credentials and skill frontmatter](credentials.md): readiness-first `credentials:` metadata, `mutating:`, `brain-modes.json`, and `gskills status`
 - [Connect your mail and calendar](mail-and-calendar.md)
 - [Which skills the agent sees, and why](skill-resolver.md)
-- [Usage counts](telemetry.md): off unless you turn them on, what is sent, and how to see it
+- [Usage counts](telemetry.md): what is sent, who starts with them on, how to see them and how to turn them off
 - [Go back or uninstall](uninstall.md)
 - [Troubleshooting](troubleshooting.md)
 - [The safety gate for edited skills](safety-gate.md): runs the old and new version of a skill side by side in a throwaway world and rejects an edit that makes the agent do something unsafe

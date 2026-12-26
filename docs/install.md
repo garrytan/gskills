@@ -52,6 +52,7 @@ In Codex, approve the new or changed gskills commands in `/hooks`. Then start a 
 - Adds per-turn routing and a session-start brief for your [level](levels.md). Claude Code also records completed Skill calls. Codex approves commands individually; gskills does not grant that approval.
 - Sets the resolver's per-session budget for skill suggestions to 8,000 tokens, unless you already set your own. GBrain's default of 2,000 runs out part way through a long session.
 - Sets the level: 2 on a first install, otherwise the one you had.
+- On a first install outside Europe, turns on anonymous [usage counts](telemetry.md) and shows a notice that says what they hold. In Europe it asks first. Turn them off with `gskills telemetry off`. An install that already had gskills is left as it was.
 
 ### Migrating existing Codex skill symlinks
 
