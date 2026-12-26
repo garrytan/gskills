@@ -1521,6 +1521,50 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     const d3 = gskillsTreeDigest(symDir);
     expect(d3).not.toBe(d1);
   });
+  test('a saved edit leaves nothing for a person to do; an edit not saved, also one made right after a save, stays unsaved_edit with exit 6', () => {
+    const root = testDir('sync-saved-edit');
+    const env = makeSelfContainedEnv(root);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    const skill = 'fixture-plain-helper';
+    const md = path.join(paths.skills, skill, 'SKILL.md');
+    const edit = (line) => fs.appendFileSync(md, '\n' + line + '\n');
+    let n = 0;
+    const update = () => {
+      const tag = 'v1.0.' + ++n;
+      publishRelease(root, tag, 'skills-v1', { origin: v1.origin, stable: true, edit: (dir) => fs.appendFileSync(path.join(dir, 'README.md'), '\n' + tag + '\n') });
+      return gskillsJson(['sync'], env);
+    };
+    const listed = (r) => r.body.data.pending_queue.filter((q) => q.kind === 'unsaved_edit').map((q) => q.skill);
+    const settled = (r) => {
+      expect(r.status, r.out).toBe(0);
+      expect(listed(r)).toEqual([]);
+    };
+    const unsaved = (r) => {
+      expect(r.status, r.out).toBe(6);
+      expect(listed(r)).toEqual([skill]);
+    };
+
+    edit('Saved by the update itself.');
+    settled(update());
+
+    expect(gskills(['mine', 'autosave', 'off'], env).status).toBe(0);
+    edit('Not saved.');
+    unsaved(update());
+    unsaved(gskillsJson(['sync'], env));
+    expect(gskills(['mine', 'save', skill], env).status).toBe(0);
+    settled(gskillsJson(['sync'], env));
+
+    edit('Saved by hand.');
+    expect(gskills(['mine', 'save', skill], env).status).toBe(0);
+    settled(update());
+    edit('Made right after the save.');
+    unsaved(update());
+    expect(fs.readFileSync(md, 'utf8')).toContain('Made right after the save.');
+  });
+
   test('reproducible offline 20-case synthetic clash-corpus replay meets all Stage-1 deterministic thresholds', () => {
     const root = testDir('sync-clash-corpus');
     const metrics = replayClashCorpus(root);
