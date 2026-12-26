@@ -83,6 +83,7 @@ export const LISTS: Record<string, string[]> = {
     "context-now",
     "contract-review",
     "conversation-archive",
+    "cost-audit",
     "cron-doctor",
     "cron-feedback-loop",
     "cron-retrofit",

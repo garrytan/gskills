@@ -4,6 +4,8 @@
 
 - You can now send gskills usage counts, so we can fix what breaks. They are off unless you turn them on, and an update never turns them on. `gskills telemetry anonymous` sends at most once a day whether installs, updates and checks worked, which of gskills' own skills were used, your gskills version and your kind of system, without your name or any ID. `gskills telemetry show` prints exactly what is sent, and `gskills telemetry off` stops it. [Usage counts](docs/telemetry.md) lists every field.
 
+- New `cost-audit` skill, on by default. Ask "What do my scheduled jobs cost, and which runs did nothing?" and it reads the logs OpenClaw and Claude Code already keep. You get one table with a line per job: runs, dollars with failed and quiet runs included, dollars per useful result, the largest cause of the cost, and one suggestion. What counts as useful is a stand-in until you name a better sign for a job. When a price or a call is missing it says so and gives that job no rate. It changes nothing and sends nothing.
+
 ## 1.2.0 (2026-12-26)
 
 - New installs now ask before they update. A new install tells you once when a new version is out, installs nothing by itself, and no longer adds a background job. You choose how gskills updates with one command: `gskills updates notify` is this new default, `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them. The notice comes at the start of a session, after a `gskills` command, or in your OpenClaw chat, and names the three commands. gskills looks at most once a day, in the background.
