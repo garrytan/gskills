@@ -24,7 +24,19 @@ env:
 
 A script reads the logs and does all the arithmetic. It changes nothing,
 sends nothing, calls no model and prints no message text. Your part is to run
-it and explain the result.
+it, pass its output on unchanged, and explain it underneath.
+
+## Your answer has two parts
+
+The person sees only your answer, not what the command printed.
+
+1. **First, the script's whole output, pasted as it is.** Start at the bold
+   first sentence and stop after the last line under the table. All six
+   columns, every row, every cell and every note, word for word. Not in a code
+   block, and with nothing of yours before or inside it. A shortened, renamed
+   or rebuilt table is a wrong answer, also when the question is about one part
+   of it.
+2. **Then your explanation,** short, below what you pasted. No second table.
 
 ## Run it
 
@@ -69,12 +81,12 @@ node $A --useful "backup=finished"               # finishing without an error is
 
 ## Explain it
 
-1. Give the first sentence and the table as printed. Keep "reported",
-   "calculated" and "program total" beside the amounts: a calculated amount is
-   tokens times a list price, not a bill.
-2. Repeat every "Missing" line. That job has no rate on purpose. Never fill it
-   with a guess, an average or another job's price. $0 is a real price for a
-   free model.
+These are for the second part, below the pasted output.
+
+1. "Reported", "calculated" and "program total" stay beside any amount you
+   repeat: a calculated amount is tokens times a list price, not a bill.
+2. A job under "Missing" has no rate on purpose. Never fill it with a guess, an
+   average or another job's price. $0 is a real price for a free model.
 3. Explain the largest cause of the top one to three jobs, and the suggestion.
    Look at the job itself before you say what to change.
 4. Never suggest a weaker or cheaper model to save money.
