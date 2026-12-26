@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- You now choose how gskills updates with one command: `gskills updates notify` tells you once when a new version is out and installs nothing, `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them. A new install starts with notify and no longer adds a background job. The notice comes at the start of a session, after a `gskills` command, or in your OpenClaw chat, and names the three commands. gskills looks at most once a day, in the background.
+
+- An existing install keeps what it did, and says so once: a working schedule stays automatic, check-only becomes notify, and updates that were off, or a schedule you removed, stay off. The older flags, settings and variables that turn updates off keep working.
+
+- `gskills updates --json` also prints `update_status`: the version you have, the one on offer, the command that installs it, your choice, and what holds an update back. The `main` channel is now also called `latest`.
+
 - `gskills sync` no longer lists an edit you made to a skill as not saved, and no longer exits with 6 for it, when it is saved in your history. An edit that isn't saved is listed as before. If an earlier sync left a saved edit on the list, the next sync takes it off.
 
 - `gskills status` no longer says GBrain's OpenClaw resolver index is "behind the last install" when the index is current and gskills' folder holds a skill that GBrain lists under another name than its folder, or leaves out, such as one with `disable-model-invocation: true`.
