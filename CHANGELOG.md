@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- page-layout is now in the default set for installs with GBrain, so a new install has it and an existing one gets it with its next update. It isn't installed if you turned it off with `gskills skills off page-layout`, and it doesn't replace a skill of your own with that name. If you removed the documents set, page-layout comes back once; turn it off to keep it out. Installs without GBrain are unchanged: they get it with the documents set.
+
 - When a program saves into the old copy of a skill after an update replaced it, gskills now says that: the edit was saved into the old copy, where it is now, and that the skill in use doesn't have it. Before, it said the skill in use differed from what gskills put there.
 
 ## 1.1.3 (2026-12-25)
