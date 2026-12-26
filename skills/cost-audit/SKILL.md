@@ -59,10 +59,10 @@ Ask the person once what a useful run is for the jobs that cost the most, and
 run it again with their answer:
 
 ```bash
-node $A --useful "inbox check=tool:send_reply"  # the run used this tool without an error
-node $A --useful "price watch=text:changed"     # its answer matches this pattern
-node $A --useful "weekly report=count:3"        # the person counted 3 useful ones
-node $A --useful "backup=finished"              # finishing without an error is enough
+node $A --useful "room booking=tool:send_reply"  # the run used this tool without an error
+node $A --useful "price watch=text:changed"      # its answer matches this pattern
+node $A --useful "weekly report=count:3"         # the person counted 3 useful ones
+node $A --useful "backup=finished"               # finishing without an error is enough
 ```
 
 `delivered` and `answered` work too, and `*=finished` sets every job.
