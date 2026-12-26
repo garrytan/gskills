@@ -780,6 +780,38 @@ describe('GBrain\'s OpenClaw skill resolver', () => {
     const { 'fixture-recall-first': _gone, ...fewer } = files;
     writeState(fewer);
     expect(gskills(['status'], h.env).stdout).toContain('resolver index: behind the last install');
+
+    const status = () => gskills(['status'], h.env).stdout;
+    const own = (folder, front) => {
+      const file = path.join(ours, folder, 'SKILL.md');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '---\n' + front + '\ndescription: A skill of my own.\n---\nBody.\n');
+      return file;
+    };
+    const named = own('tea-notes', 'name: Tea Notes');
+    writeState(files);
+    expect(status()).toContain('resolver index: behind the last install');
+    writeState({ ...files, 'Tea Notes': named });
+    expect(status()).toContain('resolver index: current');
+    own('tea-notes', 'name: Coffee Notes');
+    expect(status()).toContain('resolver index: behind the last install');
+    fs.rmSync(path.dirname(named), { recursive: true });
+    expect(status()).toContain('resolver index: behind the last install');
+
+    const hand = own('by-hand', 'name: by-hand\ndisable-model-invocation: true');
+    writeState(files);
+    expect(status()).toContain('resolver index: behind the last install');
+    const receipt = path.join(h.env.GBRAIN_HOME, '.gbrain', 'skill-index', 'openclaw-scout', 'receipt.json');
+    fs.mkdirSync(path.dirname(receipt), { recursive: true });
+    fs.writeFileSync(receipt, JSON.stringify({ catalog: { skipped: [{ reason: 'not_model_invocable', id: 'by-hand', path: hand }] } }));
+    const state = path.join(h.env.GBRAIN_HOME, '.gbrain', 'openclaw-skill-resolver.json');
+    const doc = JSON.parse(fs.readFileSync(state, 'utf8'));
+    doc.agents.scout.catalog = 'openclaw-scout';
+    fs.writeFileSync(state, JSON.stringify(doc));
+    expect(status()).toContain('resolver index: current');
+    const later = new Date(Date.now() + 60_000);
+    fs.utimesSync(hand, later, later);
+    expect(status()).toContain('resolver index: behind the last install');
   });
 
   test('a failed index refresh is a partial install that running it again finishes', () => {
