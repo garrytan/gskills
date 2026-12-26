@@ -55,8 +55,10 @@ export function takePausedNotice(home, { event, ctx, config, gbrainState = null,
   // nothing newer, nothing is held back.
   const stopped = fs.existsSync(syncPaths(paths, homeEnv).disabledFile)
     || ['GSKILLS_UPDATE_CHECK', 'GSKILLS_AUTO_UPDATE'].some((name) => String(env[name] ?? '').toLowerCase() === 'off');
-  if (!stopped && readSyncState(paths, homeEnv).last_status === 'up_to_date') return null;
+  const { last_status: found, called_back: back } = readSyncState(paths, homeEnv);
+  if (!stopped && found === 'up_to_date') return null;
   if (!recordNotifications(home, [entry], { nowMs, requireStateFile: true, requireHarness: 'openclaw' }).written) return null;
   return '<gskills_sync>\nTell the user this once, alongside your answer, and nobody else. Leave the setting as it is unless they ask you to change it.\n'
+    + (back && found === 'pinned_update_available' ? 'gskills ' + back.from + ', which is installed here, was called back. The current release is ' + back.to + '. ' : '')
     + 'gskills\' automatic updates are paused: ' + paused.reasons.join(', and ') + '. To end this: ' + paused.resume + '\n</gskills_sync>';
 }

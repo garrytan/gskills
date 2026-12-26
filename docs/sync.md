@@ -14,7 +14,7 @@ With notify there is no background job. gskills looks at most once a day, in a p
 
 An install from before this setting keeps what it did, and says so once: a working schedule becomes auto, `check-only` becomes notify, and an install where updates were turned off, or whose schedule was removed, stays off. An install that never had a schedule, because it was made with `--no-schedule`, an off switch or in CI, also stays off. Where a schedule was wanted but the machine has no scheduler, it becomes notify.
 
-The older ways keep working and set the same choice: `gskills sync schedule off` is off, `gskills sync config --mode check-only` is notify, and `gskills sync schedule install` is auto. `gskills sync config --mode deterministic` is auto too, except on an install that is off, which stays off. `GSKILLS_AUTO_UPDATE=off`, `GSKILLS_UPDATE_CHECK=off` and the file `~/.gskills/sync/disabled` win over the choice for as long as they are there; `gskills updates notify` and `auto` delete that file.
+The older ways keep working and set the same choice: `gskills sync schedule off` is off, `gskills sync config --mode check-only` is notify, and `gskills sync schedule install` is auto. `gskills sync config --mode deterministic` is auto too, except on an install that is off, which stays off. `GSKILLS_AUTO_UPDATE=off`, `GSKILLS_UPDATE_CHECK=off` and the file `~/.gskills/sync/disabled` win over the choice for as long as they are there; `gskills updates notify` and `auto` delete that file, `gskills sync config --mode` doesn't.
 
 `gskills sync` keeps an installed gskills home up to date with minimal risk. It makes no LLM calls and never starts an agent.
 
@@ -23,7 +23,7 @@ The older ways keep working and set the same choice: `gskills sync schedule off`
 1. **Stage 1 (deterministic, zero LLM calls):**
    - Resolves the active origin using strict 5-level precedence: `--origin` -> `GSKILLS_ORIGIN` -> `sync/state.json` `config.origin` -> `install-receipt.json` (for release/branch installs) -> `https://github.com/garrytan/gskills.git`.
    - Probes the tracking channel (`stable` by default, or `latest`, which is the `main` branch, when opted in) with a single `git ls-remote`.
-   - Enforces forward-only git ancestry (never downgrades clean checkouts ahead of `stable` unless `--allow-downgrade` is passed), respects pinned installs (scheduled runs only look), and enforces a client-side 24h dwell soak on scheduled `stable` updates.
+   - Enforces forward-only git ancestry (never downgrades clean checkouts ahead of `stable` unless `--allow-downgrade` is passed or the installed version was [called back](#when-a-version-is-called-back)), respects pinned installs (scheduled runs only look), and enforces a client-side 24h dwell soak on scheduled `stable` updates.
    - Fetches and verifies releases byte-for-byte via `manifest/<tag>`, re-executes the verified child installer when the runtime changes, and publishes `~/.gskills/app` via an atomic symlink generation swap (`~/.gskills/app -> app-generations/<digest>`) while preserving Hermes hook allowlist mtimes.
    - Auto-merges non-overlapping edits to user-customized skills via `merge-core.mjs` + deterministic Layer-1 safety checks, and stages pre-materialized conflict workdirs (`base/`, `yours/`, `theirs/`, `merged/`) under `~/.gskills/sync/work/<sync_id>/` when overlapping edits clash (exit `4`).
    - Auto-heals drifted OpenClaw host roots when safe (never rebinding an unrelated live OpenClaw setup) and discovers local unindexed, flat `.md`, symlinked, or non-single-line-YAML skills.
@@ -108,6 +108,19 @@ On OpenClaw, the agent also tells you in chat, at most once a day, why updates a
 OpenClaw keeps all direct messages in one session unless you set `session.dmScope`. If you let other people message your agent that way, they share your chat history, and this line is part of it.
 
 What a stopped update leaves behind, and the hold that `gskills rollback` set in `v1.1.0` and older, end with the next install.
+
+## When a version is called back
+
+A version of gskills with a serious mistake can be called back. The release repository then has a tag `withdrawn/v1.2.1` for it, and `stable` points at another version. gskills never installs a version that was called back. If yours was:
+
+| Your choice | What happens |
+| --- | --- |
+| notify | gskills says once that your version was called back and which one is current, also when that is an older one. `gskills sync` installs it. |
+| auto | The next scheduled run goes back to the current version, without the 24-hour wait. A newer version still waits 24 hours. |
+| off | Nothing by itself. `gskills sync` installs the current version when you run it. |
+| pinned | gskills says so and changes nothing. `gskills sync` installs the current version and ends the pin. |
+
+Going back works like an update: your edited skills, your own skills and the skills you turned off stay as they are. If `stable` still points at the version that was called back, gskills changes nothing until there is another one.
 
 ## Local skill discovery & OpenClaw `--local-only`
 

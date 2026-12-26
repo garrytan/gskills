@@ -219,6 +219,7 @@ describe('updates that were stopped or paused', () => {
     expect(installed.out).toContain(says);
     for (const cmd of [['doctor'], ['sync'], ['sync', '--check'], ['sync', 'status']]) expect(gskills(cmd, env).out).toContain(says);
     expect(hook()).not.toContain('<gskills_sync>');
+    updateSyncState(paths, env, (s) => { Object.assign(s.config, { updates: 'auto', updates_source: 'user', mode: 'deterministic' }); return s; });
 
     const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
     expect(gskillsJson(['sync', '--scheduled'], env).body.status).toBe('pinned_update_available');
@@ -256,6 +257,8 @@ describe('updates that were stopped or paused', () => {
     expect(paused.reasons).toEqual([disabledFile + ' exists', 'GSKILLS_AUTO_UPDATE=off is set']);
     expect(paused.resume).toBe('rm ' + disabledFile + ' && unset GSKILLS_AUTO_UPDATE');
 
+    for (const mode of ['deterministic', 'check-only']) gskills(['sync', 'config', '--mode', mode], off);
+    expect(fs.existsSync(disabledFile)).toBe(true);
     fs.rmSync(disabledFile);
     expect(readSyncState(paths, env).config).toMatchObject({ updates: 'notify', updates_source: 'user' });
     publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });

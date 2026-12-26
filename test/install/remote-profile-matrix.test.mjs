@@ -12,6 +12,7 @@ import {
 } from '../../lib/install/profile.mjs';
 import { parseArgs } from '../../lib/install/main.mjs';
 import { loadSets, resolveSetClosure, setOf } from '../../lib/install/sets.mjs';
+import { updateSyncState } from '../../lib/install/sync-state.mjs';
 import { gskillsPaths, readJson, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { gskills, install, jsonError, makeEnv, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
 
@@ -762,6 +763,7 @@ describe('64-skill brain-modes.json remote matrix & capability probe', () => {
     });
     const rStaged = install(originRepo, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', launcher.binPath, '--sync-channel', 'main', '--no-schedule'], env);
     expect(rStaged.status, rStaged.out).toBe(0);
+    updateSyncState(paths, env, (s) => { Object.assign(s.config, { updates: 'auto', updates_source: 'user', mode: 'deterministic' }); return s; });
     const stBefore = readJson(paths.state);
     expect(stBefore.remote_probe).toBe('unverified');
     // Write-required skill was provisionally admitted while unverified:

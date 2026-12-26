@@ -197,6 +197,7 @@ Each failure has its own code, and each names the step, the origin, the tag and 
 | `GSKILLS_RELEASE_FETCH_FAILED` | The repository could not be reached, or did not answer in time (`GSKILLS_FETCH_TIMEOUT_MS`, default 120 seconds). Safe to run again. |
 | `GSKILLS_RELEASE_DIGEST_MISMATCH` | Something is not what it should be: the tag points to another commit, the manifest digest differs, the manifest names another commit or tag, or a file differs from the manifest. |
 | `GSKILLS_RELEASE_NO_MANIFEST` | The release has no published manifest, so it cannot be checked. Releases from before manifests can't be installed this way. |
+| `GSKILLS_RELEASE_WITHDRAWN` | The release was [called back](sync.md#when-a-version-is-called-back). The fix line names the current one. |
 | `GSKILLS_RELEASE_INCOMPATIBLE` | The release needs a newer installer. Run `git pull` in your checkout first. |
 
 Releases come from the gskills repository on GitHub. `--origin <url>` (or `GSKILLS_ORIGIN`) points at another copy of it, such as a mirror. The checks are the same for any origin. An origin URL that has a user name, a password, a query or a fragment in it is refused, since any of them can carry a credential. So is an origin that starts with `-`, which git would read as an option. A local path is read from where you run the command.
@@ -268,10 +269,10 @@ It also lists, from your install's receipt, any skills kept after a release move
 `gskills updates --json` prints one line: `{"updates": {"schema_version", "status", "reason", "checked_at", "origin", "installed", "stable", "upgrade", "kept_after_move"}}`, where `kept_after_move` lists each kept skill as `{"name", "from", "to", "release"}`. Next to it, `update_status` says the same in a form meant for other programs:
 
 ```json
-{"update_status": {"schema_version": 1, "product": "gskills", "current": "1.2.0", "latest": "1.2.1", "update_available": true, "withdrawn": null, "channel": "stable", "mode": "notify", "mode_source": "user", "checked_at": "2027-01-15T09:00:00Z", "held_reason": null, "command": "gskills sync"}}
+{"update_status": {"schema_version": 1, "product": "gskills", "current": "1.2.0", "latest": "1.2.1", "update_available": true, "withdrawn": false, "channel": "stable", "mode": "notify", "mode_source": "user", "checked_at": "2027-01-15T09:00:00Z", "held_reason": null, "command": "gskills sync"}}
 ```
 
-`latest` is the version on offer, and `command` installs it. `mode_source` is `default`, `user` or `env`. `held_reason` says what holds an available version back: `pinned`, `waiting_period` or `check_failed`. A field is null when it isn't known.
+`latest` is the version on offer, which can be older when yours was called back, and `command` installs it. `withdrawn` says whether the version you have was called back. `mode_source` is `default`, `user` or `env`. `held_reason` says what holds an available version back: `pinned`, `waiting_period` or `check_failed`. A field is null when it isn't known.
 
 If the repository can't be reached, the command exits non-zero with `GSKILLS_RELEASE_FETCH_FAILED`, and `--json` still prints `update_status`, with what it doesn't know as null. An install made before this command existed answers `Unknown command`. Treat that as "unknown", never as up to date.
 

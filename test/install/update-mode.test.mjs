@@ -9,17 +9,18 @@ setDefaultTimeout(600_000);
 
 const LINES = (home) => 'gskills 1.1.0 is out (you have 1.0.0).\nInstall it: ' + home('sync') + '    Always do this: ' + home('updates auto') + '    Stop telling me: ' + home('updates off');
 
-function release(root, tag, fixture) {
+function release(root, tag, fixture, edit) {
   const r = publish(root, tag, fixture, { edit: (dir) => {
     fs.writeFileSync(path.join(dir, 'sets.json'), JSON.stringify({ schema_version: 1, sets: { default: { description: 'Default skills.', skills: [] } } }) + '\n');
     fs.appendFileSync(path.join(dir, 'lib', 'install', 'util.mjs'), '\n// ' + tag + '\n');
+    edit?.(dir);
   } });
   git(r.origin, 'tag', '-f', 'stable', tag + '^{}');
   return r;
 }
 
 // A home whose crontab is a file, and where nothing runs in CI mode.
-function home(name) {
+function home(name, edit) {
   const root = testDir(name);
   const bin = path.join(root, 'cron-bin');
   const crontab = path.join(root, 'crontab.txt');
@@ -30,7 +31,7 @@ function home(name) {
   const linked = makeLinkedEnv(root, { GSKILLS_AUTO_UPDATE: '', CI: '' });
   const env = { ...linked, PATH: bin + ':' + makeFakeGbrainShim(root) + ':' + linked.PATH };
   const paths = gskillsPaths(env);
-  const v1 = release(root, 'v1.0.0', 'skills-v1');
+  const v1 = release(root, 'v1.0.0', 'skills-v1', edit);
   const src = makeSource(root, 'skills-v1', { name: 'runner' });
   const args = ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'claude-code,codex'];
   const put = (extra = [], e = env) => { const r = install(src, [...args, ...extra], e); expect(r.status, r.out).toBe(0); return r; };
@@ -197,7 +198,7 @@ test('an automatic update from an install without the choice stays automatic, an
   expect(h.hook()).not.toContain('gskills now has one setting');
 });
 
-test('--no-schedule and an off switch keep a new install quiet, and a job set up by hand still updates it', () => {
+test('--no-schedule and an off switch keep a new install quiet, and a job set up by hand updates only an install from before the choice', () => {
   const h = home('updates-opt-out');
   h.put(['--no-schedule']);
   expect(h.config()).toMatchObject({ updates: 'off', updates_source: 'assumed' });
@@ -205,8 +206,16 @@ test('--no-schedule and an off switch keep a new install quiet, and a job set up
   expect(fs.existsSync(path.join(h.paths.gskills, 'sync', 'update-check.json'))).toBe(false);
   updateSyncState(h.paths, h.env, (s) => { s.config.soak_hours = 0; return s; });
   const v2 = release(h.root, 'v1.1.0', 'skills-v2');
-  gskills(['sync', 'run-scheduled', '--no-jitter'], h.env);
-  expect(readJson(h.paths.receipt).source.commit).toBe(v2.commit);
+  const tick = () => { gskills(['sync', 'run-scheduled', '--no-jitter'], h.env); return readJson(h.paths.receipt).source.commit; };
+  expect(tick()).toBe(h.v1.commit);
+  expect(h.config().updates).toBe('off');
+  updateSyncState(h.paths, h.env, (s) => { Object.assign(s.config, { updates: 'notify', updates_source: 'default', mode: 'check-only' }); return s; });
+  expect(tick()).toBe(h.v1.commit);
+  expect(h.config().updates).toBe('notify');
+  before(h);
+  h.put(['--no-schedule']);
+  expect(h.config()).toMatchObject({ updates: 'off', updates_source: 'assumed' });
+  expect(tick()).toBe(v2.commit);
   expect(h.config().updates).toBe('auto');
 
   const off = home('updates-opt-out-env');
@@ -230,5 +239,125 @@ describe('what an older gskills left', () => {
     expect(of({ schedule: null }, { scheduled: true })).toBe('auto');
     expect(of({ schedule: null })).toBe('off');
     expect(of({}, { fresh: true })).toBe('notify');
+  });
+});
+
+describe('a version that was called back', () => {
+  // An install of v1.1.0 with an edit, a skill of the user's own and one turned
+  // off, after v1.1.0 was called back and stable points at v1.0.0 again.
+  function calledBack(name, { mode = 'notify', args = [], stable = 'v1.0.0', older } = {}) {
+    const h = home(name, older);
+    const { env, paths } = h;
+    const v2 = release(h.root, 'v1.1.0', 'skills-v2');
+    h.put(['--release', 'v1.1.0', ...args]);
+    gskills(['updates', mode], env);
+    const edited = path.join(paths.skills, 'fixture-plain-helper', 'my-notes.md');
+    fs.writeFileSync(edited, 'MY EDIT\n');
+    const own = path.join(env.HOME, '.claude', 'skills', 'my-own', 'SKILL.md');
+    fs.mkdirSync(path.dirname(own), { recursive: true });
+    fs.writeFileSync(own, '---\nname: my-own\ndescription: Mine.\n---\nMine.\n');
+    const off = gskills(['skills', 'off', 'fixture-meeting-prep'], { ...env, CI: 'true' });
+    expect(off.status, off.out).toBe(0);
+    git(h.v1.origin, 'tag', 'withdrawn/v1.1.0', 'v1.1.0^{}');
+    git(h.v1.origin, 'tag', '-f', 'stable', stable + '^{}');
+    fs.rmSync(path.join(paths.gskills, 'sync', 'update-check.json'), { force: true });
+    const commit = () => readJson(paths.receipt).source.commit;
+    const kept = () => {
+      expect(fs.readFileSync(edited, 'utf8')).toBe('MY EDIT\n');
+      expect(fs.readFileSync(own, 'utf8')).toContain('Mine.');
+      expect(fs.existsSync(path.join(paths.skills, 'fixture-meeting-prep'))).toBe(false);
+      expect(gskills(['doctor'], env).status).toBe(0);
+    };
+    return { ...h, v2, commit, kept };
+  }
+  const status = (h) => JSON.parse(gskills(['updates', '--json'], h.env).stdout).update_status;
+
+  test('notify offers the current one once, although it is older, and gskills sync goes back to it', async () => {
+    const h = calledBack('withdrawn-notify');
+    h.hook();
+    await h.checked();
+    const said = h.hook();
+    expect(said).toContain('gskills 1.1.0, which you have, was called back. The current version is 1.0.0.');
+    expect(h.hook()).not.toContain('called back');
+    expect(status(h)).toMatchObject({ current: '1.1.0', latest: '1.0.0', update_available: true, withdrawn: true, held_reason: null });
+    expect(h.commit()).toBe(h.v2.commit);
+    expect(gskills(['sync', '--check'], h.env)).toMatchObject({ status: 10, stdout: expect.stringContaining('was called back') });
+    const back = gskills(['sync'], h.env);
+    expect([0, 4, 6], back.out).toContain(back.status);
+    expect(h.commit()).toBe(h.v1.commit);
+    h.kept();
+    expect(h.config().updates).toBe('notify');
+    expect(status(h)).toMatchObject({ current: '1.0.0', latest: '1.0.0', update_available: false, withdrawn: false });
+  });
+
+  test('auto goes back without the wait, and still waits for a newer one', () => {
+    const h = calledBack('withdrawn-auto', { mode: 'auto' });
+    const tick = () => gskills(['sync', 'run-scheduled', '--no-jitter'], h.env);
+    const v3 = release(h.root, 'v1.2.0', 'skills-v2');
+    expect(tick().out).toContain('soak window');
+    expect(status(h).held_reason).toBe('waiting_period');
+    git(h.v1.origin, 'tag', '-f', 'stable', 'v1.0.0^{}');
+    expect(status(h).held_reason).toBeNull();
+    const back = tick();
+    expect([0, 4, 6], back.out).toContain(back.status);
+    expect(h.commit()).toBe(h.v1.commit);
+    h.kept();
+    expect(h.jobs()).toContain('# gskills-sync:');
+    git(h.v1.origin, 'tag', 'withdrawn/v1.2.0', v3.commit);
+    git(h.v1.origin, 'tag', '-f', 'stable', v3.commit);
+    expect(tick().out).toContain('was called back, and there is no other one yet');
+    expect(gskills(['sync'], h.env)).toMatchObject({ status: 0, stdout: expect.stringContaining('Nothing was changed') });
+    expect(gskills(['updates'], h.env).stdout).toContain('was called back, and there is no other one yet');
+    expect(status(h)).toMatchObject({ latest: null, update_available: false, withdrawn: false });
+    expect(h.commit()).toBe(h.v1.commit);
+  });
+
+  test('a pinned install is only told, and nothing is offered while stable is the one called back', () => {
+    const h = calledBack('withdrawn-pin', { mode: 'auto', stable: 'v1.1.0' });
+    updateSyncState(h.paths, h.env, (s) => { s.config.soak_hours = 0; return s; });
+    expect(status(h)).toMatchObject({ latest: null, update_available: false, withdrawn: true });
+    gskills(['sync', 'run-scheduled', '--no-jitter'], h.env);
+    expect(h.commit()).toBe(h.v2.commit);
+    git(h.v1.origin, 'tag', '-f', 'stable', 'v1.0.0^{}');
+    const receipt = readJson(h.paths.receipt);
+    receipt.source.commit_pinned = true;
+    fs.writeFileSync(h.paths.receipt, JSON.stringify(receipt));
+    gskills(['sync', 'run-scheduled', '--no-jitter'], h.env);
+    expect(h.commit()).toBe(h.v2.commit);
+    expect(h.hook()).toContain('gskills v1.1.0, which this install is pinned to, was called back. The current release is v1.0.0.');
+    expect(status(h)).toMatchObject({ update_available: true, withdrawn: true, held_reason: 'pinned' });
+  });
+
+  test('is not finished when only its skills were installed so far', () => {
+    const h = calledBack('withdrawn-frozen', { stable: 'v1.1.0' });
+    updateSyncState(h.paths, h.env, (s) => { s.pending_runtime_upgrade = { commit: h.v2.commit }; return s; });
+    expect(gskills(['sync'], h.env)).toMatchObject({ status: 0, stdout: expect.stringContaining('Nothing was changed') });
+  });
+
+  test('is refused by name, also as stable, before anything changes', () => {
+    const h = calledBack('withdrawn-named', { stable: 'v1.1.0' });
+    const before = snapshot(h.paths.skills);
+    for (const tag of ['v1.1.0', 'stable']) {
+      const r = install(path.join(h.root, 'src-runner'), ['--release', tag, '--origin', h.v1.origin, '--yes', '--harness', 'claude-code,codex'], h.env);
+      expect(r.status).toBe(1);
+      expect(r.out).toContain('GSKILLS_RELEASE_WITHDRAWN');
+    }
+    expect(snapshot(h.paths.skills)).toEqual(before);
+  });
+
+  // A gskills from before versions could be called back.
+  const unaware = (dir) => {
+    const file = path.join(dir, 'lib', 'install', 'release.mjs');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace("'withdrawn/'", "'unknown/'"));
+  };
+  test.each([['runtime', 'touch', false], ['skills', 'touch', false], ['receipt', 'touch', false], ['skills', 'touch', true], ['receipt', 'touch', true]])('going back, killed in %s (at %s, to a gskills that cannot call back: %p), is finished by gskills sync', (step, at, old) => {
+    const h = calledBack('withdrawn-killed-' + step, { older: old ? unaware : undefined });
+    const killed = gskills(['sync'], { ...h.env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: at });
+    expect(readJson(h.paths.unfinished).step, killed.out).toBe(step);
+    const again = gskills(['sync'], h.env);
+    expect([0, 4, 6], again.out).toContain(again.status);
+    expect(fs.existsSync(h.paths.unfinished)).toBe(false);
+    expect(h.commit()).toBe(h.v1.commit);
+    h.kept();
   });
 });

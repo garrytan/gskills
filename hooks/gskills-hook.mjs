@@ -301,11 +301,12 @@ function syncNoticeDetail(home, nowMs = Date.now()) {
   // A scheduled sync found a newer release that a pin holds back. An install
   // that only tells about new versions says so through updateLook.
   if (syncState.last_status === 'pinned_update_available' && syncState.config?.mode !== 'check-only' && !syncState.config?.track_channel_explicit) {
+    const back = syncState.called_back;
     return {
       status: 'paused',
       count: 1,
-      fingerprintPayload: ['paused', false],
-      line: 'A newer gskills release is out, but automatic updates are paused on this install. To install it: ' + syncHomeCommand(home, 'sync') + ' (this also ends a pin). To let gskills update by itself again: ' + syncHomeCommand(home, 'sync config --channel ' + (syncState.config?.channel === 'main' ? 'main' : 'stable')) + '.',
+      fingerprintPayload: ['paused', back ? back.from : false],
+      line: (back ? 'gskills ' + back.from + ', which this install is pinned to, was called back. The current release is ' + back.to + '.' : 'A newer gskills release is out, but automatic updates are paused on this install.') + ' To install it: ' + syncHomeCommand(home, 'sync') + ' (this also ends a pin). To let gskills update by itself again: ' + syncHomeCommand(home, 'sync config --channel ' + (syncState.config?.channel === 'main' ? 'main' : 'stable')) + '.',
     };
   }
   return { status: 'clean', count: 0, line: null };
