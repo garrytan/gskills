@@ -27,15 +27,29 @@ async function open(file) {
   return { db, close() { db.close(); if (temp) fs.rmSync(temp, { recursive: true, force: true }); } };
 }
 
+const hasTable = (db, table) => db.prepare("select 1 from sqlite_master where type='table' and name=?").get(table) !== undefined;
 const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
 const BROKE_OFF = 'one of its calls broke off, and the log does not say what it cost';
+const HELPER_GONE = 'the conversation of a helper is gone, and no total was kept';
 const NO_SIGN_IN = 'could not sign in to the model';
+const STARTED = /"status\\*":\\*"accepted\\*",\\*"childSessionKey\\*":\\*"(agent:[^"\\]+)/g;
 const QUIET = /^(NO_REPLY|HEARTBEAT_OK)$/i;
 
 function readEvent(row) {
   if (row.event_json) return parse(row.event_json);
   if (row.event_zstd && zlib.zstdDecompressSync) return parse(zlib.zstdDecompressSync(row.event_zstd).toString('utf8'));
   return undefined;
+}
+
+// OpenClaw packs a conversation it clears, a helper's soon after it ends, into an archive in the same database.
+function eventsOf(db, session) {
+  const rows = db.prepare('select event_json, event_zstd, message_role from transcript_events where session_id = ? order by seq').all(session);
+  if (rows.length || !hasTable(db, 'session_transcript_archives')) return rows;
+  return db.prepare('select encoding, archive_blob from session_transcript_archives where session_id = ? order by created_at').all(session).flatMap((a) => {
+    if (a.encoding === 'zstd' && !zlib.zstdDecompressSync) return [{ event_zstd: a.archive_blob, message_role: 'assistant' }];
+    const text = Buffer.from(a.encoding === 'zstd' ? zlib.zstdDecompressSync(a.archive_blob) : a.archive_blob).toString('utf8');
+    return text.split('\n').filter(Boolean).map((line) => ({ event_json: line }));
+  });
 }
 
 function toCall(event, sessionId, helper) {
@@ -77,8 +91,7 @@ export async function readOpenClaw({ dir, since, until }) {
   const agents = new Map();
   const state = await open(stateFile);
   try {
-    const has = (db, table) => db.prepare("select 1 from sqlite_master where type='table' and name=?").get(table) !== undefined;
-    if (!has(state.db, 'task_runs') || !has(state.db, 'cron_jobs')) throw new Error(`${stateFile} has no run history this version can read. Update OpenClaw and run this again.`);
+    if (!hasTable(state.db, 'task_runs') || !hasTable(state.db, 'cron_jobs')) throw new Error(`${stateFile} has no run history this version can read. Update OpenClaw and run this again.`);
     for (const row of state.db.prepare('select job_id, name, job_json from cron_jobs').all()) {
       const job = parse(row.job_json) ?? {};
       jobs.set(row.job_id, { id: row.job_id, name: row.name, command: ['command', 'script'].includes(job.payload?.kind), shared: /^(main|session:|current)/.test(job.sessionTarget ?? ''), noDelivery: (job.delivery?.mode ?? 'none') === 'none' });
@@ -107,19 +120,28 @@ export async function readOpenClaw({ dir, since, until }) {
       const store = agents.get(row.agent_id ?? 'main') ?? (agents.size === 1 ? [...agents.values()][0] : null);
       const key = row.child_session_key ?? '';
       const own = detail.sessionId ?? key.match(/:run:([0-9a-f-]{36})$/)?.[1] ?? null;
-      const sessions = store ? findSessions(store.db, { own, key, start, end, shared: job.shared || !key.includes(':cron:') }) : [];
+      const sessions = store ? findSessions(store, agents, { own, key, start, end, shared: job.shared || !key.includes(':cron:') }) : [];
       let seen = 0;
       for (const s of sessions) {
         let waiting = false;
         let read = 0;
         let unread = false;
         const from = run.calls.length;
-        for (const event of store.db.prepare('select event_json, event_zstd, message_role from transcript_events where session_id = ? order by seq').all(s.id)) {
+        for (const event of eventsOf(s.db, s.id)) {
           const e = readEvent(event);
           if (e === undefined) { if (event.message_role === 'assistant') unread = true; if (event.event_zstd) unreadable = true; continue; }
           if (!e || e.type !== 'message' || !e.message) continue;
           const at = Date.parse(e.timestamp);
           if (s.windowed && (at < start - 1000 || at > end + 1000)) continue;
+          if ((e.message.toolName ?? e.message.details?.toolName) === 'sessions_spawn') {
+            for (const [, k] of JSON.stringify(e.message).matchAll(STARTED)) {
+              if (sessions.some((x) => x.key === k)) continue;
+              const db = agents.get(k.split(':')[1])?.db;
+              const ids = db ? keptIds(db, k) : [];
+              sessions.push(...ids.map((id) => ({ id, key: k, db, helper: true, windowed: false })));
+              if (!ids.length) run.missing = HELPER_GONE;
+            }
+          }
           if (e.message.role === 'user' && waiting) run.missing = BROKE_OFF;
           if (e.message.role === 'user' || e.message.role === 'toolResult') waiting = e.message.toolName !== 'sessions_yield';
           if (e.message.role === 'assistant') waiting = false;
@@ -138,14 +160,15 @@ export async function readOpenClaw({ dir, since, until }) {
         if (waiting && (s.helper || !ok)) run.missing = BROKE_OFF;
         if (read && !unread) { if (!s.helper) seen += 1; continue; }
         run.calls.length = from;
-        const totals = s.windowed ? [] : keptTotals(store.db, s.id, start, s.helper);
+        const totals = s.windowed ? [] : keptTotals(s.db, s.id, start, s.helper);
         run.calls.push(...totals);
-        if (!totals.length && s.helper && !waiting) run.missing = 'the conversation of a helper is gone, and no total was kept';
+        if (!totals.length && s.helper && !waiting) run.missing = HELPER_GONE;
       }
       if (!seen) {
         run.tools = null;
         if (!run.calls.some((c) => !c.helper)) fromRunRecord(run, detail);
-        if (!sessions.length && run.calls.length) run.missing = 'its conversation is gone, so helpers it may have started are not counted';
+        const spawned = store && own && !run.calls.some((c) => c.id === `${run.id}:total`) ? helpersStarted(store.db, own) : null;
+        if (run.calls.length && (spawned === null || spawned > sessions.filter((s) => s.helper).length)) run.missing = 'its conversation is gone, so helpers it may have started are not counted';
         if (!ok && !seen && ['timed out', 'was interrupted'].includes(run.failure) && !/tool-execution/.test(detail.error ?? '')) run.missing = BROKE_OFF;
         if (!run.calls.length && run.failure === NO_SIGN_IN) run.missing = null;
       }
@@ -163,12 +186,13 @@ export async function readOpenClaw({ dir, since, until }) {
   return { program: 'OpenClaw', where: dir, jobs, runs, notes };
 }
 
-function findSessions(db, { own, key, start, end, shared }) {
-  const windows = db.prepare('select session_id, session_key, previous_session_id, reason, created_at, spawned_by, parent_session_key from session_windows').all();
+function findSessions(store, agents, { own, key, start, end, shared }) {
+  const windows = [store, ...[...agents.values()].filter((a) => a !== store)].flatMap(({ db }) => db.prepare('select session_id, session_key, previous_session_id, reason, created_at, spawned_by, parent_session_key from session_windows').all().map((w) => ({ ...w, db })));
   const found = new Map();
-  const add = (w, helper, windowed) => { if (!found.has(w.session_id)) found.set(w.session_id, { id: w.session_id, key: w.session_key, helper, windowed }); };
+  const add = (w, helper, windowed) => { if (!found.has(w.session_id)) found.set(w.session_id, { id: w.session_id, key: w.session_key, db: w.db, helper, windowed }); };
   if (shared) for (const w of windows) if (w.session_id === own || (key && w.session_key === key)) add(w, false, true);
   if (!shared) for (const w of windows) if (w.session_id === own) add(w, false, false);
+  if (!shared && own && !found.size) add({ session_id: own, session_key: key, db: store.db }, false, false);
   for (let grew = true; grew;) {
     const before = found.size;
     for (const w of windows) {
@@ -191,9 +215,23 @@ function findSessions(db, { own, key, start, end, shared }) {
   return [...found.values()];
 }
 
+// The conversations of a helper that is no longer listed: archived, or known only by a kept total.
+function keptIds(db, key) {
+  const ids = [];
+  if (hasTable(db, 'session_transcript_archives')) ids.push(...db.prepare('select session_id from session_transcript_archives where session_key = ?').all(key));
+  if (hasTable(db, 'session_usage_models')) ids.push(...db.prepare('select session_id from session_usage_sources where family_key = ?').all(key));
+  return [...new Set(ids.map((r) => r.session_id))];
+}
+
+// How many helpers a conversation started, by the tool counts OpenClaw keeps. Null when it kept none.
+function helpersStarted(db, session) {
+  if (!hasTable(db, 'session_usage_tools') || !db.prepare('select 1 from session_usage_sources where session_id = ?').get(session)) return null;
+  return db.prepare("select coalesce(sum(t.calls), 0) n from session_usage_tools t join session_usage_sources s on s.source_id = t.source_id where s.session_id = ? and t.tool = 'sessions_spawn'").get(session).n;
+}
+
 // The totals OpenClaw keeps for each conversation, for when its text is gone.
 function keptTotals(db, session, at, helper) {
-  if (!db.prepare("select 1 from sqlite_master where name='session_usage_models'").get()) return [];
+  if (!hasTable(db, 'session_usage_models')) return [];
   return db.prepare('select m.model, m.input, m.output, m.cache_read, m.cache_write, m.total_cost, m.missing_cost_entries, m.calls from session_usage_models m join session_usage_sources s on s.source_id = m.source_id where s.session_id = ? and m.calls > 0').all(session)
     .map((k, i) => ({ id: `${session}:total:${i}`, at, helper, model: k.model, input: k.input, output: k.output, cacheRead: k.cache_read, cacheWrite: k.cache_write, summed: k.calls > 1, count: k.calls, ...(k.missing_cost_entries === 0 ? { programTotal: k.total_cost } : {}) }));
 }
