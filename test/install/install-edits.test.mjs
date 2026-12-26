@@ -19,11 +19,11 @@ function interrupted(src, args, env, step, at) {
 
 // The files in the user's home that still hold this text.
 const holding = (env, text) => run('grep', ['-rlF', text, env.HOME], env).stdout.split('\n').filter(Boolean);
-const COPY = ' It may hold an edit of yours, so a copy is in ';
+const COPY = / (?:It may hold an edit of yours, so a copy is in|The edit is now in) /;
 // The edit is still where the user made it, or the output says where a copy is.
 const keeps = (r, env, text, at) => {
   const left = holding(env, text);
-  const named = r.out.split('\n').filter((l) => l.includes(COPY)).map((l) => l.split(COPY)[1].trim().replace(/\.$/, ''));
+  const named = r.out.split('\n').filter((l) => COPY.test(l)).map((l) => l.split(COPY)[1].trim().replace(/\.$/, ''));
   expect(left.some((f) => f === at || named.some((n) => f === n || f.startsWith(n + '/')) || r.out.includes(f)), text + ' is left at ' + JSON.stringify(left) + ': ' + r.out).toBe(true);
 };
 const copies = (env) => { const d = path.join(env.HOME, '.gskills', 'kept-edits'); return fs.existsSync(d) ? fs.readdirSync(d) : []; };
@@ -267,7 +267,7 @@ describe('edited while an install runs, or after a kill', () => {
     for (let i = 0; i < 200; i++) fs.writeFileSync(path.join(mine, i + '.js'), 'my file ' + i);
     const r = install(m.src, m.args, m.env);
     expect(r.status, r.out).toBe(0);
-    const lines = r.out.split('\n').filter((l) => l.includes(COPY));
+    const lines = r.out.split('\n').filter((l) => COPY.test(l));
     expect(lines).toHaveLength(1);
     expect(fs.readdirSync(path.join(lines[0].split(COPY)[1].trim().replace(/\.$/, ''), 'node_modules'))).toHaveLength(200);
   });

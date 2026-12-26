@@ -50,6 +50,24 @@ function setup(name) {
   return { root, env, home, app: path.join(home, 'app'), release, again, sync, did, kept, found, copy: path.join(home, 'claude-marketplace', 'plugins', 'gsk', 'skills') };
 }
 
+test('a save into the old copy of a replaced skill is told as that, not as a change to the live one', () => {
+  const s = setup('skill-message');
+  const fd = openIn(s.home, 'skills', NAME, 'SKILL.md');
+  publish(s.root, 'v1.1.0', 'skills-v2', { edit: (dir) => {
+    fs.writeFileSync(path.join(dir, 'brain-modes.json'), JSON.stringify({ skills: Object.fromEntries(fs.readdirSync(path.join(dir, 'skills')).map((n) => [n, { brain_mode: 'none' }])) }));
+    fs.writeFileSync(path.join(dir, 'sets.json'), JSON.stringify({ schema_version: 1, sets: { default: { description: 'Default skills.', skills: [] } } }) + '\n');
+  } });
+  git(path.join(s.root, 'origin'), 'tag', '-f', 'stable', 'v1.1.0^{}');
+  s.sync();
+  fs.writeSync(fd, TEXT + '\n');
+  const r = s.sync();
+  const files = s.kept(TEXT);
+  expect(files.length, r.out).toBe(1);
+  expect(r.out).toContain('An edit was saved into the old copy of ' + NAME + ' after gskills replaced it. The skill in use doesn\'t have it. The edit is now in ' + path.dirname(files[0]) + '.');
+  expect(r.out).not.toContain('differs from what gskills put there');
+  expect(fs.readFileSync(path.join(s.home, 'skills', NAME, 'SKILL.md'), 'utf8')).not.toContain(TEXT);
+});
+
 test('what an open program saves into the gskills program folder after a sync replaced it is kept', () => {
   const s = setup('app');
   for (const tag of ['v1.1.0', 'v1.2.0']) {
