@@ -1,0 +1,109 @@
+---
+name: cost-audit
+version: 1.0.0
+description: "What do my agents' jobs cost? Reads the logs the agent programs already keep and prints one table: dollars per job with failed and quiet runs included, dollars per useful result, the largest cause of the cost, and one suggestion. Changes nothing, sends nothing."
+triggers:
+  - "what do my scheduled jobs cost"
+  - "how much do my cron jobs cost"
+  - "what am I spending on my agent's jobs"
+  - "cost of each scheduled job"
+  - "cost per useful result"
+  - "which job costs the most"
+  - "which runs did nothing and still cost money"
+tools:
+  - exec
+  - read
+mutating: false
+proactive: on-request
+env:
+  - CLAUDE_CONFIG_DIR
+  - OPENCLAW_STATE_DIR
+---
+
+# Cost audit: what the scheduled jobs cost, and which runs did nothing
+
+A script reads the logs and does all the arithmetic. It changes nothing,
+sends nothing, calls no model and prints no message text. Your part is to run
+it and explain the result.
+
+## Run it
+
+```bash
+A=skills/cost-audit/scripts/cost-audit.mjs
+node $A                      # the last 7 days, every program it finds here
+node $A --days 1             # another period
+node $A --runs --job digest  # the runs of one job, one by one
+node $A --all                # also one-off claude -p runs
+node $A --json               # the same figures for another program
+```
+
+It needs Node.js 22.15 or newer, and reads:
+
+- **OpenClaw:** `$OPENCLAW_STATE_DIR` or `~/.openclaw`. Every run of an
+  OpenClaw job, also while OpenClaw is running.
+- **Claude Code:** `$CLAUDE_CONFIG_DIR` or `~/.claude`. Every `claude -p` run
+  and every run a `/loop` started.
+
+For another folder, use `--openclaw-dir DIR` or `--claude-dir DIR`. Run it on
+the machine and as the user that runs the jobs. If a program isn't found, say
+so; don't treat it as $0.
+
+## Say what counts as useful
+
+A log can't tell whether a result helped anyone. Until the person says
+otherwise, the script counts a delivered message (OpenClaw), or a run that
+ended with an answer (Claude Code, and OpenClaw jobs that deliver nothing).
+Both are only stand-ins. **Never call a delivery useful without saying that.**
+
+Ask the person once what a useful run is for the jobs that cost the most, and
+run it again with their answer:
+
+```bash
+node $A --useful "inbox check=tool:send_reply"  # the run used this tool without an error
+node $A --useful "price watch=text:changed"     # its answer matches this pattern
+node $A --useful "weekly report=count:3"        # the person counted 3 useful ones
+node $A --useful "backup=finished"              # finishing without an error is enough
+```
+
+`delivered` and `answered` work too, and `*=finished` sets every job.
+
+## Explain it
+
+1. Give the first sentence and the table as printed. Keep "reported",
+   "calculated" and "program total" beside the amounts: a calculated amount is
+   tokens times a list price, not a bill.
+2. Repeat every "Missing" line. That job has no rate on purpose. Never fill it
+   with a guess, an average or another job's price. $0 is a real price for a
+   free model.
+3. Explain the largest cause of the top one to three jobs, and the suggestion.
+   Look at the job itself before you say what to change.
+4. Never suggest a weaker or cheaper model to save money.
+5. If you suggest skipping quiet runs, say how errors and recoveries stay
+   visible: a check that fails starts the model anyway, and every error and
+   every recovery is reported. `cron-script-first` builds such a check.
+6. Change no job unless the person asks for it.
+
+## When something is missing or odd
+
+| What it says | What to do |
+|---|---|
+| no price for a model | Look up the maker's price and pass `--prices FILE`, in the format of [prices.json](prices.json). For a model on the person's own machine, pass `--free MODEL`. |
+| one of its calls broke off | The run was stopped in the middle of an answer. The provider may have charged for it, and only the provider's own usage page knows how much. |
+| a Claude Code job with a code for a name | Name it with `--label "CODE=NAME"`, or start it with `claude -p --name NAME`. |
+| prices are old | The date is under the table. Check the makers' pages listed in `prices.json`. |
+
+## What it can't see
+
+- Claude Code doesn't note whether a timer or a person started `claude -p`, so
+  both are in the list. Name scheduled ones with `--name`.
+- On a Claude Pro or Max plan, the Claude Code amounts are what the same
+  tokens cost through the API, not the bill.
+- OpenClaw keeps its run history for 7 days.
+- A command that starts a model by itself leaves no cost in these logs.
+- Discounts, taxes and credits aren't in a calculated amount.
+
+## Another skill fits better
+
+- Jobs that fail, or stopped running: `cron-doctor`.
+- Putting a cheap check in front of a job: `cron-script-first`.
+- The machine is slow: `system-load`.

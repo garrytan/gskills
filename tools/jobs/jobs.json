@@ -167,6 +167,13 @@
       "say": "Restore my agent",
       "skill": "brain-restore",
       "needs": "Your off-host recovery kit (the RESTIC_REPOSITORY locator and manifest.jsonl), the restic password from your vault, and restic, Node.js 20.11+, Git, and Python 3 on the new machine. No files from the lost machine are needed. It checks the recovered copy and stops before anything goes live."
+    },
+    {
+      "title": "See what your agents' scheduled jobs cost",
+      "mode": "standalone",
+      "say": "What do my scheduled jobs cost, and which runs did nothing?",
+      "skill": "cost-audit",
+      "needs": "Node.js 22.15+ and the logs OpenClaw or Claude Code already keep on the machine that runs the jobs. No account, no key, nothing is sent anywhere."
     }
   ]
 }
