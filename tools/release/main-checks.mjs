@@ -38,6 +38,7 @@ export const CONDITIONAL = [
   "eval harness tests",
   "critical-violation release gate",
   "gskills on Windows",
+  "usage counts tests",
 ];
 
 export const INFORMATION = [

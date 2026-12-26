@@ -682,6 +682,7 @@ describe("the outputs the workflow reads", () => {
     "install.yml:install-advisory", "install.yml:result",
     "release-train.yml:plan-and-verify", "release-train.yml:publish-payload-release", "release-train.yml:publish-runtime-release",
     "research-freshness.yml:freshness-audit",
+    "telemetry.yml:test",
     "windows.yml:start",
   ];
   const UBICLOUD_JOBS = [

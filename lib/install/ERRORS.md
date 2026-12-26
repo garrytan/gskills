@@ -79,6 +79,7 @@ While an install runs, `~/.gskills/install-unfinished.json` says which step it i
 | GSKILLS_NOT_INSTALLED | 1 | none | 0 |
 | GSKILLS_RESOLVER_CONFIG_INVALID | 2 | none | 0 |
 | GSKILLS_USAGE | 2 | none | 0 |
+| GSKILLS_TELEMETRY_FORGET_FAILED | 1 | partial | 3 |
 | GSKILLS_GUARD_BUSY | 1 | none | 3 |
 | GSKILLS_GUARD_PARTIAL | 3 | partial | 0 |
 | GSKILLS_GUARD_CODEX_REFUSED | 1 | partial | 0 |
@@ -358,6 +359,10 @@ gskills could not add its own hooks: the harness's settings file is not valid JS
 Levels are 0, 1, 2 and 3. Nothing was changed. On a harness where gskills hasn't yet shown that its pins reach the model, only level 0 is allowed: use `gskills level 0`, or `--level 0` on install.
 
 `--rule host` anywhere other than OpenClaw stops with `GSKILLS_USAGE`: on Claude Code and Codex gskills adds its ask-first line itself.
+
+## gskills_telemetry_forget_failed
+
+`gskills telemetry forget` turned the usage counts off, but the server did not confirm that it deleted what this install sent, because it could not be reached or answered with an error. The install keeps its random ID so you can run `gskills telemetry forget` again. Without it, everything is deleted after 90 days (`side_effects: partial`). See [Usage counts](../../docs/telemetry.md).
 
 ## gskills_partial_install
 
