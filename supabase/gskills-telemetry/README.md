@@ -51,4 +51,4 @@ FROM public.gskills_telemetry_events, jsonb_each_text(skill_counts) AS s WHERE N
 
 ## Changing it
 
-A new field or list value is a new `S00N` file plus the same change in the lists. A new skill needs no SQL: run `node tools/telemetry/build.mjs`, then deploy the function again. Until then the function drops the new skill's counts. Deploy the SQL first, then the function, then the client.
+A new field or list value is a new `S00N` file plus the same change in the lists. A new skill needs only `node tools/telemetry/build.mjs`: no SQL, and no deployment. When a report names a skill the function doesn't have, it reads the names in [lib/install/telemetry-lists.json](../../lib/install/telemetry-lists.json) from this repository's public `main`, at most once an hour. Nothing else comes from there, each name's shape and length are checked, and more than 1,000 names are refused. When GitHub is slow or its answer is odd, the function goes on after a second with the names it was deployed with. Deploy the SQL first, then the function, then the client.

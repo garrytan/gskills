@@ -249,17 +249,48 @@ function day(v: unknown, now: number): string | null {
   return t > now + 86_400_000 || t < now - 9 * 86_400_000 ? null : v;
 }
 
-function skillCounts(v: unknown): Record<string, number> | null {
+// The skills gskills has on its public main branch, so a new skill counts
+// without deploying this function again. Only names come from there. It asks at
+// most once an hour, waits at most a second, and gives none when anything is
+// odd: then the built-in list alone counts.
+export const SKILLS_URL = "https://raw.githubusercontent.com/garrytan/gskills/main/lib/install/telemetry-lists.json";
+const SKILL_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MAX_SKILLS = 1_000;
+
+export function skillsOnMain(get: (url: string, init: RequestInit) => Promise<Response> = fetch, clock = Date.now, waitMs = 1_000): () => Promise<string[]> {
+  let asked = -Infinity;
+  let names: string[] = [];
+  let running = Promise.resolve();
+  const ask = async (signal: AbortSignal) => {
+    const res = await get(SKILLS_URL, { redirect: "error", signal });
+    const text = res.ok ? await readBody(res) : 400;
+    const list = typeof text === "string" ? JSON.parse(text)?.skills : null;
+    if (Array.isArray(list) && list.length <= MAX_SKILLS && list.every((n) => str(SKILL_RE, n))) names = list;
+  };
+  return async () => {
+    if (clock() - asked >= 3_600_000) {
+      asked = clock();
+      const stop = new AbortController();
+      let timer: ReturnType<typeof setTimeout>;
+      const late = new Promise<void>((done) => { timer = setTimeout(() => { stop.abort(); done(); }, waitMs); });
+      running = Promise.race([ask(stop.signal).catch(() => undefined), late]).finally(() => clearTimeout(timer));
+    }
+    await running;
+    return names;
+  };
+}
+
+function skillCounts(v: unknown, more: string[]): Record<string, number> | null {
   if (!isObj(v)) return null;
   const out: Record<string, number> = {};
-  for (const name of LISTS.skills) {
+  for (const name of new Set([...LISTS.skills, ...more])) {
     const n = Object.hasOwn(v, name) ? v[name] : null;
     if (typeof n === "number" && Number.isInteger(n) && n > 0) out[name] = Math.min(n, 10_000);
   }
   return Object.keys(out).length ? out : null;
 }
 
-export function toRow(body: Obj, e: unknown, now: number): Obj | null {
+export function toRow(body: Obj, e: unknown, now: number, more: string[] = []): Obj | null {
   if (!isObj(e)) return null;
   const event = pick("event", e.event);
   const on = day(e.day, now);
@@ -288,12 +319,12 @@ export function toRow(body: Obj, e: unknown, now: number): Obj | null {
     row.to_version = str(VERSION_RE, e.to);
   }
   if (event === "doctor" && !(row.result = pick("result", e.result))) return null;
-  if (event === "skills" && !(row.skill_counts = skillCounts(e.counts))) return null;
+  if (event === "skills" && !(row.skill_counts = skillCounts(e.counts, more))) return null;
   return row;
 }
 
 // Reads the body with a hard limit, so a body sent in pieces can't fill the memory.
-async function readBody(req: Request): Promise<string | 400 | 413> {
+async function readBody(req: Request | Response): Promise<string | 400 | 413> {
   if (Number(req.headers.get("content-length") ?? 0) > MAX_BYTES) return 413;
   if (!req.body) return 400;
   const reader = req.body.getReader();
@@ -319,7 +350,10 @@ async function readBody(req: Request): Promise<string | 400 | 413> {
 const answer = (status: number, body: Obj) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-export async function handle(req: Request, rpc: Rpc, now = Date.now()): Promise<Response> {
+// A name the built-in list doesn't have: the only reason to ask for more names.
+const unknownSkill = (e: unknown) => isObj(e) && e.event === "skills" && isObj(e.counts) && Object.keys(e.counts).some((n) => SKILL_RE.test(n) && !LISTS.skills.includes(n));
+
+export async function handle(req: Request, rpc: Rpc, now = Date.now(), moreSkills: () => Promise<string[]> = async () => []): Promise<Response> {
   if (req.method !== "POST") return answer(405, { error: "post_required" });
   const text = await readBody(req);
   if (typeof text === "number") return answer(text, { error: text === 413 ? "payload_too_large" : "invalid_body" });
@@ -342,7 +376,8 @@ export async function handle(req: Request, rpc: Rpc, now = Date.now()): Promise<
   if (body.v !== 1 || !pick("tier", body.tier) || !Array.isArray(body.events)) return answer(400, { error: "invalid_body" });
   if (body.tier === "community" && !str(UUID_RE, body.id)) return answer(400, { error: "invalid_id" });
   if (body.events.length > MAX_EVENTS) return answer(400, { error: "too_many_events" });
-  const rows = body.events.map((e) => toRow(body as Obj, e, now)).filter((r) => r !== null);
+  const more = body.events.some(unknownSkill) ? await moreSkills() : [];
+  const rows = body.events.map((e) => toRow(body as Obj, e, now, more)).filter((r) => r !== null);
   if (!rows.length) return answer(200, { accepted: 0 });
   const { data, error } = await rpc("gskills_telemetry_ingest", { p_rows: rows, p_max_requests: MAX_REQUESTS_PER_DAY, p_max_rows: MAX_ROWS_PER_DAY });
   if (error || typeof data !== "number") return answer(500, { error: "insert_failed" });
