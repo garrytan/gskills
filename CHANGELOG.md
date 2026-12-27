@@ -8,7 +8,7 @@
 
 - When you switched updates off with `GSKILLS_AUTO_UPDATE=off`, `GSKILLS_UPDATE_CHECK=off` or the `sync/disabled` file, gskills now says updates are off and what turns them on. It used to say they were paused.
 
-- `gskills doctor` no longer exits with 1 after you add a skill of your own to `~/.gskills/skills` with Claude Code. It names the skill and says how to load it in Claude Code before the next update. If Claude Code's copy of a skill goes missing after an install put it there, doctor still exits with 1.
+- `gskills doctor` no longer exits with 1 after you add a skill of your own to `~/.gskills/skills` with Claude Code. It names the skill and says how to load it in Claude Code before the next update. If Claude Code's copy of a skill goes missing after gskills put it there, doctor still exits with 1.
 
 - `install.mjs --json` now prints only JSON on standard output, one object a line, so a program can read it. Everything written for a person, such as where a copy of your edit is, goes to standard error, and an error is the last line there, as JSON. `gskills add`, `gskills remove` and `gskills link-brain` do the same with `--json`.
 
