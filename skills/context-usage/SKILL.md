@@ -1,7 +1,7 @@
 ---
 name: context-usage
 version: 1.0.0
-description: "What fills up the context before I type, and which skills, servers and files in it do I never use? One table for Claude Code, Codex and OpenClaw from their own logs: each instruction file, skill, server, memory and hook with its tokens, use in 30 days, and what to do. Changes nothing."
+description: "What is filling or taking up your context before I type, and which unused skills, servers and files can go? One table for Claude Code, Codex and OpenClaw from their own logs: each instruction file, skill, server, memory and hook with its tokens, use in 30 days, and what to do. Changes nothing."
 triggers:
   - "what is filling up your context"
   - "what fills up my context"

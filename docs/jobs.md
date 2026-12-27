@@ -478,7 +478,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "What is filling up your context, and what of it do I never use?"
 
-- **Skill:** [context-usage](../skills/context-usage/SKILL.md), in the default set. What fills up the context before I type, and which skills, servers and files in it do I never use?
+- **Skill:** [context-usage](../skills/context-usage/SKILL.md), in the default set. What is filling or taking up your context before I type, and which unused skills, servers and files can go?
 - **Works:** standalone (no GBrain needed; included in a default 116-skill standalone install).
 - **It needs:** Node.js 22.13+ and the logs Claude Code, Codex or OpenClaw already keep. No account, no key, nothing is sent anywhere.
 - **Saves to your brain:** no.

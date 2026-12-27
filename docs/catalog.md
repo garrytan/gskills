@@ -70,7 +70,7 @@ These set descriptions apply to linked installations. Standalone installs select
 | [company-brainify](../skills/company-brainify/SKILL.md) | default | Extract a sanitized shared team/company brain from a personal brain. | no |
 | [content-atom-extractor](../skills/content-atom-extractor/SKILL.md) | default | Mine a full text the user provides (an article, essay, book chapter, newsletter, talk transcript, thread) for content atoms: the stories, quotes, insights, frameworks and... | no |
 | [context-now](../skills/context-now/SKILL.md) | default | Read the machine clock and GBrain calendar pages before stating the user's current local time, date, countdown, or upcoming call; never compute a clock offset or countdown from... | every turn, level 1 (assist) and up |
-| [context-usage](../skills/context-usage/SKILL.md) | default | What fills up the context before I type, and which skills, servers and files in it do I never use? | no |
+| [context-usage](../skills/context-usage/SKILL.md) | default | What is filling or taking up your context before I type, and which unused skills, servers and files can go? | no |
 | [conversation-archive](../skills/conversation-archive/SKILL.md) | default | Import AI-assistant chat exports (ChatGPT, Claude, Perplexity) and agent session transcripts into the brain as one dated page per conversation under conversations/, validate each... | no |
 | [cost-audit](../skills/cost-audit/SKILL.md) | default | What do my agents' scheduled jobs cost, and which runs did nothing? | no |
 | [daily-task-manager](../skills/daily-task-manager/SKILL.md) | default | Task lifecycle management with stable task IDs. | no |
