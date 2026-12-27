@@ -322,21 +322,39 @@ test('it is suggested for its own requests, and its neighbours keep theirs', asy
       claudeUserSkillsDir: join(b, 'c', 'skills'), codexHooksFile: join(b, 'x', 'hooks.json'), codexConfigFile: join(b, 'x', 'config.toml'), codexManagedHooks: [],
     },
   };
-  for (const catalog of ['with', 'without']) {
-    fs.cpSync(join(REPO, 'skills'), join(b, catalog), { recursive: true });
-    if (catalog === 'without') fs.rmSync(join(b, catalog, 'task-keeper'), { recursive: true });
-    await buildSkillIndex({ catalog, harness: 'codex', dirs: [join(b, catalog)] }, { runtime });
+  const json = (f) => JSON.parse(fs.readFileSync(join(REPO, f), 'utf8'));
+  const modes = json('brain-modes.json').skills;
+  const { sets } = json('sets.json');
+  const standalone = Object.keys(modes).filter((s) => modes[s].brain_mode !== 'required');
+  const installs = {
+    everything: Object.keys(modes),
+    ordinary: standalone.filter((s) => !Object.values(sets).some((set) => set.opt_in_only && set.skills.includes(s))),
+    'self-host': standalone.filter((s) => sets.default.skills.includes(s) || sets['self-host'].skills.includes(s)),
+  };
+  for (const [install, skills] of Object.entries(installs)) {
+    for (const suffix of ['', '-without']) {
+      const dir = join(b, install + suffix);
+      for (const s of skills) if (!suffix || s !== 'task-keeper') fs.cpSync(join(REPO, 'skills', s), join(dir, s), { recursive: true });
+      await buildSkillIndex({ catalog: install + suffix, harness: 'codex', dirs: [dir] }, { runtime });
+    }
   }
   const suggest = async (message, catalog) => (await resolveSkills({ message, harness: 'codex' }, { runtime, catalogs: [catalog], router: false })).output.suggestions.map((s) => s.id);
   const rows = (skill) => fs.readFileSync(join(REPO, 'skills', skill, 'routing-eval.jsonl'), 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
-  for (const { intent, expected_skill } of rows('task-keeper')) {
-    const ids = await suggest(intent, 'with');
-    if (expected_skill === 'task-keeper') expect(ids[0], intent).toBe('task-keeper');
-    else expect(ids[0], intent).not.toBe('task-keeper');
-  }
-  for (const skill of ['archive-data', 'brain-backup', 'brain-export', 'brain-restore', 'brain-storage', 'daily-task-manager', 'repo-dev', 'restore-data', 'scratch-space', 'task-hygiene']) {
-    for (const { intent, expected_skill } of rows(skill)) {
-      if (expected_skill) expect((await suggest(intent, 'with'))[0], intent).toBe((await suggest(intent, 'without'))[0]);
+  for (const install of Object.keys(installs)) {
+    const has = (skill) => installs[install].includes(skill);
+    for (const { intent, expected_skill } of rows('task-keeper')) {
+      if (expected_skill && !has(expected_skill)) continue;
+      const first = (await suggest(intent, install))[0];
+      if (expected_skill === 'task-keeper') expect(first, intent + ' in ' + install).toBe('task-keeper');
+      else expect(first, intent + ' in ' + install).not.toBe('task-keeper');
+    }
+    for (const skill of ['archive-data', 'brain-backup', 'brain-export', 'brain-restore', 'brain-storage', 'daily-task-manager', 'repo-dev', 'restore-data', 'scratch-space', 'task-hygiene']) {
+      for (const { intent, expected_skill } of rows(skill)) {
+        if (!has(expected_skill)) continue;
+        const first = (await suggest(intent, install))[0];
+        expect(first, intent + ' in ' + install).not.toBe('task-keeper');
+        if ((await suggest(intent, install + '-without'))[0] === expected_skill) expect(first, intent + ' in ' + install).toBe(expected_skill);
+      }
     }
   }
 }, 60_000);

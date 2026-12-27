@@ -11,7 +11,7 @@ triggers:
   - "search my old task methods"
   - "clean up old task files once there is a checked copy"
   - "check the copies before any task file is deleted"
-  - "restore a task folder I deleted"
+  - "undelete a task folder"
 anti_triggers:
   - "clean up my task list"
   - "what is still open on my to-do list"
