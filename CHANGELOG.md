@@ -4,6 +4,8 @@
 
 - New `task-keeper` skill, on by default and suggested when a request fits it. A task that makes files leaves a written method behind: what came out, why, where everything came from and how to do it again. Its files are copied and every copy is read back. Old task files can be cleaned up once you turn deletion on, and each one is compared with its copy again right before it goes. A familiar job is found by its method instead of worked out again. Keys and logins are never copied. Copies stay on the same computer unless you choose a folder on another disk.
 
+- If you have one gskills for Claude Code or Codex and another for OpenClaw, the skill that `--openclaw-workspace` writes now runs OpenClaw's own gskills. It used to run the other one, which said it had no skills for OpenClaw. An existing install gets this with its next update. A skill file you edited is left as it is. With a relative `BUN_INSTALL` and your own program at `~/.bun/bin/gskills`, the install now finishes and leaves your program alone.
+
 - The install commands in the README and the docs now install the newest released version instead of whatever is on `main`, and `gskills status` names that version right away. The upgrade command works for a `~/gskills` on `main` and for one on a release, and stops rather than overwrite a change you made in that folder.
 
 ## 1.2.0 (2026-12-27)

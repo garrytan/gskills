@@ -16,11 +16,14 @@ import {
 import { folderInventoryDigest } from '../../lib/install/folder-host.mjs';
 import { installNoticePlugin, NOTICE_PLUGIN_ID, noticePluginDir, removeNoticePlugin } from '../../lib/install/openclaw-notice.mjs';
 import { ensureResolverBundle, pruneResolverBundles } from '../../lib/install/resolver.mjs';
-import { gskillsPaths, readJson, shellQuote, writeJson } from '../../lib/install/util.mjs';
+import { gskillsPaths, readJson, sha256, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { bun, install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
 const CLI = path.join(REPO, 'lib', 'install', 'cli.mjs');
 
 setDefaultTimeout(120_000);
+
+// The program the skill in an OpenClaw workspace tells the agent to run.
+const skillCommand = (ws) => fs.readFileSync(path.join(ws, 'skills', 'gskills', 'SKILL.md'), 'utf8').match(/^'(.+)' skills resolve/m)?.[1];
 
 function whichReal(name) {
   for (const dir of (process.env.PATH || '').split(path.delimiter)) {
@@ -304,7 +307,6 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
   test('with a relative BUN_INSTALL, --openclaw-workspace never points the meta-skill at a gskills program of the user\'s own', () => {
     const h = makeFakeOpenclawEnv('oc-relative-bun');
     const command = path.join(h.env.HOME, '.bun', 'bin', 'gskills');
-    const metaPath = path.join(h.ws, 'skills', 'gskills', 'SKILL.md');
     const env = { ...h.env, BUN_INSTALL: 'toolchain' };
     const go = () => install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', h.ws, '--yes', '--no-schedule'], env);
     fs.mkdirSync(path.dirname(command), { recursive: true });
@@ -312,18 +314,65 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     for (const mine of ['echo mine', 'exec node "$HOME/tool/cli.mjs"']) {
       fs.writeFileSync(command, '#!/bin/sh\n' + mine + '\n', { mode: 0o755 });
       r = go();
-      expect(r.status, r.out).not.toBe(0);
-      expect(r.out).toContain('Set BUN_INSTALL to a full path');
+      expect(r.status, r.out).toBe(0);
       expect(fs.readFileSync(command, 'utf8')).toContain(mine);
-      expect(fs.existsSync(metaPath)).toBe(false);
-      expect(fs.existsSync(h.paths.state)).toBe(false);
+      expect(skillCommand(h.ws)).toBe(path.join(h.paths.gskills, 'bin', 'gskills'));
     }
     fs.rmSync(command);
     for (let i = 0; i < 2; i++) {
       r = go();
       expect(r.status, r.out).toBe(0);
-      expect(fs.readFileSync(metaPath, 'utf8')).toContain(command);
+      expect(skillCommand(h.ws)).toBe(path.join(h.paths.gskills, 'bin', 'gskills'));
     }
+  });
+
+  test('with two gskills homes, OpenClaw\'s skill runs its own home\'s gskills, also after an update from a version that ran the other one', () => {
+    const h = makeFakeOpenclawEnv('oc-two-homes');
+    const { GSKILLS_HOME: second, ...firstEnv } = h.env;
+    const first = path.join(h.env.HOME, '.gskills');
+    const codex = install(REPO, ['--harness', 'codex', '--standalone', '--yes', '--no-schedule'], { ...firstEnv, PATH: shimBin(h.root, { codex: 'echo "codex-cli 0.160.0"' }) + ':' + h.env.PATH });
+    expect(codex.status, codex.out).toBe(0);
+    const firstState = fs.readFileSync(path.join(first, 'state.json'), 'utf8');
+    const go = () => install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', h.ws, '--yes', '--no-schedule'], h.env);
+    const two = go();
+    expect(two.status, two.out).toBe(0);
+
+    const bare = { HOME: h.env.HOME, GBRAIN_HOME: h.env.GBRAIN_HOME, PATH: '/usr/bin:/bin' };
+    const usesItsOwnHome = () => {
+      for (const env of [bare, { ...bare, GSKILLS_HOME: first }, { ...bare, GSKILLS_HOME: second }]) {
+        expect(JSON.parse(run(skillCommand(h.ws), ['status', '--json'], env).stdout).home).toBe(second);
+        const picked = run(skillCommand(h.ws), ['skills', 'resolve', '--stdin', '--catalog', 'openclaw-user', '--harness', 'openclaw', '--audience', 'others'], env, { input: 'make a QR code for my shop' });
+        expect(picked.status, picked.out).toBe(0);
+        expect(picked.stdout).toContain(second);
+      }
+    };
+    usesItsOwnHome();
+
+    const shared = path.join(h.env.HOME, '.bun', 'bin', 'gskills');
+    const metaPath = path.join(h.ws, 'skills', 'gskills', 'SKILL.md');
+    const older = renderOpenclawMetaSkill(shared);
+    fs.writeFileSync(metaPath, older);
+    fs.rmSync(path.join(second, 'bin', 'gskills'));
+    const { openclaw_command_digest: _, ...state } = readJson(h.paths.state);
+    state.harnesses.openclaw.meta_skill_digest = sha256(older);
+    writeJson(h.paths.state, state);
+    const updated = go();
+    expect(updated.status, updated.out).toBe(0);
+    usesItsOwnHome();
+
+    const edited = fs.readFileSync(metaPath, 'utf8') + 'My own line.\n';
+    fs.writeFileSync(metaPath, edited);
+    expect(go().status).not.toBe(0);
+    expect(fs.readFileSync(metaPath, 'utf8')).toBe(edited);
+    fs.writeFileSync(metaPath, edited.replace('My own line.\n', ''));
+
+    const command = skillCommand(h.ws);
+    const removed = run(command, ['uninstall', '--yes'], { ...h.env, GSKILLS_HOME: first });
+    expect(removed.status, removed.out).toBe(0);
+    expect(fs.existsSync(command)).toBe(false);
+    expect(fs.existsSync(metaPath)).toBe(false);
+    expect(fs.readFileSync(path.join(first, 'state.json'), 'utf8')).toBe(firstState);
+    expect(JSON.parse(run(shared, ['status', '--json'], bare).stdout).home).toBe(first);
   });
 
   test('T5: --openclaw-workspace <dir> writes ~87-token stdin meta-skill with zero openclaw.json edits, guards unmanaged conflict, and uninstalls cleanly', () => {
