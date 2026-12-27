@@ -243,6 +243,60 @@ test('gskills add and remove keep the install\'s source in the receipt, and a sk
   expect(outcomes(d)['fixture-extra-one']).toBe('mine');
 });
 
+test('a skill of your own that Claude Code does not load yet is no mismatch, and one it lost after an install is', () => {
+  const root = testDir('doctor-own-skill');
+  const env = makeEnv(root);
+  const src = makeSource(root, 'skills-v1');
+  expect(install(src, ['--yes', '--harness', 'claude-code,codex'], env).status).toBe(0);
+  const paths = gskillsPaths(env);
+  const own = path.join(paths.skills, 'meal-plan');
+  fs.mkdirSync(own);
+  fs.writeFileSync(path.join(own, 'SKILL.md'), '---\nname: meal-plan\ndescription: Use when the user asks to plan a week of dinners.\n---\n\nPlan the dinners.\n');
+  expect(gskills(['mine', 'save'], env).status).toBe(0);
+
+  const { status, d, out } = doctorCli(env);
+  expect(status, out).toBe(0);
+  expect(d.status).toBe('ok');
+  expect(d.skills.find((s) => s.name === 'meal-plan')).toMatchObject({ outcome: 'mine', own: true, not_loaded_yet: 'claude-code' });
+  expect(gskills(['doctor'], env).stdout).toContain('meal-plan: your own skill, saved in your history. Claude Code loads it after the next update; to load it now, run install.mjs again');
+  const verify = gskills(['sync', '--verify'], env);
+  expect(verify.status, verify.out).toBe(0);
+
+  expect(install(src, ['--yes', '--harness', 'claude-code,codex'], env).status).toBe(0);
+  const loaded = path.join(pluginSkills(paths), 'meal-plan');
+  expect(installedDigest(loaded)).toBe(installedDigest(own));
+  expect(doctorCli(env).d.skills.find((s) => s.name === 'meal-plan').not_loaded_yet).toBeUndefined();
+  fs.rmSync(loaded, { recursive: true });
+  const lost = doctorCli(env);
+  expect(lost.status, lost.out).toBe(1);
+  expect(lost.d.skills.find((s) => s.name === 'meal-plan')).toMatchObject({ outcome: 'missing', where: loaded });
+});
+
+test('with --json an install prints only JSON on standard output, and what a person reads on standard error', () => {
+  const root = testDir('install-json');
+  const env = makeEnv(root);
+  const src = makeSource(root, 'skills-v1');
+  const args = ['--yes', '--harness', 'claude-code,codex', '--json'];
+  const objects = (r) => r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const dry = install(src, [...args, '--dry-run'], env);
+  expect(dry.status, dry.out).toBe(0);
+  expect(objects(dry)).toEqual([]);
+  expect(dry.stderr).toContain('Dry run finished: nothing was changed.');
+  const first = install(src, args, env);
+  expect(first.status, first.out).toBe(0);
+  expect(objects(first).some((o) => o.guard)).toBe(true);
+  expect(first.stderr).toContain('gskills is installed: ');
+
+  fs.appendFileSync(path.join(home(env), 'skills', 'fixture-plain-helper', 'SKILL.md'), '\nmy edit\n');
+  const again = install(makeSource(root, 'skills-v2'), [...args, '--keep-mine'], env);
+  expect(again.status, again.out).toBe(0);
+  expect(objects(again).length).toBeGreaterThan(0);
+  expect(again.stderr).toContain('fixture-plain-helper');
+  const plain = install(src, args.slice(0, -1), env);
+  expect(plain.stdout).toContain('gskills is installed: ');
+  expect(plain.stderr).toBe('');
+});
+
 test('a skill left out of Claude Code because the user has their own copy there is recorded and still matches', () => {
   const root = testDir('doctor-leftout');
   const env = makeEnv(root);

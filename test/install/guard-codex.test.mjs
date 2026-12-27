@@ -612,10 +612,10 @@ describe('install, commands, doctor and uninstall with Codex', () => {
     const servers = ['gmail', 'outlook'];
     expect(Object.keys(m.doc().mcp_servers).sort()).toEqual(['gbrain', 'gmail', 'outlook']);
     expect(m.doc().mcp_servers.gbrain.tools).toBeUndefined();
-    expect(r.stdout).toContain('Not guarded in Codex: server gbrain, because GBrain\'s setup owns its table');
+    expect(r.stderr).toContain('Not guarded in Codex: server gbrain, because GBrain\'s setup owns its table');
     const n = NAMES.length * servers.length;
-    expect(r.stdout).toContain('Newly guarded in Codex: these tools now ask you before they run (' + n + ' entries in ' + m.paths.codexConfig + ')');
-    expect(r.stdout).toContain('Not guarded in Codex: ChatGPT apps');
+    expect(r.stderr).toContain('Newly guarded in Codex: these tools now ask you before they run (' + n + ' entries in ' + m.paths.codexConfig + ')');
+    expect(r.stderr).toContain('Not guarded in Codex: ChatGPT apps');
     const json = JSON.parse(r.stdout.trim().split('\n').find((l) => l.startsWith('{"guard"')));
     expect(json.guard.table).toEqual({ from: null, to: 1, added: NAMES, removed: [] });
     expect(json.guard.harnesses.codex.added.length).toBe(n);

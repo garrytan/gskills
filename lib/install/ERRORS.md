@@ -9,7 +9,7 @@ Every installer and `gskills` failure prints the same fields on stderr and exits
 - **Context**: the GBrain version, the harnesses found and their versions, the config path and the underlying cause.
 - **Trace**: for failures the installer cannot name, a file under `~/.gskills/traces/` with the stack.
 
-Add `--json` to get the same fields as one JSON line: `{"error": {"code", "message", "fix", "recovery", "side_effects", "retries_safe", "context", "trace", "docs"}}`. Errors from following someone's skills also carry `"outcome"`, one of the outcomes in the table below.
+Add `--json` to get the same fields as one JSON line: `{"error": {"code", "message", "fix", "recovery", "side_effects", "retries_safe", "context", "trace", "docs"}}`. It is the last line on standard error. With `install.mjs --json`, `gskills add`, `gskills remove` and `gskills link-brain`, standard output holds only JSON, one object a line and nothing at all when there is nothing to report, and the lines meant for a person go to standard error. Errors from following someone's skills also carry `"outcome"`, one of the outcomes in the table below.
 
 ## Exit codes for following and sharing
 
@@ -643,7 +643,7 @@ A release build or a `release-manifest` check found a symlink or a submodule amo
 
 ## gskills doctor
 
-`gskills doctor` compares every installed skill with the install receipt (`~/.gskills/install-receipt.json`) and the manifest of the release it came from (`~/.gskills/release-manifest.json`). It only reads: it never changes, restores or deletes a file. It also checks the guard: every ask-first rule gskills recorded is still in Claude Code's settings, and the installed action table is the one the install recorded. `--json` prints one line, `{"doctor": {"schema_version", "status", "code", "message", "fix", "docs", "receipt", "counts", "skills", "guard"}}`, where `status` is `ok`, `mismatch` or `error` and each entry in `skills` has `name`, `outcome`, `code`, `expected` and `actual` digests. It exits 0 when everything matches, 1 on a mismatch and 3 when it cannot check. A partial install gives `GSKILLS_PARTIAL_INSTALL` and a missing one `GSKILLS_NOT_INSTALLED`. From doctor these two exit 3, not the 1 in the table above, because doctor reports them as "cannot check".
+`gskills doctor` compares every installed skill with the install receipt (`~/.gskills/install-receipt.json`) and the manifest of the release it came from (`~/.gskills/release-manifest.json`). It only reads: it never changes, restores or deletes a file. It also checks the guard: every ask-first rule gskills recorded is still in Claude Code's settings, and the installed action table is the one the install recorded. `--json` prints one line, `{"doctor": {"schema_version", "status", "code", "message", "fix", "docs", "receipt", "counts", "skills", "guard"}}`, where `status` is `ok`, `mismatch` or `error` and each entry in `skills` has `name`, `outcome`, `code`, `expected` and `actual` digests. A skill of your own that Claude Code doesn't load yet, because you added it after the last install, counts as a match: doctor names it and says how to load it, and its entry has `not_loaded_yet`. It exits 0 when everything matches, 1 on a mismatch and 3 when it cannot check. A partial install gives `GSKILLS_PARTIAL_INSTALL` and a missing one `GSKILLS_NOT_INSTALLED`. From doctor these two exit 3, not the 1 in the table above, because doctor reports them as "cannot check".
 
 ## gskills_doctor_no_receipt
 

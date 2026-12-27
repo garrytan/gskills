@@ -462,7 +462,7 @@ describe('Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, 
 
     const instA = install(a.src, ['--harness', 'openclaw', '--yes', '--json'], a.env);
     expect(instA.status, instA.out).toBe(0);
-    expect(instA.stdout).toContain(HOST_DOCS_LINK);
+    expect(instA.stderr).toContain(HOST_DOCS_LINK);
     expect(parseLastJsonLine(instA.stdout, 'mine_save')?.mine_save?.ran).toBe(true);
 
     const instB = install(b.src, ['--harness', 'openclaw', '--yes'], b.env);

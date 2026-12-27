@@ -7,7 +7,7 @@ import { AGENT_NOTICE, AGENT_QUESTION, neverHere, NOTICE, QUESTION } from '../..
 import { readChoice } from '../../lib/install/telemetry.mjs';
 import { asksFirst, shortLived } from '../../lib/install/telemetry-where.mjs';
 import { gskillsPaths } from '../../lib/install/util.mjs';
-import { REPO, testDir } from './helpers.mjs';
+import { REPO, run, testDir } from './helpers.mjs';
 import { machine } from './telemetry-helpers.mjs';
 
 setDefaultTimeout(300_000);
@@ -56,6 +56,16 @@ test('with gskills on PATH the notice needs no other command', async () => {
   const m = machine('telemetry-path');
   const r = await m.install(['--yes'], { ...m.env, PATH: path.join(m.env.HOME, '.bun', 'bin') + ':' + m.env.PATH });
   expect(r.out).toContain(NOTICE + '\n' + AGENT_NOTICE);
+});
+
+test('with --json the notice is on standard error, and the counts stay off when nobody could have read it there', async () => {
+  for (const [to, choice] of [['>/dev/null', 'anonymous'], ['2>/dev/null', undefined]]) {
+    const m = machine('telemetry-json');
+    const r = run('/bin/sh', ['-c', 'exec "$@" ' + to, 'sh', process.execPath, path.join(m.src, 'install.mjs'), '--standalone', '--harness', 'claude-code', '--yes', '--json'], m.env);
+    expect(r.status, r.out).toBe(0);
+    expect(r.stderr.includes(NOTICE)).toBe(choice === 'anonymous');
+    expect(m.choice()?.choice).toBe(choice);
+  }
 });
 
 describe('somebody from before stays off', () => {

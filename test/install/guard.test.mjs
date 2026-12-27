@@ -427,8 +427,8 @@ describe('install, level and uninstall', () => {
     const m = machine('install', { settings: { permissions: { ask: ['mcp__mine__thing'], allow: ['mcp__slack__*'] } } });
     const r = install(m.src, ['--yes', '--harness', 'claude-code', '--json'], m.env);
     expect(r.status, r.out).toBe(0);
-    expect(r.stdout).toContain('Newly guarded in Claude Code: these tools now ask you before they run, on any server (' + NAMES.length + ')');
-    expect(r.stdout).toContain('They ask even though you allowed every tool of a server (mcp__slack__*).');
+    expect(r.stderr).toContain('Newly guarded in Claude Code: these tools now ask you before they run, on any server (' + NAMES.length + ')');
+    expect(r.stderr).toContain('They ask even though you allowed every tool of a server (mcp__slack__*).');
     const json = JSON.parse(r.stdout.trim().split('\n').find((l) => l.startsWith('{"guard"')));
     expect(json.guard.table).toEqual({ from: null, to: 1, added: NAMES, removed: [] });
     expect(json.guard.harnesses['claude-code'].added).toEqual(NAMES);

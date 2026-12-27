@@ -2314,11 +2314,11 @@ describe('OpenClaw first-use upgrade, schedule block, extraDirs precedence, and 
     const h = host('schedule-block', { listing: true });
     const r1 = install(h.src, ['--harness', 'openclaw', '--yes', '--json'], h.env);
     expect(r1.status, r1.out).toBe(0);
-    expect(r1.stdout).toContain('Periodic capture-only saves for ' + h.env.GSKILLS_HOME);
-    expect(r1.stdout).toContain('# gskills-mine-save:');
-    expect(r1.stdout).toContain('Crontab line (run as the gateway user):');
-    expect(r1.stdout).toContain('Remove:');
-    expect(r1.stdout).toContain('gskills mine host schedule --every 30 --systemd');
+    expect(r1.stderr).toContain('Periodic capture-only saves for ' + h.env.GSKILLS_HOME);
+    expect(r1.stderr).toContain('# gskills-mine-save:');
+    expect(r1.stderr).toContain('Crontab line (run as the gateway user):');
+    expect(r1.stderr).toContain('Remove:');
+    expect(r1.stderr).toContain('gskills mine host schedule --every 30 --systemd');
     const jsonLines1 = r1.stdout.split('\n').filter((l) => l.startsWith('{'));
     expect(jsonLines1.length).toBeGreaterThanOrEqual(1);
     const parsed1 = JSON.parse(jsonLines1[jsonLines1.length - 1]);
@@ -2328,7 +2328,7 @@ describe('OpenClaw first-use upgrade, schedule block, extraDirs precedence, and 
     // --quiet suppresses the schedule block on upgrade while keeping --json intact
     const rQuiet = install(h.src, ['--harness', 'openclaw', '--yes', '--quiet', '--json'], h.env);
     expect(rQuiet.status, rQuiet.out).toBe(0);
-    expect(rQuiet.stdout).not.toContain('Crontab line (run as the gateway user):');
+    expect(rQuiet.stderr).not.toContain('Crontab line (run as the gateway user):');
     const jsonLinesQ = rQuiet.stdout.split('\n').filter((l) => l.startsWith('{'));
     expect(JSON.parse(jsonLinesQ[jsonLinesQ.length - 1]).mine_save.schedule.every_minutes).toBe(30);
 
@@ -2528,7 +2528,7 @@ describe('OpenClaw first-use upgrade, schedule block, extraDirs precedence, and 
     const pctEnv = { ...hPct.env, GSKILLS_HOME: pctHome };
     const rPct = install(hPct.src, ['--harness', 'openclaw', '--yes', '--json'], pctEnv);
     expect(rPct.status, rPct.out).toBe(0);
-    expect(rPct.stdout).toContain('Periodic capture-only schedule not printed');
+    expect(rPct.stderr).toContain('Periodic capture-only schedule not printed');
     const pctJsonLines = rPct.stdout.split('\n').filter((l) => l.startsWith('{'));
     expect(JSON.parse(pctJsonLines[pctJsonLines.length - 1]).mine_save.schedule_error.code).toBe('GSKILLS_USAGE');
     // Quiet non-JSON skips schedule completely without warning
