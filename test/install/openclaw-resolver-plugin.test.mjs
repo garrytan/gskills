@@ -375,6 +375,81 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(JSON.parse(run(shared, ['status', '--json'], bare).stdout).home).toBe(first);
   });
 
+  test('with two gskills homes, gskills_read names OpenClaw\'s own command for a skill that uses gskills, and only then', async () => {
+    const h = makeFakeOpenclawEnv('oc-plugin-two-homes');
+    const first = path.join(h.env.HOME, '.gskills');
+    const second = path.join(h.env.HOME, '.gskills-openclaw');
+    const { GSKILLS_HOME: _, ...bare } = h.env;
+    const codex = install(REPO, ['--harness', 'codex', '--standalone', '--yes', '--no-schedule'], { ...bare, PATH: shimBin(h.root, { codex: 'echo "codex-cli 0.160.0"' }) + ':' + h.env.PATH });
+    expect(codex.status, codex.out).toBe(0);
+    const firstState = fs.readFileSync(path.join(first, 'state.json'), 'utf8');
+    const at = (home) => ({ ...h.env, GSKILLS_HOME: home });
+    const openclaw = install(REPO, ['--harness', 'openclaw', '--yes', '--no-schedule'], at(second));
+    expect(openclaw.status, openclaw.out).toBe(0);
+
+    const load = (home) => import(pathToFileURL(path.join(home, 'plugins', 'openclaw', OPENCLAW_PLUGIN_ID, 'index.js')).href + '?t=' + Date.now());
+    const shared = path.join(h.env.HOME, '.bun', 'bin');
+    const gateway = { ...bare, PATH: shared + ':' + bare.PATH };
+    const mod = await load(second);
+    const read = async (id, env, ctx = {}, from = mod) => {
+      const handlers = from.createPluginHandlers({ env, openclawConfig: {}, preWarm: false });
+      try {
+        const r = await handlers.executeGskillsRead({ id }, { agentId: 'main', sessionId: 's1', ...ctx });
+        expect(r.details.content).toBe(r.content[0].text);
+        return r.content[0].text;
+      } finally {
+        await handlers.close();
+      }
+    };
+
+    for (const env of [gateway, { ...gateway, GSKILLS_HOME: first }, bare]) {
+      const text = await read('gskills-sync', env);
+      expect(text).toContain('Use ~/.gskills-openclaw as GSKILLS_HOME.');
+      expect(text).not.toContain(h.env.HOME);
+      const command = text.match(/Wherever this skill says `gskills`, run `([^`]+)`/)[1];
+      const status = run('/bin/sh', ['-c', command + ' status --json'], env);
+      expect(JSON.parse(status.stdout).home, status.out).toBe(second);
+      expect(run('/bin/sh', ['-c', command + ' skills off qr-code'], env).status).toBe(0);
+      expect(readJson(path.join(second, 'state.json')).disabled_skills).toContain('qr-code');
+      expect(run('/bin/sh', ['-c', command + ' skills on qr-code'], env).status).toBe(0);
+    }
+    expect(fs.readFileSync(path.join(first, 'state.json'), 'utf8')).toBe(firstState);
+    expect(await read('qr-code', gateway)).not.toMatch(/Wherever this skill says|Plain `gskills`/);
+
+    const away = { ...gateway, HOME: path.join(h.root, 'my home') };
+    const hidden = await read('gskills-sync', away);
+    expect(hidden).toContain('Run `gskills status` first');
+    expect(hidden).not.toContain(second);
+    expect(await read('gskills-sync', away, { sessionId: 's2', oneShotCliRun: true })).toContain('run `' + second + '/bin/gskills`');
+
+    const help = run(bun(), [CLI, 'help'], h.env).stdout;
+    const commands = [...new Set([...help.matchAll(/^  gskills ([a-z][a-z-]*)/gm)].map((m) => m[1]))];
+    const source = fs.readFileSync(path.join(second, 'plugins', 'openclaw', OPENCLAW_PLUGIN_ID, 'index.js'), 'utf8');
+    const known = source.match(/gskills \(\?:([a-z|-]+)\)/)[1].split('|');
+    expect(commands.filter((c) => !known.includes(c))).toEqual([]);
+
+    const removed = run(path.join(second, 'bin', 'gskills'), ['uninstall', '--yes'], gateway);
+    expect(removed.status, removed.out).toBe(0);
+    expect(fs.existsSync(path.join(second, 'bin', 'gskills'))).toBe(false);
+    expect(fs.readFileSync(path.join(first, 'state.json'), 'utf8')).toBe(firstState);
+  });
+
+  test('with one gskills home whose command is on PATH, gskills_read adds nothing about it', async () => {
+    const h = makeFakeOpenclawEnv('oc-plugin-one-home');
+    const env = { ...h.env, PATH: path.join(h.env.HOME, '.bun', 'bin') + ':' + h.env.PATH };
+    const r = install(REPO, ['--harness', 'openclaw', '--yes', '--no-schedule'], env);
+    expect(r.status, r.out).toBe(0);
+    const mod = await import(pathToFileURL(path.join(h.gskillsHome, 'plugins', 'openclaw', OPENCLAW_PLUGIN_ID, 'index.js')).href + '?t=' + Date.now());
+    const { GSKILLS_HOME: _, ...gateway } = env;
+    const handlers = mod.createPluginHandlers({ env: gateway, openclawConfig: {}, preWarm: false });
+    try {
+      const read = await handlers.executeGskillsRead({ id: 'gskills-sync' }, { agentId: 'main', sessionId: 's1' });
+      expect(read.content[0].text.startsWith('---\nname: gskills-sync')).toBe(true);
+    } finally {
+      await handlers.close();
+    }
+  });
+
   test('T5: --openclaw-workspace <dir> writes ~87-token stdin meta-skill with zero openclaw.json edits, guards unmanaged conflict, and uninstalls cleanly', () => {
     const h = makeFakeOpenclawEnv('oc-t5-meta');
     const ocBefore = fs.readFileSync(h.cfgPath, 'utf8');
