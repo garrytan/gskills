@@ -5,9 +5,9 @@ gskills installs natively into [Hermes Agent](https://github.com/NousResearch/he
 ## Quick start
 
 ```bash
-git clone --sparse https://github.com/garrytan/gskills.git ~/gskills
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills
 git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/'
-~/gskills/install.mjs --harness hermes --yes
+~/gskills/install.mjs --harness hermes --yes --release stable
 ```
 
 On a fresh install, auto-detect picks up `hermes` on `PATH` automatically alongside Claude Code, Codex, Grok Build, and Muse Code. Pass `--skip-harness hermes` to exclude it, or `--harness hermes` to install for Hermes alone.

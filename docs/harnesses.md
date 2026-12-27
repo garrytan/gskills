@@ -215,14 +215,14 @@ node tools/harness-proof/render.mjs --from <raw-dir> --out <out-dir> --html <fil
 Prerequisites on the box: Node.js 20.11+, Bun 1.4.4+, and Git.
 
 ```bash
-git clone --sparse https://github.com/garrytan/gskills.git ~/gskills
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills
 git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/'
 
 # Preview every workflow change without writing anything
-~/gskills/install.mjs --harness grok-bot --dry-run
+~/gskills/install.mjs --harness grok-bot --release stable --dry-run
 
 # Project all 140 standalone skills into /home/box/agent-data/workflows
-~/gskills/install.mjs --yes --harness grok-bot
+~/gskills/install.mjs --yes --harness grok-bot --release stable
 ```
 
 Then verify in chat: `Try: make a QR code for https://example.com`.

@@ -16,7 +16,7 @@ Use `install_profile: "remote"` when an AI agent runs in a stateless or hosted L
 2. **Keep the GBrain CLI runtime outside `--root`:** install Node.js 20.11+, Bun 1.4.4, and the GBrain CLI runtime in the container image or a separate directory (such as `/workspace/gbrain-runtime`) so `--root /workspace/gbrain` holds only GBrain-managed thin-client state (`bin/gbrain`, `.gbrain/config.json`, `.gbrain/harness-connection.json`, `remote-tokens/`, `recall-cursors/`).
 3. **Clone `gskills`:**
    ```bash
-   git clone --sparse https://github.com/garrytan/gskills.git ~/gskills
+   git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills
    git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/'
    ```
 4. **Distinguish harness IDs:** `<GBRAIN_HARNESS_ID>` is GBrain's thin-client adapter passed to `gbrain connect`, whereas `<GSKILLS_HARNESS_ID>` is the `gskills` installer target (`claude-code`, `codex`, `hermes`, `grok`, `muse`, or `openclaw`).
@@ -47,7 +47,7 @@ node -e '
 
 # Stage 3: Install gskills in remote profile (Bun shebang via direct ./install.mjs)
 GBRAIN_BIN=/workspace/gbrain/bin/gbrain \
-  ~/gskills/install.mjs --yes \
+  ~/gskills/install.mjs --yes --release stable \
   --harness "<GSKILLS_HARNESS_ID>" \
   --install-profile remote \
   --expected-url "https://<BRAIN_HOST>/mcp"

@@ -11,7 +11,7 @@ gskills gives AI coding and personal agents 185 tested `SKILL.md` workflows (PDF
 Clone and install into every supported harness found on `PATH`:
 
 ```bash
-git clone --sparse https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 ```
 
 Without GBrain, this installs 115 default standalone skills (leaving 25 opt-in-only skills off unless selected) and builds a local offline index. The installer writes `gskills` to `~/.bun/bin` (add it to `PATH` if prompted) and tells you once when a new version is out, without installing it. `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them ([Automatic sync](docs/sync.md)). In Codex, approve new hooks via `/hooks` before starting a session. Pass `--harness <name>` to target one harness, `--set <name>` to narrow a standalone install, or `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` for a pinned release ([Install and upgrade](docs/install.md)).

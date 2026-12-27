@@ -62,11 +62,11 @@ The distribution digest covers the skill's folder exactly as the installer copie
 When an older installer encounters a release whose `installer_min` is newer than the format it supports, it stops before changing anything with `GSKILLS_RELEASE_INCOMPATIBLE`. Update your checkout first, then re-run the release install **preserving every pin you passed** (`--origin`, `--expect-commit`, and `--expect-manifest`):
 
 ```bash
-git pull
+git fetch origin refs/tags/stable && git merge --ff-only FETCH_HEAD
 node install.mjs --release <tag> --origin <origin> --expect-commit <commit> --expect-manifest <sha256>
 ```
 
-Current installers include the resolved `--origin` and all supplied pin flags directly in the `GSKILLS_RELEASE_INCOMPATIBLE` recovery hint (preventing `GSKILLS_ORIGIN` overrides from silently switching origins); if you hit that error on an older unpatched format-3 client before upgrading to a format-4 release, keep your original `--origin`, `--expect-commit`, and `--expect-manifest` flags when re-running after `git pull`.
+Current installers include the resolved `--origin` and all supplied pin flags directly in the `GSKILLS_RELEASE_INCOMPATIBLE` recovery hint (preventing `GSKILLS_ORIGIN` overrides from silently switching origins); if you hit that error on an older unpatched format-3 client before upgrading to a format-4 release, keep your original `--origin`, `--expect-commit`, and `--expect-manifest` flags when re-running after updating your checkout.
 
 One file is never listed: `gskills-manifest.json` itself, since it cannot hold its own digest. The generated page is written next to it, outside the tree, so it is not listed either.
 

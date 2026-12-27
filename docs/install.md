@@ -11,12 +11,14 @@
 ## Install
 
 ```bash
-git clone --sparse https://github.com/garrytan/gskills.git ~/gskills
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills
 git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/'
-~/gskills/install.mjs --yes
+~/gskills/install.mjs --yes --release stable
 ```
 
-The second line leaves out the published benchmark results, about 660 MB that no install uses. To get them, run `git -C ~/gskills sparse-checkout disable`. To take them out of a copy you already have, run the second line there; later pulls keep skipping them.
+The second line leaves out the published benchmark results, about 660 MB that no install uses. To get them, run `git -C ~/gskills sparse-checkout disable`. To take them out of a copy you already have, run the second line there; later updates keep skipping them.
+
+`stable` is the newest released version, and `--release stable` checks it before installing and records its version, so `gskills status` can name it. The checkout is on that release, not on a branch, so a plain `git pull` doesn't work in it: use the command under [Upgrade](#upgrade).
 
 On a fresh install, the installer uses every auto-detected harness it finds on PATH (`claude`, `codex`, `hermes`, `grok`, initialized `muse`, and `gemini`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,hermes,grok,muse,gemini,pi` to pick specific harnesses (`pi` requires explicit `--harness pi`). Use `--resolver-only` / `--no-resolver-only` (or comma-scoped `--resolver-only=<ids>` / `--no-resolver-only=<ids>`) to control resolver-only mode per harness. For Hermes profile targeting, low-idle `--resolver-only` / `--no-resolver-only`, `--no-hooks`, `--config-plan`, and GBrain split coexistence, see [Hermes Agent](hermes.md). For OpenClaw see [OpenClaw](#openclaw) below; for [QM](#qm) Skill Pack import or [any other Agent Skills-compatible harness](#any-other-agent) (including [`@gskills/core`](../packages/core/README.md)), see the sections below. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 115 default standalone-eligible skills (96 with no GBrain dependency and 19 brain-optional; 140 standalone-eligible across all sets, including 25 opt-in-only). To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal 58-skill default set. `--yes` keeps your edits when upgrading; it does not install a database.
 
@@ -137,8 +139,10 @@ The save at session start takes about a second. When nothing changed since the l
 ## Upgrade
 
 ```bash
-cd ~/gskills && git pull && ./install.mjs
+git -C ~/gskills fetch origin refs/tags/stable && git -C ~/gskills merge --ff-only --no-overwrite-ignore FETCH_HEAD && ~/gskills/install.mjs --release stable
 ```
+
+This works whether your `~/gskills` is on `main` or on a release. It only moves the checkout forward, and it stops before installing anything if that would overwrite a change or leave out a commit you made there. Skills come from the release, so a skill you changed in `~/gskills` itself stays there but isn't installed.
 
 The sets you added stay added, and new skills in them arrive with the upgrade. The installer sets up every harness it finds, so if you installed for only one, pass the same `--harness` again. Before it changes anything, an install, an upgrade, `gskills add` and `gskills remove` save your own skills with `gskills mine` (see [Your own skills](#your-own-skills)). If you edited a skill and the new release changes it too, a version of yours that is saved is kept, and gskills merges the new release's changes into it, from the version your edit started from (gskills records it in your history):
 
@@ -199,7 +203,7 @@ Each failure has its own code, and each names the step, the origin, the tag and 
 | `GSKILLS_RELEASE_DIGEST_MISMATCH` | Something is not what it should be: the tag points to another commit, the manifest digest differs, the manifest names another commit or tag, or a file differs from the manifest. |
 | `GSKILLS_RELEASE_NO_MANIFEST` | The release has no published manifest, so it cannot be checked. Releases from before manifests can't be installed this way. |
 | `GSKILLS_RELEASE_WITHDRAWN` | The release was [called back](sync.md#when-a-version-is-called-back). The fix line names the current one. |
-| `GSKILLS_RELEASE_INCOMPATIBLE` | The release needs a newer installer. Run `git pull` in your checkout first. |
+| `GSKILLS_RELEASE_INCOMPATIBLE` | The release needs a newer installer. [Update your checkout](#upgrade) first. |
 
 Releases come from the gskills repository on GitHub. `--origin <url>` (or `GSKILLS_ORIGIN`) points at another copy of it, such as a mirror. The checks are the same for any origin. An origin URL that has a user name, a password, a query or a fragment in it is refused, since any of them can carry a credential. So is an origin that starts with `-`, which git would read as an option. A local path is read from where you run the command.
 
@@ -223,7 +227,7 @@ Standalone OpenClaw installs (no GBrain on PATH, or `--standalone`) support thre
 - **Legacy bulk workspace (`--no-resolver-only`)**: copies managed skills, `lib/`, and `config/` into the standalone workspace. Existing legacy bulk installs stay in legacy bulk mode across upgrades and `gskills sync` unless you explicitly pass `--resolver-only`.
 
 ```bash
-git -C ~/gskills fetch --tags origin
+git -C ~/gskills fetch origin tag <tag>
 git -C ~/gskills checkout --detach <commit>
 git -C ~/gskills status --short   # must print nothing
 GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag>
@@ -293,7 +297,7 @@ gskills origin show         # inspect effective update origin and precedence
 If an older install predates `gskills sync`, bootstrap it in place without losing your sets, pins, or skill edits:
 
 ```bash
-if [ -d ~/gskills/.git ]; then git -C ~/gskills pull --ff-only; else git clone --sparse https://github.com/garrytan/gskills.git ~/gskills; fi && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
+if [ -d ~/gskills/.git ]; then git -C ~/gskills fetch origin refs/tags/stable && git -C ~/gskills merge --ff-only --no-overwrite-ignore FETCH_HEAD; else git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills; fi && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 ```
 
 See [Automatic sync and OS scheduling](sync.md) for full details on channels (`stable` vs `latest`), resolving clashes with `--context`, OpenClaw index controls, and local skill discovery.
@@ -304,7 +308,7 @@ See [Automatic sync and OS scheduling](sync.md) for full details on channels (`s
 bun install -g github:garrytan/gbrain#stable
 ```
 
-Then run `./install.mjs` again from `~/gskills`, so GBrain's catalogs are rebuilt.
+Then run the command under [Upgrade](#upgrade), so GBrain's catalogs are rebuilt.
 
 ## Resolver-only mode (`--resolver-only` / `--no-resolver-only`)
 

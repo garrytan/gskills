@@ -4,6 +4,8 @@
 
 - New `task-keeper` skill, on by default and suggested when a request fits it. A task that makes files leaves a written method behind: what came out, why, where everything came from and how to do it again. Its files are copied and every copy is read back. Old task files can be cleaned up once you turn deletion on, and each one is compared with its copy again right before it goes. A familiar job is found by its method instead of worked out again. Keys and logins are never copied. Copies stay on the same computer unless you choose a folder on another disk.
 
+- The install commands in the README and the docs now install the newest released version instead of whatever is on `main`, and `gskills status` names that version right away. The upgrade command works for a `~/gskills` on `main` and for one on a release, and stops rather than overwrite a change you made in that folder.
+
 ## 1.2.0 (2026-12-27)
 
 - gskills can now count how it is used, so we can fix what breaks. When you install it for the first time outside Europe, the counts are on and the installer tells you. Nothing goes out before the next day. In Europe, and on a computer set to UTC or without a time zone, the installer asks, and no answer means no. If you already have gskills, nothing changes: the counts stay off, also when you update or install again. At most once a day they say whether installs, updates and checks worked, which of gskills' own skills were used, your gskills version and your kind of system, without your name or any ID. `gskills telemetry off` turns them off, and `gskills telemetry show` prints exactly what is sent. In CI, in containers, on cloud agents' machines and with `DO_NOT_TRACK` set, they don't start. [Usage counts](docs/telemetry.md) lists every field.

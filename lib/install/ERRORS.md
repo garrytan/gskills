@@ -631,7 +631,7 @@ The release was called back: the origin has a tag `withdrawn/<tag>` for it. gski
 
 ## gskills_release_incompatible
 
-The release's manifest needs a newer installer than the one you ran. Run `git pull` in your gskills checkout, then re-run `install.mjs --release <tag>` preserving any `--origin`, `--expect-commit`, and `--expect-manifest` pins you passed.
+The release's manifest needs a newer installer than the one you ran. Run `git fetch origin refs/tags/stable && git merge --ff-only FETCH_HEAD` in your gskills checkout, then re-run `install.mjs --release <tag>` preserving any `--origin`, `--expect-commit`, and `--expect-manifest` pins you passed.
 
 ## gskills_release_not_a_checkout
 
