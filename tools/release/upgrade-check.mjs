@@ -70,9 +70,16 @@ function makeHome(tmp, origin) {
     fs.symlinkSync(fs.realpathSync(found), path.join(bin, tool));
   }
   fs.writeFileSync(path.join(home, ".gitconfig"), '[url "file://' + origin.dir + '"]\n\tinsteadOf = ' + ORIGIN + "\n[user]\n\tname = upgrade-check\n\temail = upgrade-check@example.com\n");
+  // A lasting machine outside Europe, where a first install turns usage counts on:
+  // an update that took this install for a new one would turn them on too. They
+  // could only reach a closed port here.
+  const machine = path.join(tmp, "machine");
+  fs.mkdirSync(path.join(machine, "proc"), { recursive: true });
+  fs.writeFileSync(path.join(machine, "proc", "mounts"), "/dev/sda1 / ext4 rw 0 0\n");
+  const lasting = { TZ: "America/Los_Angeles", GSKILLS_TELEMETRY_URL: "http://127.0.0.1:9/", GSKILLS_TELEMETRY_TEST_ROOT: machine };
   // CI=true keeps gskills from looking for a new version in a process of its own,
   // which would still write here while the next step replaces this home.
-  const env = { CI: "true", HOME: home, USER: "upgrade-check", LOGNAME: "upgrade-check", SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "dumb", PATH: [path.join(home, ".bun", "bin"), bin, "/usr/local/bin", "/usr/bin", "/bin"].join(":") };
+  const env = { CI: "true", ...lasting, HOME: home, USER: "upgrade-check", LOGNAME: "upgrade-check", SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "dumb", PATH: [path.join(home, ".bun", "bin"), bin, "/usr/local/bin", "/usr/bin", "/bin"].join(":") };
   return { home, env, skills: path.join(home, ".gskills", "skills"), gskills: (args, extra = {}) => run("gskills", args, { cwd: home, env: { ...env, ...extra } }) };
 }
 
@@ -80,8 +87,9 @@ function makeHome(tmp, origin) {
 export function readChoices(home) {
   const s = readJson(path.join(home, ".gskills", "state.json"));
   const sync = readJson(path.join(home, ".gskills", "sync", "state.json"));
+  const counts = path.join(home, ".gskills", "telemetry", "choice.json");
   return {
-    choices: JSON.parse(JSON.stringify({ off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, sync: { ...sync.config, track_channel_explicit: undefined, daily_cap_attempts: undefined, daily_cap_usd: undefined, dispatch_cmd: undefined }, files: ["mine.off", "follow/auto.off"].filter((f) => fs.existsSync(path.join(home, ".gskills", f))) })),
+    choices: JSON.parse(JSON.stringify({ counts: fs.existsSync(counts) ? fs.readFileSync(counts, "utf8") : null, off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, sync: { ...sync.config, track_channel_explicit: undefined, daily_cap_attempts: undefined, daily_cap_usd: undefined, dispatch_cmd: undefined }, files: ["mine.off", "follow/auto.off"].filter((f) => fs.existsSync(path.join(home, ".gskills", f))) })),
     schedule: sync.schedule ?? null,
   };
 }
@@ -90,7 +98,8 @@ export function readChoices(home) {
 // off|notify|auto, and an update from an older version records what that install
 // did: off when its schedule was removed or never made, notify when it was
 // check-only. Written out here instead of taken from the updater, so a mistake
-// there fails the check. Everything else stays as it was.
+// there fails the check. Everything else stays as it was, usage counts included:
+// with no choice saved they are off, and an update must not save one.
 export function expectedChoices({ choices, schedule }) {
   if (choices.sync.updates != null) return choices;
   const settled = (updates, updates_source) => ({ ...choices, sync: { ...choices.sync, mode: "check-only", updates, updates_source } });
@@ -113,7 +122,7 @@ function check(from, { tag, manifest, commit }) {
     must("git", ["-C", checkout, "checkout", "-q", from], { env: h.env });
     must(path.join(checkout, "install.mjs"), ["--yes", "--no-schedule"], { cwd: checkout, env: h.env });
 
-    for (const args of [["skills", "off", "tool-loop-breaker"], ["remove", "legal", "--yes"], ["guard", "allow", "send_email"], ["guard", "lock", "my_tool"], ["level", "1"], ["mine", "autosave", "off"], ["follow", "auto", "off"], ["sync", "config", "--mode", "check-only"]]) {
+    for (const args of [["skills", "off", "tool-loop-breaker"], ["remove", "legal", "--yes"], ["guard", "allow", "send_email"], ["guard", "lock", "my_tool"], ["level", "1"], ["mine", "autosave", "off"], ["follow", "auto", "off"], ["sync", "config", "--mode", "check-only"], ...(fs.existsSync(path.join(checkout, "lib", "install", "telemetry.mjs")) ? [["telemetry", "off"]] : [])]) {
       const r = h.gskills(args);
       if (r.status !== 0) throw new Error("gskills " + args.join(" ") + " exited " + r.status + "\n" + r.out.slice(-2000));
     }
@@ -144,7 +153,7 @@ function check(from, { tag, manifest, commit }) {
       expect(!lost.length, when + ": every edit is still in place", lost.join(", "));
       expect(now[path.join(OWN, "SKILL.md")] === before[path.join(OWN, "SKILL.md")], when + ": the user's own skill is untouched");
       const after = readChoices(h.home);
-      expect(choicesKept(choices, after), when + ": every opt-out is unchanged", "expected " + JSON.stringify(expectedChoices(choices)) + "\nfound    " + JSON.stringify(after.choices));
+      expect(choicesKept(choices, after), when + ": every opt-out is unchanged, usage counts are " + (after.choices.counts ?? "off, with no choice saved").trim(), "expected " + JSON.stringify(expectedChoices(choices)) + "\nfound    " + JSON.stringify(after.choices));
     };
     const updated = (when, r) => {
       // 4 and 6 mean the update is in and some edits wait for the user.
@@ -166,7 +175,11 @@ function check(from, { tag, manifest, commit }) {
       fs.rmSync(h.home, { recursive: true, force: true });
       fs.cpSync(saved, h.home, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
     }
-    updated("update", h.gskills(["sync"]));
+    // Once as on a person's own machine: with CI set, gskills never turns usage
+    // counts on, so the updates above can't show it. A look for a new version that
+    // seems to have just started keeps the next one away.
+    fs.writeFileSync(path.join(h.home, ".gskills", "sync", "update-check.json"), JSON.stringify({ started_at: new Date().toISOString() }) + "\n");
+    updated("update", h.gskills(["sync"], { CI: "" }));
     const old = git("rev-parse", from + "^{commit}");
     const back = run(path.join(checkout, "install.mjs"), ["--release", from === "stable" ? oldTag(old) : from, "--expect-commit", old, "--yes", "--no-schedule"], { cwd: checkout, env: h.env });
     expect(back.status === 0 && JSON.stringify(readJson(path.join(h.home, ".gskills", "install-receipt.json"))).includes(old), "going back: the old release installs over the candidate", back.out);

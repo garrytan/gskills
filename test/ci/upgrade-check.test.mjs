@@ -24,6 +24,7 @@ function home({ config = {}, schedule = null } = {}) {
     settle: () => settleUpdateMode(gskillsPaths(env), env, { runner: () => ({ status: 1, stdout: "", stderr: "", error: null }) }),
     state: (change) => edit(files.state, change),
     sync: (change) => edit(files.sync, (s) => change(s.config)),
+    counts: (choice) => { const f = path.join(dir, ".gskills", "telemetry", "choice.json"); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ schema: 1, choice, by: "install" })); },
     remove: (f) => fs.rmSync(path.join(dir, ".gskills", f)),
   };
 }
@@ -59,6 +60,21 @@ describe("the choices an update must leave behind", () => {
       h.sync((c) => { c.updates = c.updates === "auto" ? "notify" : "auto"; });
       expect(choicesKept(before, h.read())).toBe(false);
     }
+  });
+
+  test("usage counts that an update turns on, or that lose their saved off, fail", () => {
+    const h = home({ config: { mode: "check-only" } });
+    const never = h.read();
+    h.settle();
+    expect(choicesKept(never, h.read())).toBe(true);
+    for (const on of ["anonymous", "community"]) { h.counts(on); expect(choicesKept(never, h.read()), on).toBe(false); }
+    h.counts("off");
+    const off = h.read();
+    expect(choicesKept(off, h.read())).toBe(true);
+    h.counts("anonymous");
+    expect(choicesKept(off, h.read())).toBe(false);
+    h.remove("telemetry/choice.json");
+    expect(choicesKept(off, h.read())).toBe(false);
   });
 
   test("any other lost choice still fails", () => {
