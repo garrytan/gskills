@@ -50,8 +50,9 @@ export const INFORMATION = [
   "Dependabot",
 ];
 
-// This workflow's own jobs, which are still running while they read the list.
-export const OWN = ["verify candidate release", "publish payload-only release", "publish runtime-changing release (approval gated)"];
+// This workflow's own jobs, which are still running while they read the list. The
+// last two are its publish jobs up to v1.1.4: repairing one of those reads them.
+export const OWN = ["verify candidate release", "publish release", "publish payload-only release", "publish runtime-changing release (approval gated)"];
 
 const matches = (rule, name) => (typeof rule === "string" ? rule === name : rule.test(name));
 const label = (rule) => (typeof rule === "string" ? rule : rule.source);

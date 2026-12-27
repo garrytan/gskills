@@ -1,16 +1,8 @@
 # Changelog
 
-## 1.3.0 (2026-12-27)
+## 1.2.0 (2026-12-27)
 
 - gskills can now count how it is used, so we can fix what breaks. When you install it for the first time outside Europe, the counts are on and the installer tells you. Nothing goes out before the next day. In Europe, and on a computer set to UTC or without a time zone, the installer asks, and no answer means no. If you already have gskills, nothing changes: the counts stay off, also when you update or install again. At most once a day they say whether installs, updates and checks worked, which of gskills' own skills were used, your gskills version and your kind of system, without your name or any ID. `gskills telemetry off` turns them off, and `gskills telemetry show` prints exactly what is sent. In CI, in containers, on cloud agents' machines and with `DO_NOT_TRACK` set, they don't start. [Usage counts](docs/telemetry.md) lists every field.
-
-- New `cost-audit` skill, on by default. Ask "What do my scheduled jobs cost, and which runs did nothing?" and it reads the logs OpenClaw and Claude Code already keep. You get a table with a line per job: runs, dollars with failed and quiet runs included, dollars per useful result, the largest cause of the cost, and one suggestion. What counts as useful is a stand-in until you name a better sign for a job. When a price or a call is missing it says so and gives that job no rate. Past 20 jobs the table shows the ones that matter and one line for the rest; ask for all of them to see every job. It changes nothing and sends nothing.
-
-- On OpenClaw without GBrain, agents now get a gskills skill's instructions when they open it. With a model that works in Code Mode, such as Claude Opus 5.6, `gskills_read` used to report success without the text, so the agent carried on without the skill. An agent that tries OpenClaw's own `skills_read` is now told to use `gskills_read` instead of hearing that the skill isn't available. `gskills_read` also says in which folder the skill is installed, so the agent can run its scripts without searching the disk.
-
-- gskills now suggests a skill for a question such as "did any of the runs do nothing?". It used to take "do nothing" as an order to hold off and suggested nothing. This comes with `@gskills/core` 1.3.4. If GBrain makes the suggestions for you, it reaches you with a later GBrain release.
-
-## 1.2.0 (2026-12-26)
 
 - New installs now ask before they update. A new install tells you once when a new version is out, installs nothing by itself, and no longer adds a background job. You choose how gskills updates with one command: `gskills updates notify` is this new default, `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them. The notice comes at the start of a session, after a `gskills` command, or in your OpenClaw chat, and names the three commands. gskills looks at most once a day, in the background.
 
@@ -18,13 +10,21 @@
 
 - A bad version can now be called back. gskills never installs a version that was called back. If you have it, automatic updates go back to the current version without the 24-hour wait, notify tells you once, and a pinned install is only told. Your edited skills, your own skills and the skills you turned off stay as they are.
 
-- `gskills updates --json` also prints `update_status`: the version you have, the one on offer, the command that installs it, your choice, and what holds an update back. The `main` channel is now also called `latest`.
+- New `cost-audit` skill, on by default. Ask "What do my scheduled jobs cost, and which runs did nothing?" and it reads the logs OpenClaw and Claude Code already keep. You get a table with a line per job: runs, dollars with failed and quiet runs included, dollars per useful result, the largest cause of the cost, and one suggestion. What counts as useful is a stand-in until you name a better sign for a job. When a price or a call is missing it says so and gives that job no rate. Past 20 jobs the table shows the ones that matter and one line for the rest; ask for all of them to see every job. It changes nothing and sends nothing.
+
+- On OpenClaw without GBrain, agents now get a gskills skill's instructions when they open it. With a model that works in Code Mode, such as Claude Opus 5.6, `gskills_read` used to report success without the text, so the agent carried on without the skill. An agent that tries OpenClaw's own `skills_read` is now told to use `gskills_read` instead of hearing that the skill isn't available. `gskills_read` also says in which folder the skill is installed, so the agent can run its scripts without searching the disk.
 
 - Skills copied from GBrain now have the text of GBrain 0.60.889.0. They no longer hold your text back from the models you set up. They ask before sending audio to a service you haven't set up, before a bulk import into a brain other people can read, and before putting a webhook live. You can stay on GBrain 0.60.849.0; the few optional commands in the new text that need a newer GBrain are simply not there.
 
 - `gskills sync` no longer lists an edit you made to a skill as not saved, and no longer exits with 6 for it, when it is saved in your history. An edit that isn't saved is listed as before. If an earlier sync left a saved edit on the list, the next sync takes it off.
 
 - `gskills status` no longer says GBrain's OpenClaw resolver index is "behind the last install" when the index is current and gskills' folder holds a skill that GBrain lists under another name than its folder, or leaves out, such as one with `disable-model-invocation: true`.
+
+- gskills now suggests a skill for a question such as "did any of the runs do nothing?". It used to take "do nothing" as an order to hold off and suggested nothing. This comes with `@gskills/core` 1.3.4. If GBrain makes the suggestions for you, it reaches you with a later GBrain release.
+
+- `gskills updates --json` also prints `update_status`: the version you have, the one on offer, the command that installs it, your choice, and what holds an update back. The `main` channel is now also called `latest`.
+
+- New versions, and the `stable` version that updates follow, are now published without a separate approval. A maintainer still starts the release by hand, and nothing is published unless every required check passed on exactly that commit.
 
 ## 1.1.4 (2026-12-26)
 

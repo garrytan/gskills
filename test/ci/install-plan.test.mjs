@@ -680,7 +680,7 @@ describe("the outputs the workflow reads", () => {
   const GITHUB_JOBS = [
     "check.yml:release-floor", "harness-proof-drift.yml:offline-drift", "hermes-wire-proof.yml:hermes-main-drift",
     "install.yml:install-advisory", "install.yml:result",
-    "release-train.yml:plan-and-verify", "release-train.yml:publish-payload-release", "release-train.yml:publish-runtime-release",
+    "release-train.yml:plan-and-verify", "release-train.yml:publish-release",
     "research-freshness.yml:freshness-audit",
     "telemetry.yml:test",
     "windows.yml:start",
@@ -875,21 +875,21 @@ describe("the outputs the workflow reads", () => {
     }
   });
 
-  test("release-train.yml gates packages/core changes behind approval and publishes verified @gskills/core release assets before promoting stable", () => {
+  test("release-train.yml notices packages/core changes and publishes verified @gskills/core release assets before promoting stable", () => {
     const releaseDoc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "release-train.yml"), "utf8"));
     const planStep = releaseDoc.jobs["plan-and-verify"].steps.find((s) => s.id === "plan");
     expect(String(planStep?.run ?? "")).toContain('"packages/core"');
 
-    const payloadSteps = releaseDoc.jobs["publish-payload-release"].steps;
-    expect(payloadSteps.some((s) => String(s.name ?? "").includes("@gskills/core") || String(s.run ?? "").includes("gh release"))).toBe(false);
-
-    const runtimeSteps = releaseDoc.jobs["publish-runtime-release"].steps;
-    const tagIdx = runtimeSteps.findIndex((s) => String(s.name ?? "").includes("Tag verified runtime release"));
+    const runtimeSteps = releaseDoc.jobs["publish-release"].steps;
+    const tagIdx = runtimeSteps.findIndex((s) => String(s.name ?? "").includes("Tag verified release"));
     const publishIdx = runtimeSteps.findIndex((s) => String(s.name ?? "").includes("Publish @gskills/core tarball"));
     const promoteIdx = runtimeSteps.findIndex((s) => String(s.name ?? "").includes("Promote stable tag"));
     expect(tagIdx).toBeGreaterThanOrEqual(0);
     expect(publishIdx).toBeGreaterThan(tagIdx);
+    expect(promoteIdx).toBe(runtimeSteps.length - 1);
     expect(promoteIdx).toBeGreaterThan(publishIdx);
+    const conditions = runtimeSteps.flatMap((s, i) => (s.if === undefined ? [] : [[i, s.if]]));
+    expect(conditions).toEqual([[publishIdx, "needs.plan-and-verify.outputs.runtime_changed == 'true'"]]);
 
     const tagRun = String(runtimeSteps[tagIdx].run ?? "");
     expect(tagRun).not.toContain("refs/tags/stable");
