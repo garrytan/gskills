@@ -386,6 +386,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     const at = (home) => ({ ...h.env, GSKILLS_HOME: home });
     const openclaw = install(REPO, ['--harness', 'openclaw', '--yes', '--no-schedule'], at(second));
     expect(openclaw.status, openclaw.out).toBe(0);
+    expect(openclaw.out).toContain('For a systemd user timer instead, run: ' + second + '/bin/gskills mine host schedule --every 30 --systemd');
 
     const load = (home) => import(pathToFileURL(path.join(home, 'plugins', 'openclaw', OPENCLAW_PLUGIN_ID, 'index.js')).href + '?t=' + Date.now());
     const shared = path.join(h.env.HOME, '.bun', 'bin');

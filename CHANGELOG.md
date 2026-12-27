@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-27)
 
 - New `task-keeper` skill, on by default and suggested when a request fits it. A task that makes files leaves a written method behind: what came out, why, where everything came from and how to do it again. Its files are copied and every copy is read back. Old task files can be cleaned up once you turn deletion on, and each one is compared with its copy again right before it goes. A familiar job is found by its method instead of worked out again. Keys and logins are never copied. Copies stay on the same computer unless you choose a folder on another disk.
 
@@ -9,6 +9,10 @@
 - The skill that `--openclaw-workspace` writes now runs OpenClaw's own gskills too. It used to run the other one, which said it had no skills for OpenClaw. An existing install gets this with its next update. A skill file you edited is left as it is. With a relative `BUN_INSTALL` and your own program at `~/.bun/bin/gskills`, the install now finishes and leaves your program alone.
 
 - The install commands in the README and the docs now install the newest released version instead of whatever is on `main`, and `gskills status` names that version right away. The upgrade command works for a `~/gskills` on `main` and for one on a release, and stops rather than overwrite a change you made in that folder.
+
+- With one gskills for Claude Code and another for OpenClaw, the timer hint after an OpenClaw install now names OpenClaw's own command instead of plain `gskills`, which would set up the timer for the other one.
+
+- When `cost-audit` and `task-keeper` reach an agent as text only, they now take their folder from the "Skill folder:" line, so they also work in a gskills home other than `~/.gskills`.
 
 ## 1.2.0 (2026-12-27)
 

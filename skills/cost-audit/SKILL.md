@@ -54,7 +54,7 @@ node $A --json               # the same figures for another program
 ```
 
 `<this skill's folder>` is the full path of the folder you read this file from.
-If a tool handed you only this text, it is
+If a tool handed you only this text, it is on its "Skill folder:" line, else
 `${GSKILLS_HOME:-$HOME/.gskills}/skills/cost-audit`. Don't search the disk.
 
 It needs Node.js 22.15 or newer, and reads:
