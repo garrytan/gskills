@@ -8,7 +8,7 @@ on:
         type: boolean
         default: true
       promote_stable:
-        description: "Advance refs/tags/stable to the newly cut verified tag"
+        description: "Advance refs/tags/stable to the newly cut verified tag (a repair never moves it)"
         type: boolean
         default: true
       repair_tag:
@@ -40,6 +40,7 @@ jobs:
     outputs:
       needs_release: ${{ steps.plan.outputs.needs_release }}
       head_sha: ${{ steps.plan.outputs.head_sha }}
+      stable_sha: ${{ steps.plan.outputs.stable_sha }}
       next_tag: ${{ steps.plan.outputs.next_tag }}
       tag_exists: ${{ steps.plan.outputs.tag_exists }}
       runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
@@ -84,6 +85,7 @@ jobs:
           HEAD_SHA="$(git rev-parse HEAD)"
           STABLE_SHA="$(git rev-parse --verify --quiet 'refs/tags/stable^{commit}' || true)"
           echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "stable_sha=$STABLE_SHA" >> "$GITHUB_OUTPUT"
           if [ -z "$REPAIR_TAG" ] && [ -n "$STABLE_SHA" ] && [ "$HEAD_SHA" = "$STABLE_SHA" ]; then
             [ -z "$RELEASE_VERSION" ] || [ "$(git rev-parse --verify --quiet "refs/tags/$RELEASE_VERSION^{commit}" || true)" = "$HEAD_SHA" ] || { echo "::error::stable already points to main ($HEAD_SHA), so $RELEASE_VERSION can't be cut from it"; exit 1; }
             echo "needs_release=false" >> "$GITHUB_OUTPUT"
@@ -151,7 +153,7 @@ jobs:
             process.stdout.write(changed ? "true" : "false");
           ' "$HEAD_SHA" "$STABLE_SHA")"
 
-          WANT_PROMOTE="${{ github.event_name != 'workflow_dispatch' || inputs.promote_stable }}"
+          WANT_PROMOTE="${{ inputs.promote_stable && inputs.repair_tag == '' }}"
           if [ -n "$STABLE_SHA" ] && [ "$HEAD_SHA" = "$STABLE_SHA" ]; then
             WANT_PROMOTE="false"
           fi
@@ -304,7 +306,7 @@ jobs:
           echo "artifact=verified-release-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
           echo "Verified $TGZ_NAME sha256=$TGZ_SHA"
 
-      - name: Save verified release artifacts for publish jobs
+      - name: Save verified release artifacts for the publish job
         if: steps.plan.outputs.needs_release == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -313,17 +315,15 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  publish-payload-release:
-    name: publish payload-only release
+  publish-release:
+    name: publish release
     needs: plan-and-verify
     concurrency:
       group: release-train-publish
       cancel-in-progress: false
     if: >-
       needs.plan-and-verify.outputs.needs_release == 'true' &&
-      needs.plan-and-verify.outputs.runtime_changed == 'false' &&
-      github.event_name == 'workflow_dispatch' && inputs.dry_run == false
-    environment: release-train-runtime
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.dry_run == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -340,14 +340,26 @@ jobs:
         with:
           name: ${{ needs.plan-and-verify.outputs.artifact }}
           path: ${{ runner.temp }}/release-out
-      - name: Tag verified payload release and manifest blob
+      - name: Stop if another run got there first
+        env:
+          HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
+          NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          TAG_EXISTS: ${{ needs.plan-and-verify.outputs.tag_exists }}
+          STABLE_SHA: ${{ needs.plan-and-verify.outputs.stable_sha }}
+        run: |
+          LIVE_STABLE="$(git rev-parse --verify --quiet 'refs/tags/stable^{commit}' || true)"
+          [ "$LIVE_STABLE" = "$STABLE_SHA" ] || [ "$LIVE_STABLE" = "$HEAD_SHA" ] || { echo "::error::stable moved from '$STABLE_SHA' to '$LIVE_STABLE' after this run checked the update from it; start a new run"; exit 1; }
+          if [ "$TAG_EXISTS" != "true" ]; then
+            NEWEST="$({ git tag --list 'v*'; echo "$NEXT_TAG"; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)"
+            [ "$NEWEST" = "$NEXT_TAG" ] || { echo "::error::$NEWEST was published after this run chose $NEXT_TAG; start a new run"; exit 1; }
+          fi
+      - name: Tag verified release and manifest blob
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
           TAG_EXISTS: ${{ needs.plan-and-verify.outputs.tag_exists }}
           EXPECTED_SHA: ${{ needs.plan-and-verify.outputs.manifest_sha256 }}
-          PROMOTE_STABLE: ${{ inputs.promote_stable }}
         run: |
           MANIFEST="$RUNNER_TEMP/release-out/gskills-manifest.json"
           [ -f "$MANIFEST" ] || { echo "::error::Verified release manifest missing"; exit 1; }
@@ -362,86 +374,7 @@ jobs:
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH_B64"
           if [ "$TAG_EXISTS" != "true" ]; then
             BLOB_SHA="$(git hash-object -w "$MANIFEST")"
-            git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (payload-only verified train)"
-            git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
-            git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
-          else
-            TAG_SHA="$(git ls-remote origin "refs/tags/$NEXT_TAG^{}" | awk '{print $1}')"
-            [ "$TAG_SHA" = "$HEAD_SHA" ] || { echo "::error::$NEXT_TAG names '$TAG_SHA', not the verified $HEAD_SHA"; exit 1; }
-            EXIST_SHA="$(git cat-file blob "refs/tags/manifest/$NEXT_TAG^{blob}" | sha256sum | awk '{print $1}')"
-            [ "$EXIST_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Existing manifest/$NEXT_TAG blob ($EXIST_SHA) does not match verified manifest ($EXPECTED_SHA)"; exit 1; }
-          fi
-          if [ "$PROMOTE_STABLE" = "true" ]; then
-            CUR_STABLE_REF="$(git ls-remote origin refs/tags/stable | awk '{print $1}' | head -n1)"
-            if [ -n "$CUR_STABLE_REF" ]; then
-              git fetch --quiet origin +refs/tags/stable:refs/remotes/origin/stable-live
-              CUR_STABLE_COMMIT="$(git rev-parse 'refs/remotes/origin/stable-live^{commit}')"
-              if [ "$CUR_STABLE_COMMIT" = "$HEAD_SHA" ]; then
-                echo "stable already points to $HEAD_SHA; skipping tag rewrite to preserve dwell timestamp."
-                exit 0
-              fi
-              if ! git merge-base --is-ancestor 'refs/remotes/origin/stable-live^{commit}' "$HEAD_SHA"; then
-                echo "::warning::Skipping stable promotion: current stable ($CUR_STABLE_REF) is not an ancestor of $HEAD_SHA (preventing rollback)."
-                exit 0
-              fi
-              git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
-              git push "--force-with-lease=refs/tags/stable:$CUR_STABLE_REF" origin refs/tags/stable
-            else
-              git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
-              git push origin refs/tags/stable
-            fi
-          fi
-
-  publish-runtime-release:
-    name: publish runtime-changing release (approval gated)
-    needs: plan-and-verify
-    concurrency:
-      group: release-train-publish
-      cancel-in-progress: false
-    if: >-
-      needs.plan-and-verify.outputs.needs_release == 'true' &&
-      needs.plan-and-verify.outputs.runtime_changed == 'true' &&
-      github.event_name == 'workflow_dispatch' && inputs.dry_run == false
-    environment: release-train-runtime
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan-and-verify.outputs.head_sha }}
-          fetch-depth: 0
-          fetch-tags: true
-          persist-credentials: false
-      - name: Restore verified release artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.plan-and-verify.outputs.artifact }}
-          path: ${{ runner.temp }}/release-out
-      - name: Tag verified runtime release and manifest blob
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
-          NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
-          TAG_EXISTS: ${{ needs.plan-and-verify.outputs.tag_exists }}
-          EXPECTED_SHA: ${{ needs.plan-and-verify.outputs.manifest_sha256 }}
-          PROMOTE_STABLE: ${{ inputs.promote_stable }}
-        run: |
-          MANIFEST="$RUNNER_TEMP/release-out/gskills-manifest.json"
-          [ -f "$MANIFEST" ] || { echo "::error::Verified release manifest missing"; exit 1; }
-          ACTUAL_SHA="$(sha256sum "$MANIFEST" | awk '{print $1}')"
-          [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Manifest digest mismatch ($ACTUAL_SHA != $EXPECTED_SHA)"; exit 1; }
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          AUTH_B64="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-          echo "::add-mask::$AUTH_B64"
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
-          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH_B64"
-          if [ "$TAG_EXISTS" != "true" ]; then
-            BLOB_SHA="$(git hash-object -w "$MANIFEST")"
-            git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (approval-gated runtime train)"
+            git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (verified release train)"
             git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
             git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           else
@@ -452,6 +385,7 @@ jobs:
           fi
 
       - name: Publish @gskills/core tarball to GitHub Release
+        if: needs.plan-and-verify.outputs.runtime_changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
@@ -503,7 +437,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
-          PROMOTE_STABLE: ${{ inputs.promote_stable }}
+          PROMOTE_STABLE: ${{ inputs.promote_stable && inputs.repair_tag == '' }}
         run: |
           if [ "$PROMOTE_STABLE" != "true" ]; then
             echo "Skipping stable promotion (PROMOTE_STABLE=$PROMOTE_STABLE)."

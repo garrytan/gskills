@@ -145,7 +145,7 @@ When `pending_queue` has unresolved clashes, or there are failed syncs, stale sc
 
 ## Release train & safety controls
 
-- `.github/workflows/release-train.yml` runs only when a maintainer starts it by hand, and publishes only with `dry_run` off. It waits up to an hour for `main`'s own checks and stops if one fails, or if another merge cancels them. Every release, also one that only changes skills, then waits for approval in the `release-train-runtime` GitHub Environment before it creates the manifest-verified `vX.Y.Z` tag and `manifest/vX.Y.Z` blob (the next patch, or its `release_version` input) or moves `refs/tags/stable`.
+- `.github/workflows/release-train.yml` runs only when a maintainer starts it by hand, and publishes only with `dry_run` off. It waits up to an hour for `main`'s own checks and stops if one fails, or if another merge cancels them. When its own full checks have passed too, a run started from `main` publishes by itself, without a second approval: it creates the manifest-verified `vX.Y.Z` tag and `manifest/vX.Y.Z` blob (the next patch, or its `release_version` input) for exactly the commit it checked, and moves `refs/tags/stable` last. It publishes nothing if another run has moved `stable` or published a newer version since its checks. A repair of an existing release never moves `stable`.
 - Kill switches: create `~/.gskills/sync/disabled` to pause all scheduled background runs immediately (interactive shells also honor `GSKILLS_AUTO_UPDATE=off` and `GSKILLS_UPDATE_CHECK=off`, or run `gskills updates off` to turn updates off for good).
 - OpenClaw index freeze: `gskills sync config --openclaw-index skip`, `--no-openclaw-index`, or creating `~/.gskills/sync/freeze-openclaw-index`.
 

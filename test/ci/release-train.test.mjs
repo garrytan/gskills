@@ -48,22 +48,24 @@ describe("release-train.yml", () => {
     expect(update).toBeLessThan(step(steps, "Save verified release artifacts"));
   });
 
-  const evaluate = (expression, { event = "workflow_dispatch", outputs = {}, ...inputs }) => new Function("github", "outputs", "inputs", "return " + expression.replace(/^\$\{\{|\}\}$/g, "").replaceAll("needs.plan-and-verify.outputs", "outputs"))({ event_name: event }, outputs, inputs);
-  const publishing = ["publish-payload-release", "publish-runtime-release"];
-  const starts = (given) => publishing.filter((name) => evaluate(doc.jobs[name].if, given));
+  const evaluate = (expression, { event = "workflow_dispatch", ref = "refs/heads/main", outputs = {}, ...inputs }) => new Function("github", "outputs", "inputs", "return " + expression.replace(/^\$\{\{|\}\}$/g, "").replaceAll("needs.plan-and-verify.outputs", "outputs"))({ event_name: event, ref }, outputs, inputs);
+  const publish = doc.jobs["publish-release"];
+  const starts = (given) => evaluate(publish.if, given);
 
-  test("a run starts only by hand, and publishes only with dry_run off", () => {
+  test("a run starts only by hand, and publishes only from main with dry_run off", () => {
+    expect(doc.on.workflow_dispatch.inputs.dry_run.default).toBe(true);
     expect(Object.keys(doc.on)).toEqual(["workflow_dispatch"]);
     for (const runtime_changed of ["true", "false"]) {
       const outputs = { needs_release: "true", runtime_changed, promote_stable_due: "true" };
-      expect(starts({ event: "push", outputs, dry_run: false, promote_stable: true })).toEqual([]);
-      expect(starts({ outputs, dry_run: true, promote_stable: true })).toEqual([]);
-      expect(starts({ outputs, dry_run: false, promote_stable: true })).toEqual([publishing[runtime_changed === "true" ? 1 : 0]]);
-      expect(starts({ outputs: { ...outputs, needs_release: "false" }, dry_run: false, promote_stable: true })).toEqual([]);
+      expect(starts({ event: "push", outputs, dry_run: false, promote_stable: true })).toBe(false);
+      expect(starts({ outputs, dry_run: true, promote_stable: true })).toBe(false);
+      expect(starts({ outputs, dry_run: false, promote_stable: true })).toBe(true);
+      for (const ref of ["refs/heads/other", "refs/heads/main2", "refs/tags/main", "refs/tags/v1.1.4"]) expect(starts({ ref, outputs, dry_run: false, promote_stable: true })).toBe(false);
+      expect(starts({ outputs: { ...outputs, needs_release: "false" }, dry_run: false, promote_stable: true })).toBe(false);
     }
   });
 
-  test("every job in any workflow that can write to the repository waits for approval", () => {
+  test("the only job in any workflow that can write to the repository publishes what the first job verified", () => {
     const dir = path.join(REPO, ".github", "workflows");
     const writes = (permissions) => permissions === "write-all" || permissions?.contents === "write";
     const found = [];
@@ -72,23 +74,74 @@ describe("release-train.yml", () => {
       expect(permissions, file + " must set its token's permissions").toBeDefined();
       for (const [name, job] of Object.entries(jobs)) {
         if (!writes(job.permissions ?? permissions)) continue;
-        found.push(name);
-        expect(job.environment, file + ": " + name).toBe("release-train-runtime");
+        found.push(file + ":" + name);
       }
     }
-    expect(found).toEqual(publishing);
+    expect(found).toEqual(["release-train.yml:publish-release"]);
+    // A status function such as always() would let it start after a failed or cancelled check.
+    expect(publish.needs).toBe("plan-and-verify");
+    expect(publish.if).not.toMatch(/\b(always|failure|cancelled|success)\s*\(/);
+    for (const job of [doc.jobs["plan-and-verify"], publish]) {
+      expect(job["continue-on-error"]).toBeUndefined();
+      for (const s of job.steps) expect(s["continue-on-error"], s.name).toBeUndefined();
+    }
   });
 
   test("a release moves stable only when the run asked for it", () => {
-    for (const name of publishing) {
-      const { env } = doc.jobs[name].steps.find((s) => s.env?.PROMOTE_STABLE);
-      for (const promote_stable of [true, false]) expect(evaluate(env.PROMOTE_STABLE, { promote_stable, outputs: { promote_stable_due: "true" } })).toBe(promote_stable);
-    }
+    const { env } = publish.steps.find((s) => s.env?.PROMOTE_STABLE);
+    for (const promote_stable of [true, false]) expect(evaluate(env.PROMOTE_STABLE, { promote_stable, repair_tag: "", outputs: { promote_stable_due: "true" } })).toBe(promote_stable);
   });
 
   test("a run checks whether stable is due only when it was asked to move it", () => {
     const want = /WANT_PROMOTE="(\$\{\{.*?\}\})"\n/.exec(plan)[1];
-    for (const promote_stable of [true, false]) expect(evaluate(want, { promote_stable })).toBe(promote_stable);
+    for (const promote_stable of [true, false]) expect(evaluate(want, { promote_stable, repair_tag: "" })).toBe(promote_stable);
+  });
+
+  test("a repair, which skips the update check, never moves stable", () => {
+    const { env } = publish.steps.find((s) => s.env?.PROMOTE_STABLE);
+    const want = /WANT_PROMOTE="(\$\{\{.*?\}\})"\n/.exec(plan)[1];
+    for (const expression of [env.PROMOTE_STABLE, want]) expect(evaluate(expression, { promote_stable: true, repair_tag: "v1.1.4" })).toBe(false);
+  });
+
+  test("a run publishes no tag once another run has moved stable or published a newer version", () => {
+    const [guard, tagging] = [step(publish.steps, "another run got there first"), step(publish.steps, "Tag verified")];
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(tagging).toBeGreaterThan(guard);
+    const { env } = publish.steps[guard];
+    const run = publish.steps[guard].run + "\n" + publish.steps[tagging].run;
+    expect(env.STABLE_SHA).toBe("${{ needs.plan-and-verify.outputs.stable_sha }}");
+    expect(doc.jobs["plan-and-verify"].outputs.stable_sha).toBe("${{ steps.plan.outputs.stable_sha }}");
+    expect(plan).toContain('echo "stable_sha=$STABLE_SHA" >> "$GITHUB_OUTPUT"');
+    const attempt = (NEXT_TAG, meanwhile = () => {}) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gskills-publish-"));
+      const [origin, work, temp] = ["origin.git", "work", "temp"].map((n) => path.join(dir, n));
+      const home = { PATH: process.env.PATH, HOME: dir };
+      const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { env: home, encoding: "utf8" }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+      try {
+        for (const d of [work, path.join(temp, "release-out")]) fs.mkdirSync(d, { recursive: true });
+        git(dir, "init", "-q", "--bare", origin);
+        git(work, "init", "-q");
+        git(work, "remote", "add", "origin", origin);
+        const commit = (m) => { git(work, "commit", "-q", "--allow-empty", "-m", m); return git(work, "rev-parse", "HEAD"); };
+        const STABLE_SHA = commit("old");
+        git(work, "tag", "v1.1.9");
+        git(work, "tag", "stable");
+        const between = commit("between");
+        const HEAD_SHA = commit("candidate");
+        meanwhile({ tag: (...args) => git(work, "tag", "-f", ...args), between });
+        git(work, "push", "-q", "origin", "--tags");
+        const manifest = path.join(temp, "release-out", "gskills-manifest.json");
+        fs.writeFileSync(manifest, "{}\n");
+        const EXPECTED_SHA = new Bun.CryptoHasher("sha256").update("{}\n").digest("hex");
+        const r = spawnSync("bash", ["-e", "-c", run], { cwd: work, env: { ...home, RUNNER_TEMP: temp, GITHUB_TOKEN: "none", HEAD_SHA, NEXT_TAG, TAG_EXISTS: "false", STABLE_SHA, EXPECTED_SHA }, encoding: "utf8" });
+        return { status: r.status, published: git(origin, "tag", "--list", NEXT_TAG, "manifest/" + NEXT_TAG).split("\n").filter(Boolean) };
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    for (const tag of ["v1.1.10", "v1.2.0"]) expect(attempt(tag)).toEqual({ status: 0, published: ["manifest/" + tag, tag] });
+    expect(attempt("v1.1.10", ({ tag, between }) => tag("v1.2.0", between))).toEqual({ status: 1, published: [] });
+    expect(attempt("v1.2.0", ({ tag, between }) => tag("stable", between))).toEqual({ status: 1, published: [] });
   });
 
   describe("waiting for main's own checks", () => {
@@ -152,11 +205,9 @@ describe("release-train.yml", () => {
     });
   });
 
-  test("both publish jobs stop when an existing tag is not the verified commit", () => {
-    for (const name of ["publish-payload-release", "publish-runtime-release"]) {
-      const list = doc.jobs[name].steps;
-      expect(list[0].with.ref).toBe("${{ needs.plan-and-verify.outputs.head_sha }}");
-      expect(list[step(list, "Tag verified")].run).toContain('[ "$TAG_SHA" = "$HEAD_SHA" ] || {');
-    }
+  test("the publish job stops when an existing tag is not the verified commit", () => {
+    const list = publish.steps;
+    expect(list[0].with.ref).toBe("${{ needs.plan-and-verify.outputs.head_sha }}");
+    expect(list[step(list, "Tag verified")].run).toContain('[ "$TAG_SHA" = "$HEAD_SHA" ] || {');
   });
 });
