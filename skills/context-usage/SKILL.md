@@ -31,8 +31,8 @@ nothing, calls no model and prints no text from your files.
 
 ```bash
 A=<this skill's folder>/scripts/context-usage.mjs
-node $A              # every program it finds, the newest session of this folder
-node $A --all        # every part, and every single skill
+node $A              # the usual one: every program it finds
+node $A --all        # only when asked for every single skill: a very long table
 node $A --no-names   # only sizes and counts, for a table that goes to someone else
 node $A --help       # one program, another folder, another period, JSON
 ```

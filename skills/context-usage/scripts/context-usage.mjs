@@ -94,6 +94,7 @@ function advise(part, source) {
   }
   if (part.kind === 'hooks') {
     if (part.when === 'start') return 'If you don\'t need it, switch the hook off in the program it belongs to. You lose: that text, and whatever else the hook does.';
+    if (part.when === 'last') return 'Such text can come with every message. If you don\'t need it, switch it off in the plugin it belongs to. You lose: that text.';
     return 'It comes again with every message and stays in the conversation. If you don\'t need it, switch it off in the program it belongs to. You lose: that reminder.';
   }
   const nothing = part.items ? unused.length === 0 : part.uses > 0;
