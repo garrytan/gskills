@@ -1,8 +1,8 @@
 // Says in the owner's OpenClaw chat that a new gskills version is out, once per
-// version, or that automatic updates are paused, why, and what ends it, at most
+// version, or that updates are off or paused, why, and what ends it, at most
 // once a day. gskills' OpenClaw plugins call it before a prompt.
 import fs from 'node:fs';
-import { pausedUpdates, readSyncState, syncPaths } from '../lib/install/sync-state.mjs';
+import { pausedUpdates, readSyncState } from '../lib/install/sync-state.mjs';
 import { noticeDelivered, startUpdateCheck, updateNotice } from '../lib/install/update-notice.mjs';
 import { startSend } from '../lib/install/telemetry.mjs';
 import { gskillsPaths } from '../lib/install/util.mjs';
@@ -55,12 +55,10 @@ export function takePausedNotice(home, { event, ctx, config, gbrainState = null,
   if (!paused) return null;
   // The scheduled check still runs for a pin. When it found
   // nothing newer, nothing is held back.
-  const stopped = fs.existsSync(syncPaths(paths, homeEnv).disabledFile)
-    || ['GSKILLS_UPDATE_CHECK', 'GSKILLS_AUTO_UPDATE'].some((name) => String(env[name] ?? '').toLowerCase() === 'off');
   const { last_status: found, called_back: back } = readSyncState(paths, homeEnv);
-  if (!stopped && found === 'up_to_date') return null;
+  if (!paused.off && found === 'up_to_date') return null;
   if (!recordNotifications(home, [entry], { nowMs, requireStateFile: true, requireHarness: 'openclaw' }).written) return null;
   return '<gskills_sync>\nTell the user this once, alongside your answer, and nobody else. Leave the setting as it is unless they ask you to change it.\n'
     + (back && found === 'pinned_update_available' ? 'gskills ' + back.from + ', which is installed here, was called back. The current release is ' + back.to + '. ' : '')
-    + 'gskills\' automatic updates are paused: ' + paused.reasons.join(', and ') + '. To end this: ' + paused.resume + '\n</gskills_sync>';
+    + 'gskills\' ' + paused.says + '\n</gskills_sync>';
 }

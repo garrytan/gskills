@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- gskills now prints commands you can paste. With a second install for OpenClaw, the `updates` commands are short, with the path of that install's own `gskills`, and `gskills mine status` names that one too. `gskills updates` now suggests a `gskills sync` command; it used to name `install.mjs` without its folder.
+
+- When you switched updates off with `GSKILLS_AUTO_UPDATE=off`, `GSKILLS_UPDATE_CHECK=off` or the `sync/disabled` file, gskills now says updates are off and what turns them on. It used to say they were paused.
+
 ## 1.3.0 (2026-12-27)
 
 - New `task-keeper` skill, on by default and suggested when a request fits it. A task that makes files leaves a written method behind: what came out, why, where everything came from and how to do it again. Its files are copied and every copy is read back. Old task files can be cleaned up once you turn deletion on, and each one is compared with its copy again right before it goes. A familiar job is found by its method instead of worked out again. Keys and logins are never copied. Copies stay on the same computer unless you choose a folder on another disk.

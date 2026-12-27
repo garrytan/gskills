@@ -91,9 +91,9 @@ gskills sync schedule off
 
 Scheduled runs log paired `start` / `finish` JSONL events to `${GSKILLS_RUN_LOG_DIR:-~/.local/state/gskills/run-logs}/gskills-sync-<tag>/runs.jsonl` for `cron-doctor`.
 
-## When updates are paused
+## When updates are off or paused
 
-These hold an install back that would otherwise update by itself or tell you. An install you set to off isn't paused, so nothing says it is.
+These hold an install back that would otherwise update by itself or tell you. An install you set to off with `gskills updates off` isn't held back, so nothing says it is. With the file or a variable below, gskills says updates are off and what turns them on. With a pin, it says they are paused.
 
 | Why | What ends it |
 | --- | --- |
@@ -103,7 +103,7 @@ These hold an install back that would otherwise update by itself or tell you. An
 
 The installer, `gskills doctor`, `gskills sync`, `gskills sync --check` and `gskills sync status` say so, with the command that ends it (`updates_paused` in `--json`). When a scheduled check then finds a newer release, the next session start says it once too, in the tools where gskills has a session-start hook.
 
-On OpenClaw, the agent also tells you in chat, at most once a day, why updates are paused and which command ends it. Only you hear it: in the gateway's web chat, or in a direct message from an account that is listed in OpenClaw's `commands.ownerAllowFrom` or that GBrain knows as the owner. Group chats and other people's messages never get it. When the last scheduled check found nothing newer, a pin stays quiet. Without GBrain the `gskills-skill-resolver` plugin says it; beside GBrain's plugin, a second small one, `gskills-update-notice`, does. The same plugins say once that a new version is out, or what an update did to the update setting, to the owner only. An OpenClaw install made with `--openclaw-workspace` or `--no-resolver-only` has no plugin, so its chat says nothing.
+On OpenClaw, the agent also tells you in chat, at most once a day, why updates are off or paused and what ends it. Only you hear it: in the gateway's web chat, or in a direct message from an account that is listed in OpenClaw's `commands.ownerAllowFrom` or that GBrain knows as the owner. Group chats and other people's messages never get it. When the last scheduled check found nothing newer, a pin stays quiet. Without GBrain the `gskills-skill-resolver` plugin says it; beside GBrain's plugin, a second small one, `gskills-update-notice`, does. The same plugins say once that a new version is out, or what an update did to the update setting, to the owner only. An OpenClaw install made with `--openclaw-workspace` or `--no-resolver-only` has no plugin, so its chat says nothing.
 
 OpenClaw keeps all direct messages in one session unless you set `session.dmScope`. If you let other people message your agent that way, they share your chat history, and this line is part of it.
 

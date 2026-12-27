@@ -256,6 +256,7 @@ describe('updates that were stopped or paused', () => {
     const paused = gskillsJson(['sync', 'status'], off).body.data.updates_paused;
     expect(paused.reasons).toEqual([disabledFile + ' exists', 'GSKILLS_AUTO_UPDATE=off is set']);
     expect(paused.resume).toBe('rm ' + disabledFile + ' && unset GSKILLS_AUTO_UPDATE');
+    expect(paused.message).toBe('Updates are off: ' + disabledFile + ' exists, and GSKILLS_AUTO_UPDATE=off is set. To turn them on: ' + paused.resume);
 
     for (const mode of ['deterministic', 'check-only']) gskills(['sync', 'config', '--mode', mode], off);
     expect(fs.existsSync(disabledFile)).toBe(true);

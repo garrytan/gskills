@@ -5,7 +5,7 @@ import path from 'node:path';
 import { dirSource } from '../../lib/install/manifest.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
 import { batchTreeEntries, checkUpdates, compareAncestry, DEFAULT_ORIGIN, fetchBranch, fetchRelease, fetchVerifiedTree, INSTALLER_PARTS, isLocalOrigin, localOriginPath, releaseOrigin, remoteBranchCommit, remoteTags, resolveEffectiveOrigin, writeTree } from '../../lib/install/release.mjs';
-import { gskillsPaths, hashTree, notJunk } from '../../lib/install/util.mjs';
+import { gskillsPaths, homeCommand, hashTree, notJunk } from '../../lib/install/util.mjs';
 import { bun, commitAll, configSnapshot, git, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource, publish, readJson, REPO, run, shimBin, testDir } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
@@ -226,8 +226,13 @@ test('the drill: install a release, upgrade, restore the older one and keep an e
   expect(d.status).toBe('ok');
   expect(d.counts.mine).toBe(1);
   const u = updates(env).u;
-  expect(u).toMatchObject({ status: 'newer', installed: { tag: 'v1.0.0' }, stable: { tag: 'v2.0.0' }, upgrade: 'install.mjs --release v2.0.0 --origin ' + v1.origin });
-  expect(gskills(['updates'], env).stdout).toContain('The stable release is v2.0.0');
+  expect(u).toMatchObject({ status: 'newer', installed: { tag: 'v1.0.0' }, stable: { tag: 'v2.0.0' }, upgrade: homeCommand(paths, env, 'sync --origin ' + v1.origin + ' --channel stable') });
+  const text = gskills(['updates'], env).stdout;
+  expect(text).toContain('The stable release is v2.0.0');
+  expect(text).not.toContain('install.mjs');
+  const upgraded = run('/bin/sh', ['-c', text.match(/^  Upgrade: (.+)$/m)[1]], env);
+  expect([0, 4, 6], upgraded.out).toContain(upgraded.status);
+  expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
 
   expect(updates({ ...env, GSKILLS_UPDATE_CHECK: 'off' }).u).toMatchObject({ status: 'disabled', stable: null });
 });
@@ -262,7 +267,14 @@ test('gskills updates reports an install from a checkout, an origin with no stab
   expect(updates(withOrigin).u).toMatchObject({ status: 'stale', reason: 'no-stable-release', origin: v1.origin, stable: null });
   git(v1.origin, 'tag', 'stable', 'v1.0.0^{}');
   expect(updates(withOrigin).u).toMatchObject({ status: 'stale', reason: 'not-a-release', installed: { tag: null, commit: head, from: 'checkout' }, stable: { tag: 'v1.0.0', commit: v1.commit } });
-  expect(gskills(['updates'], withOrigin).stdout).toContain('install.mjs --release v1.0.0 --origin ' + v1.origin);
+  const { receipt } = gskillsPaths(env);
+  const fromCheckout = fs.readFileSync(receipt);
+  const command = gskills(['updates'], withOrigin).stdout.match(/^  Sync: (.+)$/m)[1];
+  expect(command).toBe(homeCommand(gskillsPaths(env), env, 'sync --origin ' + v1.origin + ' --adopt-channel stable'));
+  const pasted = run('/bin/sh', ['-c', command], withOrigin);
+  expect([0, 4, 6], pasted.out).toContain(pasted.status);
+  expect(readJson(receipt).source.commit).toBe(v1.commit);
+  fs.writeFileSync(receipt, fromCheckout);
   const dashed = gskills(['updates', '--json'], { ...env, GSKILLS_ORIGIN: '--upload-pack=true:' });
   expect(jsonError(dashed)).toMatchObject({ code: 'GSKILLS_USAGE' });
   fs.rmSync(gskillsPaths(env).receipt);

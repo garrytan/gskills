@@ -388,6 +388,13 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(openclaw.status, openclaw.out).toBe(0);
     expect(openclaw.out).toContain('For a systemd user timer instead, run: ' + second + '/bin/gskills mine host schedule --every 30 --systemd');
 
+    const own = path.join(second, 'bin', 'gskills');
+    expect(openclaw.out).toContain('Only tell me: ' + own + ' updates notify    Install them by itself: ' + own + ' updates auto    Neither: ' + own + ' updates off');
+    const mineStatus = run(own, ['mine', 'status'], at(second));
+    expect(mineStatus.status, mineStatus.out).toBe(0);
+    expect(mineStatus.out).toContain('with: ' + own + ' mine host schedule).');
+    expect(mineStatus.out).not.toMatch(/(?<!\/)gskills mine /);
+
     const load = (home) => import(pathToFileURL(path.join(home, 'plugins', 'openclaw', OPENCLAW_PLUGIN_ID, 'index.js')).href + '?t=' + Date.now());
     const shared = path.join(h.env.HOME, '.bun', 'bin');
     const gateway = { ...bare, PATH: shared + ':' + bare.PATH };
@@ -762,7 +769,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     }
   }, 60_000);
 
-  test('tells the owner once a day that automatic updates are paused, and nobody else', async () => {
+  test('tells the owner once a day that updates are off or paused, and nobody else', async () => {
     const h = makeFakeOpenclawEnv('oc-paused-line');
     const r = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], h.env);
     expect(r.status, r.out).toBe(0);
@@ -780,7 +787,8 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     const handlers = mod.createPluginHandlers({ env, openclawConfig, pluginConfig: { excludedAgentIds: ['quiet'] }, preWarm: false });
     const owner = { agentId: 'main', sessionId: 's1', sessionKey: 'agent:main:main', senderId: 'owner-1', trigger: 'user' };
     const say = async (ctx = {}, prompt = 'hi', use = handlers) => (await use.beforePromptBuild({ prompt }, { ...owner, ...ctx }))?.appendContext ?? '';
-    const LINE = 'automatic updates are paused: ';
+    const LINE = 'updates are off: ';
+    const PINNED = 'automatic updates are paused: ';
     const QR = 'Make a QR code for https://example.com';
     try {
       expect(await say()).not.toContain(LINE);
@@ -806,7 +814,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
 
       const first = await say({}, QR);
       expect(first).toContain('qr-code');
-      expect(first).toContain(LINE + disabledFile + ' exists. To end this: rm ' + disabledFile + '\n</gskills_sync>');
+      expect(first).toContain(LINE + disabledFile + ' exists. To turn them on: rm ' + disabledFile + '\n</gskills_sync>');
       expect(await say()).not.toContain(LINE);
       expect(await say({ sessionId: 's2', senderId: 'gateway-client', messageProvider: 'webchat' })).not.toContain(LINE);
       const doc = readJson(ledger);
@@ -823,10 +831,10 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
       fs.rmSync(disabledFile);
       sync({}, { last_status: 'pinned_update_available' });
       pin(true);
-      expect(await say()).toContain(LINE + 'this install is pinned to v1.0.0 (--expect-commit). To end this: ');
+      expect(await say()).toContain(PINNED + 'this install is pinned to v1.0.0 (--expect-commit). To end this: ');
       forget();
       sync({}, { last_status: 'up_to_date' });
-      expect(await say()).not.toContain(LINE);
+      expect(await say()).not.toContain(PINNED);
       fs.writeFileSync(disabledFile, '');
       expect(await say()).toContain(disabledFile + ' exists');
       fs.rmSync(disabledFile);
@@ -896,7 +904,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     (await import(pathToFileURL(path.join(dir, 'index.js')).href)).default.register({ config: {}, on: (name, fn) => { expect(name).toBe('before_prompt_build'); hook = fn; } });
     const dm = { agentId: 'main', sessionKey: 'agent:main:main', messageProvider: 'telegram', trigger: 'user' };
     expect(await hook({ prompt: 'hi' }, { ...dm, senderId: '55' })).toBeUndefined();
-    expect((await hook({ prompt: 'hi' }, { ...dm, senderId: '42' })).appendContext).toContain('automatic updates are paused: ');
+    expect((await hook({ prompt: 'hi' }, { ...dm, senderId: '42' })).appendContext).toContain('updates are off: ');
     expect(await hook({ prompt: 'hi' }, { ...dm, senderId: '42' })).toBeUndefined();
 
     writeJson(h.cfgPath, before);
