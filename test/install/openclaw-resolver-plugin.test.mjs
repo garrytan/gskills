@@ -611,6 +611,13 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
       const read = await handlers.executeGskillsRead({ id: 'qr-code' }, { agentId: 'main', sessionId: 's1' });
       expect(read.content[0].text).toContain('name: qr-code');
       expect(read.details.content).toBe(read.content[0].text);
+      expect(read.content[0].text).not.toContain('Skill folder:');
+
+      const own = await handlers.executeGskillsRead({ id: 'qr-code' }, { agentId: 'main', sessionId: 's2', oneShotCliRun: true });
+      const folder = path.join(h.gskillsHome, 'skills', 'qr-code');
+      expect(own.content[0].text.startsWith('Skill folder: ' + folder + '\n\n---')).toBe(true);
+      expect(own.details.content).toBe(own.content[0].text);
+      expect(fs.existsSync(path.join(folder, 'SKILL.md'))).toBe(true);
 
       const turn = await handlers.beforePromptBuild({ prompt: 'Make a QR code for https://example.com' }, { agentId: 'main', sessionId: 's1', sessionKey: 'agent:main:main' });
       expect(turn.appendContext).toContain('gskills_read({id}). Not skills_read.');
