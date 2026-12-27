@@ -6,7 +6,7 @@
       "floor": "The oldest GBrain release gskills supports. The skills copied from GBrain come from the release in copies_tag, which can be newer.",
       "version": "0.60.849.0",
       "tag": "v0.60.849.0",
-      "copies_tag": "v0.60.889.0",
+      "copies_tag": "v0.60.890.0",
       "channel": "stable",
       "includes": [
         "https://github.com/garrytan/gbrain/pull/10008",
