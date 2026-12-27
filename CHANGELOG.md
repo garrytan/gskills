@@ -1,20 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-27)
 
-- gskills can now count how it is used, so we can fix what breaks. A first install outside Europe starts with them on and tells you, and nothing goes out before the next day. In Europe it asks, and no answer means no. If you already have gskills, nothing changes: they stay off, also when you update or install again. They say, at most once a day, whether installs, updates and checks worked, which of gskills' own skills were used, your gskills version and your kind of system, without your name or any ID. `gskills telemetry show` prints exactly what is sent, and `gskills telemetry off` stops it. [Usage counts](docs/telemetry.md) lists every field.
+- gskills can now count how it is used, so we can fix what breaks. When you install it for the first time outside Europe, the counts are on and the installer tells you. Nothing goes out before the next day. In Europe, and on a computer set to UTC or without a time zone, the installer asks, and no answer means no. If you already have gskills, nothing changes: the counts stay off, also when you update or install again. At most once a day they say whether installs, updates and checks worked, which of gskills' own skills were used, your gskills version and your kind of system, without your name or any ID. `gskills telemetry off` turns them off, and `gskills telemetry show` prints exactly what is sent. In CI, in containers, on cloud agents' machines and with `DO_NOT_TRACK` set, they don't start. [Usage counts](docs/telemetry.md) lists every field.
 
-- New `cost-audit` skill, on by default. Ask "What do my scheduled jobs cost, and which runs did nothing?" and it reads the logs OpenClaw and Claude Code already keep. You get one table with a line per job: runs, dollars with failed and quiet runs included, dollars per useful result, the largest cause of the cost, and one suggestion. What counts as useful is a stand-in until you name a better sign for a job. When a price or a call is missing it says so and gives that job no rate. It changes nothing and sends nothing.
+- New `cost-audit` skill, on by default. Ask "What do my scheduled jobs cost, and which runs did nothing?" and it reads the logs OpenClaw and Claude Code already keep. You get a table with a line per job: runs, dollars with failed and quiet runs included, dollars per useful result, the largest cause of the cost, and one suggestion. What counts as useful is a stand-in until you name a better sign for a job. When a price or a call is missing it says so and gives that job no rate. Past 20 jobs the table shows the ones that matter and one line for the rest; ask for all of them to see every job. It changes nothing and sends nothing.
 
-- `cost-audit` gives advice you can follow on a long history. A job that already has a check before the model is told to make it stricter, not to add one. A free job that failed once in many runs shows the count instead of a repair warning, and a gap that can't be filled any more is said to be so, with the amount that is known. Why jobs have no full price is said once above the table. Each run is counted as useful, quiet, failed, unclear or unknown, and past 20 jobs the table shows the ones that matter and one line for the rest (`--all` shows every job).
+- On OpenClaw without GBrain, agents now get a gskills skill's instructions when they open it. With a model that works in Code Mode, such as Claude Opus 5.6, `gskills_read` used to report success without the text, so the agent carried on without the skill. An agent that tries OpenClaw's own `skills_read` is now told to use `gskills_read` instead of hearing that the skill isn't available. `gskills_read` also says in which folder the skill is installed, so the agent can run its scripts without searching the disk.
 
-- gskills now suggests a skill for a question such as "did any of the runs do nothing?". It used to take "do nothing" as an order to hold off and suggested nothing. If GBrain makes the suggestions for you, this reaches you with a later GBrain release.
-
-- On OpenClaw without GBrain, an agent that tries to open a gskills skill with OpenClaw's own `skills_read` is now told to use `gskills_read` and opens it. It used to hear that the skill isn't available, and could answer without it. The suggestion also says which of the two to use.
-
-- On OpenClaw, `gskills_read` now says in which folder the skill is installed, so an agent runs the skill's scripts without searching the disk.
-
-- On OpenClaw with a model that works in Code Mode, such as Claude Opus 5.6, `gskills_read` now hands over the skill's instructions. It used to report success without them, so the agent carried on without the skill.
+- gskills now suggests a skill for a question such as "did any of the runs do nothing?". It used to take "do nothing" as an order to hold off and suggested nothing. This comes with `@gskills/core` 1.3.4. If GBrain makes the suggestions for you, it reaches you with a later GBrain release.
 
 ## 1.2.0 (2026-12-26)
 
