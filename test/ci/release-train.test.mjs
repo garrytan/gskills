@@ -89,12 +89,59 @@ describe("release-train.yml", () => {
 
   test("a release moves stable only when the run asked for it", () => {
     const { env } = publish.steps.find((s) => s.env?.PROMOTE_STABLE);
-    for (const promote_stable of [true, false]) expect(evaluate(env.PROMOTE_STABLE, { promote_stable, outputs: { promote_stable_due: "true" } })).toBe(promote_stable);
+    for (const promote_stable of [true, false]) expect(evaluate(env.PROMOTE_STABLE, { promote_stable, repair_tag: "", outputs: { promote_stable_due: "true" } })).toBe(promote_stable);
   });
 
   test("a run checks whether stable is due only when it was asked to move it", () => {
     const want = /WANT_PROMOTE="(\$\{\{.*?\}\})"\n/.exec(plan)[1];
-    for (const promote_stable of [true, false]) expect(evaluate(want, { promote_stable })).toBe(promote_stable);
+    for (const promote_stable of [true, false]) expect(evaluate(want, { promote_stable, repair_tag: "" })).toBe(promote_stable);
+  });
+
+  test("a repair, which skips the update check, never moves stable", () => {
+    const { env } = publish.steps.find((s) => s.env?.PROMOTE_STABLE);
+    const want = /WANT_PROMOTE="(\$\{\{.*?\}\})"\n/.exec(plan)[1];
+    for (const expression of [env.PROMOTE_STABLE, want]) expect(evaluate(expression, { promote_stable: true, repair_tag: "v1.1.4" })).toBe(false);
+  });
+
+  test("a run publishes no tag once another run has moved stable or published a newer version", () => {
+    const [guard, tagging] = [step(publish.steps, "another run got there first"), step(publish.steps, "Tag verified")];
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(tagging).toBeGreaterThan(guard);
+    const { env } = publish.steps[guard];
+    const run = publish.steps[guard].run + "\n" + publish.steps[tagging].run;
+    expect(env.STABLE_SHA).toBe("${{ needs.plan-and-verify.outputs.stable_sha }}");
+    expect(doc.jobs["plan-and-verify"].outputs.stable_sha).toBe("${{ steps.plan.outputs.stable_sha }}");
+    expect(plan).toContain('echo "stable_sha=$STABLE_SHA" >> "$GITHUB_OUTPUT"');
+    const attempt = (NEXT_TAG, meanwhile = () => {}) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gskills-publish-"));
+      const [origin, work, temp] = ["origin.git", "work", "temp"].map((n) => path.join(dir, n));
+      const home = { PATH: process.env.PATH, HOME: dir };
+      const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { env: home, encoding: "utf8" }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+      try {
+        for (const d of [work, path.join(temp, "release-out")]) fs.mkdirSync(d, { recursive: true });
+        git(dir, "init", "-q", "--bare", origin);
+        git(work, "init", "-q");
+        git(work, "remote", "add", "origin", origin);
+        const commit = (m) => { git(work, "commit", "-q", "--allow-empty", "-m", m); return git(work, "rev-parse", "HEAD"); };
+        const STABLE_SHA = commit("old");
+        git(work, "tag", "v1.1.9");
+        git(work, "tag", "stable");
+        const between = commit("between");
+        const HEAD_SHA = commit("candidate");
+        meanwhile({ tag: (...args) => git(work, "tag", "-f", ...args), between });
+        git(work, "push", "-q", "origin", "--tags");
+        const manifest = path.join(temp, "release-out", "gskills-manifest.json");
+        fs.writeFileSync(manifest, "{}\n");
+        const EXPECTED_SHA = new Bun.CryptoHasher("sha256").update("{}\n").digest("hex");
+        const r = spawnSync("bash", ["-e", "-c", run], { cwd: work, env: { ...home, RUNNER_TEMP: temp, GITHUB_TOKEN: "none", HEAD_SHA, NEXT_TAG, TAG_EXISTS: "false", STABLE_SHA, EXPECTED_SHA }, encoding: "utf8" });
+        return { status: r.status, published: git(origin, "tag", "--list", NEXT_TAG, "manifest/" + NEXT_TAG).split("\n").filter(Boolean) };
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    for (const tag of ["v1.1.10", "v1.2.0"]) expect(attempt(tag)).toEqual({ status: 0, published: ["manifest/" + tag, tag] });
+    expect(attempt("v1.1.10", ({ tag, between }) => tag("v1.2.0", between))).toEqual({ status: 1, published: [] });
+    expect(attempt("v1.2.0", ({ tag, between }) => tag("stable", between))).toEqual({ status: 1, published: [] });
   });
 
   describe("waiting for main's own checks", () => {
