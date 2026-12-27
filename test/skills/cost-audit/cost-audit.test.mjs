@@ -31,7 +31,7 @@ function openclaw({ jobs, runs, sessions = [], keepOpen = false }) {
     create table cron_jobs (job_id text primary key, name text not null, job_json text not null);
     create table task_runs (task_id text primary key, runtime text, source_id text, child_session_key text, agent_id text, run_id text, status text, created_at integer, started_at integer, ended_at integer, detail_json text)`);
   state.exec('begin');
-  for (const j of jobs) state.prepare('insert into cron_jobs values (?,?,?)').run(j.id, j.name, JSON.stringify({ payload: { kind: j.kind ?? 'agentTurn' }, sessionTarget: j.session ?? 'isolated', delivery: { mode: j.delivery ?? 'announce' } }));
+  for (const j of jobs) state.prepare('insert into cron_jobs values (?,?,?)').run(j.id, j.name, JSON.stringify({ payload: { kind: j.kind ?? 'agentTurn' }, sessionTarget: j.session ?? 'isolated', delivery: { mode: j.delivery ?? 'announce' }, ...(j.check ? { trigger: { script: 'made-up check' } } : {}) }));
   for (const [i, r] of runs.entries()) {
     const detail = { status: 'ok', sessionId: r.session, delivered: true, deliveryStatus: 'delivered', summary: 'made-up answer', ...r.detail };
     state.prepare('insert into task_runs values (?,?,?,?,?,?,?,?,?,?,?)').run(`task-${i}`, r.runtime ?? 'cron', r.job, r.key ?? `agent:main:cron:${r.job}:run:${r.session}`, 'main', `run-${i}`, r.status ?? (detail.status === 'ok' ? 'succeeded' : 'failed'), r.at, r.at, r.at + 60_000, JSON.stringify(detail));
@@ -250,6 +250,79 @@ describe('OpenClaw', () => {
     expect(stdout).toContain('$0.020 (1 confirmed delivery)');
     expect(stdout).toContain('$0.010 (2 answers without a delivery)');
     expect(audit('--useful', 'digest=answered').stdout).toContain('(1 answer, delivered or not)');
+  });
+
+  const sumOfGroups = (j) => j.useful_runs + j.failed + j.quiet + j.unclear + j.unknown;
+
+  test('every run is in one group, and a state the script does not know is unknown and named', () => {
+    const undelivered = { delivered: false, deliveryStatus: 'not-delivered' };
+    const make = () => openclaw({
+      jobs: [{ id: J, name: 'digest' }],
+      runs: [
+        {}, { detail: undelivered }, { detail: { ...undelivered, deliverySuppressionReason: 'empty' } }, { detail: { status: 'error', delivered: false, error: 'made-up error' } },
+        { status: 'failed', detail: { delivered: undefined, deliveryStatus: 'unknown' } }, { status: 'paused_by_made_up_version' }, { detail: { status: 'halfway' } },
+      ].map((r, i) => ({ job: J, session: uuid(i + 1), at: at(), ...r })),
+      sessions: Array.from({ length: 7 }, (_, i) => own(J, i + 1, [user(), billed(`c${i}`, 0.01)])),
+    });
+    make();
+    const [job] = json().jobs;
+    expect(job).toMatchObject({ runs: 7, useful_runs: 1, failed: 1, quiet: 1, unclear: 1, unknown: 3 });
+    expect(sumOfGroups(job)).toBe(7);
+    expect(job.cost_usd).toBeCloseTo(0.07, 10);
+    const { stdout } = audit();
+    expect(stdout).toContain('| 7 (1 failed, 1 quiet, 1 unclear, 3 unknown) |');
+    expect(stdout).toContain('does not know the state: status "paused_by_made_up_version" (1 run), detail "halfway" (1 run).');
+    for (const sign of ['finished', 'count:4', 'count:99', 'tool:none', 'answered']) {
+      const [j] = json('--useful', `digest=${sign}`).jobs;
+      expect([sign, sumOfGroups(j)]).toEqual([sign, 7]);
+      expect(j.unknown).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  test('advice fits: a check that is already there, rare failures, and a gap nothing can fill', () => {
+    const [checked, rare, often, gone, unpriced] = [1, 2, 3, 4, 5].map((i) => uuid(900 + i));
+    const silent = { delivered: false, deliveryStatus: 'not-delivered', deliverySuppressionReason: 'empty' };
+    const failed = { status: 'error', delivered: false, error: 'made-up script error', triggerFired: false };
+    openclaw({
+      jobs: [{ id: checked, name: 'checked', check: true }, { id: rare, name: 'rare' }, { id: often, name: 'often' }, { id: gone, name: 'gone' }, { id: unpriced, name: 'unpriced' }],
+      runs: [
+        ...[1, 2].map((i) => ({ job: checked, session: uuid(i), at: at(), detail: silent })),
+        ...Array.from({ length: 20 }, (_, i) => ({ job: rare, session: uuid(100 + i), at: at(), detail: i ? { status: 'ok', triggerFired: false } : failed })),
+        ...[1, 2, 3].map((i) => ({ job: often, session: uuid(200 + i), at: at(), detail: i === 1 ? failed : { triggerFired: false } })),
+        { job: gone, session: uuid(3), at: at(), detail: { usage: undefined, model: 'example/model' } },
+        { job: unpriced, session: uuid(4), at: at() },
+      ],
+      sessions: [...[1, 2].map((i) => own(checked, i, [user(), billed(`q${i}`, 0.05, { text: 'NO_REPLY' })])), own(unpriced, 4, [user(), tokensOnly('u', 'made-up-model')])],
+    });
+    const jobs = Object.fromEntries(json().jobs.map((j) => [j.job, j]));
+    expect(jobs.checked.suggestion).toContain('already has a check');
+    expect(jobs.checked.suggestion).toContain('stricter');
+    expect(jobs.rare.suggestion).toBe('None. 1 of 20 runs failed.');
+    expect(jobs.often.suggestion).toContain('It costs nothing, but 1 of 3 runs failed. Repair it.');
+    expect(jobs.gone.suggestion).toBe('The gap cannot be filled any more. No part of the cost is known.');
+    expect(jobs.unpriced.suggestion).toBe('Give the missing price with --prices, then run this again.');
+    const { stdout } = audit();
+    const above = stdout.slice(0, stdout.indexOf('| Job |'));
+    expect(above).toContain('No full price, so no rate, for 2 of 5 jobs.');
+    expect(above).toContain('the conversation is gone');
+    expect(above).toContain('no price for made-up-model (1 job)');
+    expect(stdout.match(/conversation is gone/g)).toHaveLength(1);
+  });
+
+  test('a long table shows the jobs that matter and one line for the rest', () => {
+    const jobs = Array.from({ length: 60 }, (_, i) => ({ id: uuid(700 + i), name: `job ${String(i).padStart(2, '0')}` }));
+    openclaw({
+      jobs, runs: jobs.map((j, i) => ({ job: j.id, session: uuid(i + 1), at: at(), detail: i === 59 ? { status: 'error', delivered: false, error: 'made-up error' } : {} })),
+      sessions: jobs.slice(0, 59).map((j, i) => own(j.id, i + 1, [user(), billed(`a${i}`, (i + 1) / 100)])),
+    });
+    const { stdout } = audit();
+    const rows = stdout.split('\n').filter((l) => /^\| job \d\d, /.test(l));
+    expect(rows).toHaveLength(20);
+    expect(rows[0]).toContain('job 58');
+    expect(stdout).toContain('| job 59, OpenClaw |');
+    expect(stdout).toMatch(/40 more jobs not listed: 40 runs \(40 useful\), \$[\d.]+ together\. Show every job with --all\./);
+    expect(audit('--all').stdout.split('\n').filter((l) => /^\| job \d\d, /.test(l))).toHaveLength(60);
+    expect(json().jobs).toHaveLength(60);
   });
 
   test('a long history reads each conversation once', () => {

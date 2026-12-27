@@ -49,7 +49,7 @@ A=<this skill's folder>/scripts/cost-audit.mjs
 node $A                      # the last 7 days, every program it finds here
 node $A --days 1             # another period
 node $A --runs --job digest  # the runs of one job, one by one
-node $A --all                # also one-off claude -p runs
+node $A --all                # every job in the table, and one-off claude -p runs
 node $A --json               # the same figures for another program
 ```
 
@@ -94,14 +94,16 @@ These are for the second part, below the pasted output.
 
 1. "Reported", "calculated" and "program total" stay beside any amount you
    repeat: a calculated amount is tokens times a list price, not a bill.
-2. A job under "Missing" has no rate on purpose. Never fill it with a guess, an
+2. A job without a full price has no rate on purpose; the line above the table
+   says why. Never fill it with a guess, an
    average or another job's price. $0 is a real price for a free model.
 3. Explain the largest cause of the top one to three jobs, and the suggestion.
    Look at the job itself before you say what to change.
 4. Never suggest a weaker or cheaper model to save money.
 5. If you suggest skipping quiet runs, say how errors and recoveries stay
    visible: a check that fails starts the model anyway, and every error and
-   every recovery is reported. `cron-script-first` builds such a check.
+   every recovery is reported. `cron-script-first` builds such a check. A job
+   that already has a check needs a stricter one, not a second one.
 6. Change no job unless the person asks for it.
 
 ## When something is missing or odd
@@ -110,7 +112,10 @@ These are for the second part, below the pasted output.
 |---|---|
 | no price for a model | Look up the maker's price and pass `--prices FILE`, in the format of [prices.json](prices.json). For a model on the person's own machine, pass `--free MODEL`. |
 | at least | Claude Code made calls of its own that its log leaves out. Say that the real cost can be higher, and give no figure for the rest. |
-| unknown | The run ended, but OpenClaw didn't note whether its message arrived, or how the run ended. It isn't a failure. |
+| unknown | The run ended, but OpenClaw didn't note whether its message arrived, or how the run ended, or gave it a state the script doesn't know (named under the table). It isn't a failure. |
+| unclear | The run finished and wasn't quiet, but the log doesn't show the sign of a useful result. |
+| more jobs not listed | The table has the 20 jobs that matter most. Run it with `--all` if the person asks about another one. |
+| the gap cannot be filled | The log is gone or never had the figure. Don't suggest running it again. |
 | one of its calls broke off | The run was stopped in the middle of an answer. The provider may have charged for it, and only the provider's own usage page knows how much. |
 | a Claude Code job with a code for a name | Name it with `--label "CODE=NAME"`, or start it with `claude -p --name NAME`. |
 | prices are old | The date is under the table. Check the makers' pages listed in `prices.json`. |

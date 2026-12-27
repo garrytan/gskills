@@ -58,6 +58,9 @@ const BROKE_OFF = 'one of its calls broke off, and the log does not say what it 
 const HELPER_GONE = 'the conversation of a helper is gone, and no total was kept';
 const NO_WORD = 'the log does not say whether a model ran';
 const NO_SIGN_IN = 'could not sign in to the model';
+const UNREADABLE = 'its conversation is compressed, and this Node.js version cannot read it';
+const RUN_STATES = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'timed_out', 'lost'];
+const AGENT_STATES = [undefined, 'ok', 'error', 'skipped'];
 const STARTED = /"status\\*":\\*"accepted\\*",\\*"childSessionKey\\*":\\*"(agent:[^"\\]+)/g;
 const QUIET = /^(NO_REPLY|HEARTBEAT_OK)$/i;
 // OpenClaw names the last step a run reached before its time was up. In a tool the model has already answered, and before these other steps no model was asked.
@@ -146,6 +149,7 @@ function reasonOf(detail, { status, error }) {
 // A check that found nothing to do has only `triggerFired: false`, without a status in the detail.
 function outcomeOf(row, detail) {
   if (['queued', 'running'].includes(row.status)) return 'running';
+  if (!RUN_STATES.includes(row.status) || !AGENT_STATES.includes(detail.status)) return 'unrecognized';
   if (detail.triggerFired === false && detail.status !== 'error' && row.status !== 'cancelled') return 'not started';
   if (detail.status === 'skipped') return 'skipped';
   if (detail.status === 'error' || ['cancelled', 'timed_out', 'lost'].includes(row.status)) return 'failed';
@@ -168,7 +172,7 @@ export async function readOpenClaw({ dir, since, until }) {
     if (!hasTable(state, 'task_runs') || !hasTable(state, 'cron_jobs')) throw new Error(`${stateFile} has no run history this version can read. Update OpenClaw and run this again.`);
     for (const row of state.db.prepare('select job_id, name, job_json from cron_jobs').all()) {
       const job = parse(row.job_json) ?? {};
-      jobs.set(row.job_id, { id: row.job_id, name: row.name, command: ['command', 'script'].includes(job.payload?.kind), shared: /^(main|session:|current)/.test(job.sessionTarget ?? ''), noDelivery: (job.delivery?.mode ?? 'none') === 'none' });
+      jobs.set(row.job_id, { id: row.job_id, name: row.name, command: ['command', 'script'].includes(job.payload?.kind), checked: Boolean(job.trigger?.script), shared: /^(main|session:|current)/.test(job.sessionTarget ?? ''), noDelivery: (job.delivery?.mode ?? 'none') === 'none' });
     }
     for (const agent of fs.existsSync(path.join(dir, 'agents')) ? fs.readdirSync(path.join(dir, 'agents')) : []) {
       const file = path.join(dir, 'agents', agent, 'agent', 'openclaw-agent.sqlite');
@@ -188,11 +192,14 @@ export async function readOpenClaw({ dir, since, until }) {
       const start = row.started_at ?? row.created_at;
       const end = row.ended_at ?? start;
       const ok = outcome !== 'failed';
+      const unsure = ['unknown', 'delivery unknown', 'unrecognized'].includes(outcome);
       const sent = detail.delivered === true || detail.delivery?.messageToolSentTo?.length > 0;
       if (job.deleted && detail.deliveryStatus && detail.deliveryStatus !== 'not-requested') job.noDelivery = false;
       const run = { program: 'OpenClaw', job: row.source_id, id: row.run_id ?? row.task_id, start, end, ok, failure: ok ? null : reasonOf(detail, row), calls: [], tools: null, text: null, missing: null,
-        delivered: detail.delivered === true ? true : ['unknown', 'delivery unknown'].includes(outcome) ? null : false, unknown: ['unknown', 'delivery unknown'].includes(outcome), ended: outcome !== 'unknown',
-        quiet: outcome === 'not started' || (!sent && (['empty', 'silent', 'heartbeat'].includes(detail.deliverySuppressionReason) || detail.result?.outcome === 'no_change')) };
+        delivered: outcome === 'unrecognized' ? null : detail.delivered === true ? true : unsure ? null : false, unknown: unsure, ended: !['unknown', 'unrecognized'].includes(outcome),
+        quiet: outcome === 'not started' || (outcome !== 'unrecognized' && !sent && (['empty', 'silent', 'heartbeat'].includes(detail.deliverySuppressionReason) || detail.result?.outcome === 'no_change')) };
+      if (outcome === 'unrecognized') run.state = RUN_STATES.includes(row.status) ? `detail "${detail.status}"` : `status "${row.status}"`;
+      if (detail.triggerFired !== undefined) job.checked = true;
       runs.push(run);
       if (detail.triggerFired === false) { run.tools = new Set(); continue; }
       if (job.command) { run.command = true; continue; }
@@ -209,13 +216,14 @@ export async function readOpenClaw({ dir, since, until }) {
         continue;
       }
       let seen = 0;
+      let compressed = false;
       for (const s of sessions) {
         let waiting = false;
         let read = 0;
         let unread = false;
         const from = run.calls.length;
         for (const { zstd, role, event: e } of readSession(s)) {
-          if (e === undefined) { if (role === 'assistant') unread = true; if (zstd) unreadable = true; continue; }
+          if (e === undefined) { if (role === 'assistant') unread = true; if (zstd) unreadable = compressed = true; continue; }
           if (!e || (s.windowed && (e.at < start - 1000 || e.at > end + 1000))) continue;
           for (const k of e.started ?? []) {
             if (sessions.some((x) => x.key === k)) continue;
@@ -251,8 +259,9 @@ export async function readOpenClaw({ dir, since, until }) {
         if (!run.calls.length && traceless) run.missing = NO_WORD;
         if (!run.calls.length && (run.failure === NO_SIGN_IN || BEFORE_MODEL.test(stopped))) run.missing = null;
       }
+      if (compressed && run.missing) run.missing = UNREADABLE;
       run.text ??= typeof detail.summary === 'string' ? detail.summary.trim() : null;
-      if (run.text !== null && QUIET.test(run.text) && !sent) run.quiet = true;
+      if (run.text !== null && QUIET.test(run.text) && !sent && !run.state) run.quiet = true;
     }
     if (running) notes.push(`${running} OpenClaw run(s) still going, not counted.`);
     if (skipped) notes.push(`${skipped} OpenClaw start(s) were skipped before a model ran, not counted as runs.`);
