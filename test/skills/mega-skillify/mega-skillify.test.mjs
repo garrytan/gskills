@@ -568,7 +568,7 @@ describe('mega-skillify — Grok Bot projection, opt-in isolation & @gskills/cor
     const st2 = readJson(fresh.paths.state);
     expect(st2.sets).toContain('research-workflows');
     expect(st2.skills['mega-skillify']).toBeDefined();
-    expect(Object.keys(st2.skills)).toHaveLength(116);
+    expect(Object.keys(st2.skills)).toHaveLength(117);
   });
 
   test('7. real @gskills/core discovery routes natural-language positives, avoids hijacking all 14 neighbors, and returns [] on casual nulls', async () => {
