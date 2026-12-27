@@ -1,0 +1,13 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human",
+  "updated_at": "2026-12-27",
+  "do_not_use_when": [
+    "See how full the current conversation is right now (use the agent program's own /context instead).",
+    "Judge the wording of instruction files, such as contradictions or text to compress (use GBrain's context-audit instead).",
+    "Find out what scheduled jobs cost in money (use cost-audit instead).",
+    "Get the current date, time zone or location (use context-now instead).",
+    "Ask for background on a topic, a person or a document."
+  ]
+}

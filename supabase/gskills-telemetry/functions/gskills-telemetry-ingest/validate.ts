@@ -81,6 +81,7 @@ export const LISTS: Record<string, string[]> = {
     "compendium-format",
     "content-atom-extractor",
     "context-now",
+    "context-usage",
     "contract-review",
     "conversation-archive",
     "cost-audit",

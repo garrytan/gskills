@@ -633,6 +633,9 @@
         "reason": null
       }
     },
+    "context-usage": {
+      "brain_mode": "none"
+    },
     "contract-review": {
       "brain_mode": "none"
     },

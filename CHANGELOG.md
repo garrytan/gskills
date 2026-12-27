@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New `context-usage` skill, on by default. Ask "What is filling up your context, and what of it do I never use?" and it reads the logs Claude Code, Codex and OpenClaw already keep. You get a table of what your agent reads before you type: each instruction file, skill list, connected server, memory and hook text, with its tokens, whether it was used in the last 30 days, and for the large ones what to do and what you would lose. It also names text that is sent twice, descriptions that were cut or left out, and files that aren't there any more. It changes nothing.
+
 - Skills copied from GBrain now have the text of GBrain 0.60.890.0. `conversation-archive` says exactly what is replaced before a chat is saved, and that names, phone numbers and street addresses are saved as written unless you ask otherwise. `voice-note-ingest` is described by what you'd say: you recorded yourself talking something through and want your exact words kept.
 
 - gskills now prints commands you can paste. With a second install for OpenClaw, the `updates` commands are short, with the path of that install's own `gskills`, and `gskills mine status` names that one too. `gskills updates` now suggests a `gskills sync` command; it used to name `install.mjs` without its folder.

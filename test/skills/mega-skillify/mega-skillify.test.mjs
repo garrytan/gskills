@@ -554,14 +554,14 @@ describe('mega-skillify — Grok Bot projection, opt-in isolation & @gskills/cor
     }
   });
 
-  test('6. fresh standalone install skips opt-in research-workflows (keeps 115 default standalone); gskills add research-workflows installs cleanly', () => {
+  test('6. fresh standalone install skips opt-in research-workflows (keeps 116 default standalone); gskills add research-workflows installs cleanly', () => {
     const fresh = machine('ms-opt-in-install');
     const inst = install(REPO, ['--yes', '--harness', 'codex'], fresh.env);
     expect(inst.status, inst.out).toBe(0);
     const st1 = readJson(fresh.paths.state);
     expect(st1.sets).not.toContain('research-workflows');
     expect(st1.skills['mega-skillify']).toBeUndefined();
-    expect(Object.keys(st1.skills)).toHaveLength(115);
+    expect(Object.keys(st1.skills)).toHaveLength(116);
 
     const added = gskills(['add', 'research-workflows', '--yes'], fresh.env);
     expect(added.status, added.out).toBe(0);
@@ -606,8 +606,8 @@ describe('mega-skillify — Grok Bot projection, opt-in isolation & @gskills/cor
     };
     await buildSkillIndex({ catalog: 'ms-standalone', harness: 'codex', dirs: [standaloneDir] }, { runtime });
     await buildSkillIndex({ catalog: 'ms-full', harness: 'codex', dirs: [fullDir] }, { runtime });
-    expect((await catalogStatus('ms-standalone', { runtime })).receipt.skill_count).toBe(140);
-    expect((await catalogStatus('ms-full', { runtime })).receipt.skill_count).toBe(185);
+    expect((await catalogStatus('ms-standalone', { runtime })).receipt.skill_count).toBe(141);
+    expect((await catalogStatus('ms-full', { runtime })).receipt.skill_count).toBe(186);
 
     const rows = fs
       .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')

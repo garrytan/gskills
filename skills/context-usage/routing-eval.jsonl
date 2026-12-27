@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/context-usage. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"what is filling up your context, and what of it do I never use?","expected_skill":"context-usage"}
+{"intent":"what do you read before I type anything?","expected_skill":"context-usage"}
+{"intent":"which of my skills do I never use","expected_skill":"context-usage"}
+{"intent":"why is your context so full when I have only said hello?","expected_skill":"context-usage"}
+{"intent":"how many tokens do my skills take on every request","expected_skill":"context-usage"}
+{"intent":"what can I remove from your context without missing it?","expected_skill":"context-usage"}
+{"intent":"what do my scheduled jobs cost?","expected_skill":"cost-audit"}
+{"intent":"give me some context on the French Revolution","expected_skill":null}

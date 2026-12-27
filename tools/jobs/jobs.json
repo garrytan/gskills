@@ -181,6 +181,13 @@
       "say": "What do my scheduled jobs cost, and which runs did nothing?",
       "skill": "cost-audit",
       "needs": "Node.js 22.15+ and the logs OpenClaw or Claude Code already keep on the machine that runs the jobs. No account, no key, nothing is sent anywhere."
+    },
+    {
+      "title": "See what fills your agent's context",
+      "mode": "standalone",
+      "say": "What is filling up your context, and what of it do I never use?",
+      "skill": "context-usage",
+      "needs": "Node.js 22.13+ and the logs Claude Code, Codex or OpenClaw already keep. No account, no key, nothing is sent anywhere."
     }
   ]
 }
