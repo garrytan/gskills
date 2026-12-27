@@ -100,7 +100,7 @@ These set descriptions apply to linked installations. Standalone installs select
 | [techmeme](../skills/techmeme/SKILL.md) | default | Read Techmeme's public front-page feed of top technology news and commentary: today's headlines, stories since a time, or headlines matching a topic, filtered to what the user... | no |
 | [tool-loop-breaker](../skills/tool-loop-breaker/SKILL.md) | default | Stop a retry loop. | every turn, level 1 (assist) and up |
 | [two-tier-extraction](../skills/two-tier-extraction/SKILL.md) | default | Tiered LLM extraction pattern for large corpus processing (email archives, document dumps, transcript libraries). | no |
-| [voice-note-ingest](../skills/voice-note-ingest/SKILL.md) | default | Ingest a voice note with exact-phrasing preservation (never paraphrased). | no |
+| [voice-note-ingest](../skills/voice-note-ingest/SKILL.md) | default | Ingest a voice note with exact-phrasing preservation (never paraphrased), for when the user recorded themself saying or talking through something and wants their exact words and... | no |
 | [web-archive](../skills/web-archive/SKILL.md) | default | Save a lasting copy of a web page before it changes or disappears: one self-contained HTML file with its styles and images inlined, a screenshot, and a receipt with the capture... | no |
 | [web-screenshot](../skills/web-screenshot/SKILL.md) | default | Capture a clean, readable headless-browser PNG screenshot of a live web URL (webpage, public dashboard, or online metrics page), grade legibility with a vision model, and retake... | no |
 | [webhook-transforms](../skills/webhook-transforms/SKILL.md) | default | Generic framework for converting external events (SMS, meetings, social mentions) into brain-ingestible signals. | no |

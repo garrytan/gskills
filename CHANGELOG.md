@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skills copied from GBrain now have the text of GBrain 0.60.890.0. `conversation-archive` says exactly what is replaced before a chat is saved, and that names, phone numbers and street addresses are saved as written unless you ask otherwise. `voice-note-ingest` is described by what you'd say: you recorded yourself talking something through and want your exact words kept.
+
 - gskills now prints commands you can paste. With a second install for OpenClaw, the `updates` commands are short, with the path of that install's own `gskills`, and `gskills mine status` names that one too. `gskills updates` now suggests a `gskills sync` command; it used to name `install.mjs` without its folder.
 
 - When you switched updates off with `GSKILLS_AUTO_UPDATE=off`, `GSKILLS_UPDATE_CHECK=off` or the `sync/disabled` file, gskills now says updates are off and what turns them on. It used to say they were paused.
