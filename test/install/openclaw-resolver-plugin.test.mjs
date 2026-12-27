@@ -568,6 +568,8 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
 
   test('a skills_read for a gskills skill that OpenClaw does not have leads to gskills_read; every other result stays as it is', async () => {
     const h = makeFakeOpenclawEnv('oc-skills-read');
+    h.gskillsHome = path.join(h.env.HOME, '.gskills');
+    h.env.GSKILLS_HOME = h.gskillsHome;
     const r = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], h.env);
     expect(r.status, r.out).toBe(0);
     const pluginDir = path.join(h.gskillsHome, 'plugins', 'openclaw', OPENCLAW_PLUGIN_ID);
@@ -611,13 +613,22 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
       const read = await handlers.executeGskillsRead({ id: 'qr-code' }, { agentId: 'main', sessionId: 's1' });
       expect(read.content[0].text).toContain('name: qr-code');
       expect(read.details.content).toBe(read.content[0].text);
-      expect(read.content[0].text).not.toContain('Skill folder:');
-
-      const own = await handlers.executeGskillsRead({ id: 'qr-code' }, { agentId: 'main', sessionId: 's2', oneShotCliRun: true });
+      const shown = (r) => r.content[0].text.split('\n')[0];
       const folder = path.join(h.gskillsHome, 'skills', 'qr-code');
-      expect(own.content[0].text.startsWith('Skill folder: ' + folder + '\n\n---')).toBe(true);
-      expect(own.details.content).toBe(own.content[0].text);
       expect(fs.existsSync(path.join(folder, 'SKILL.md'))).toBe(true);
+      expect(shown(read)).toBe('Skill folder: ~/.gskills/skills/qr-code');
+      expect(read.content[0].text).not.toContain(h.env.HOME);
+
+      const elsewhere = use({ env: { ...h.env, HOME: path.join(h.env.HOME, 'elsewhere') } });
+      try {
+        const other = await elsewhere.executeGskillsRead({ id: 'qr-code' }, { agentId: 'main', sessionId: 's2' });
+        expect(other.content[0].text).not.toContain('Skill folder:');
+        const own = await elsewhere.executeGskillsRead({ id: 'qr-code' }, { agentId: 'main', sessionId: 's3', oneShotCliRun: true });
+        expect(own.content[0].text.startsWith('Skill folder: ' + folder + '\n\n---')).toBe(true);
+        expect(own.details.content).toBe(own.content[0].text);
+      } finally {
+        await elsewhere.close();
+      }
 
       const turn = await handlers.beforePromptBuild({ prompt: 'Make a QR code for https://example.com' }, { agentId: 'main', sessionId: 's1', sessionKey: 'agent:main:main' });
       expect(turn.appendContext).toContain('gskills_read({id}). Not skills_read.');

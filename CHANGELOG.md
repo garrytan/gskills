@@ -12,7 +12,7 @@
 
 - On OpenClaw without GBrain, an agent that tries to open a gskills skill with OpenClaw's own `skills_read` is now told to use `gskills_read` and opens it. It used to hear that the skill isn't available, and could answer without it. The suggestion also says which of the two to use.
 
-- On OpenClaw, `gskills_read` now says in which folder the skill is installed, so an agent runs the skill's scripts without searching the disk. It says so only in your own sessions.
+- On OpenClaw, `gskills_read` now says in which folder the skill is installed, so an agent runs the skill's scripts without searching the disk.
 
 - On OpenClaw with a model that works in Code Mode, such as Claude Opus 5.6, `gskills_read` now hands over the skill's instructions. It used to report success without them, so the agent carried on without the skill.
 
