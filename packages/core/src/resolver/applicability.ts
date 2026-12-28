@@ -1315,7 +1315,7 @@ const SLUG_STATUS_VERB_RE = /^(?:[a-z]{2,}ing|been|finish|finished|wrap|wrapped|
 const NON_SLUG_PREFIX_RE = /^(?:high|low|real|self|cross|full|open|long|short|non|pre|post|sub|multi|read|well|half|one|two|three|first|second|third|best|top|all|end|front|back|side|in|out|up|down|off|on|auto|co|re)-/i;
 
 // "Are my scheduled jobs running?" asks for a check of jobs that run on their own, not how far the agent is.
-const STANDING_JOBS_RE = /\b(?:cron(?:tab|jobs?)?|automations|(?:scheduled|nightly|overnight|hourly|daily|weekly|monthly|recurring|automated)\s+(?:[a-z0-9_-]+\s+)?(?:jobs?|tasks?|runs?|scripts?|workflows?|agents?|stuff|things))\b/i;
+const STANDING_JOBS_RE = /^(?!.*\b(?:you|we)\b).*\b(?:cron\s?jobs?|crontab|automations|(?:scheduled|nightly|overnight|hourly|daily|weekly|monthly|recurring|automated)\s+(?:[a-z0-9_-]+\s+)?(?:jobs?|tasks?|runs?|scripts?|workflows?|agents?|stuff|things))\b(?!-)/i;
 
 function matchesOpenSubjectStatusInterrogative(
   norm: string,

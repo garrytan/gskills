@@ -2538,7 +2538,7 @@ test('a question about jobs that run on their own is not a question about the ag
   for (const question of ['Are my scheduled jobs really working?', 'did my nightly job run last night?', 'are my cron jobs still running?', 'have all my automations finished?', 'is the weekly backup script running?']) {
     assert.equal(classifyStandaloneAbstention(question), null, question);
   }
-  for (const question of ['is the build still running?', 'are the jobs finished yet?', 'did you run it already?', 'is my upload done?']) {
+  for (const question of ['is the build still running?', 'are the jobs finished yet?', 'did you run it already?', 'is my upload done?', 'did cron-doctor finish scanning the job logs?', 'did you run the nightly job already?']) {
     assert.equal(classifyStandaloneAbstention(question), 'standalone_status', question);
   }
 });
