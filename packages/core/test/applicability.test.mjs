@@ -2542,3 +2542,12 @@ test('a question about jobs that run on their own is not a question about the ag
     assert.equal(classifyStandaloneAbstention(question), 'standalone_status', question);
   }
 });
+
+test('an order about something it does not name brings up no skill, however skill descriptions are worded', () => {
+  for (const order of ['follow through on that item now', 'Follow up on that.', 'take care of that step now', 'please finish it']) {
+    assert.equal(classifyStandaloneAbstention(order), 'unscoped_imperative', order);
+  }
+  for (const order of ['follow up on that meeting', 'follow through on that item in the budget sheet', 'run that crontab audit now', 'finish the slide deck now']) {
+    assert.equal(classifyStandaloneAbstention(order), null, order);
+  }
+});

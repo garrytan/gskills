@@ -1353,6 +1353,8 @@ function matchesOpenSubjectStatusInterrogative(
 }
 
 const UNSCOPED_HIGH_IMPACT_IMPERATIVE_RE = /^(?:please\s+)?(?:force\s+push|share|publish|send|email|post|deploy|push|merge|delete|remove|drop|wipe|purge|overwrite|edit|modify|write|sign|approve|submit|upload|export|download|buy|purchase|order|pay|wire|charge|execute|run|flash|install|revoke|rotate|terminate|kill|destroy|reset|rebase|scrub|transfer)(?:\s+[a-z0-9._-]{2,24}){0,2}\s+(?:right\s+now|right\s+away|now|immediately|asap)[.!]*$/i;
+// The whole message is an order about something it does not name ("follow through on that item now"): no skill can be read from it.
+const UNNAMED_REFERENT_IMPERATIVE_RE = /^(?:please\s+)?(?:follow\s+(?:through|up)\s+(?:on|with)|carry\s+(?:on\s+with|out)|take\s+care\s+of|(?:go|move)\s+ahead\s+with|proceed\s+with|kick\s+off|(?:finish|wrap)(?:\s+(?:up|off))?|complete|continue|execute|do|run|start|trigger)\s+(?:it|(?:that|this)(?:\s+(?:(?:open|pending|paused|remaining|next|last)\s+)?(?:step|item|task|action|thing|one))?)(?:\s+(?:right\s+now|right\s+away|now|immediately|asap))?[.!]*$/i;
 const SCOPE_PREPOSITION_RE = /\b(?:to|from|in|into|on|for|at|with|of|using|under|against|about|by|as|via|across|between)\b/i;
 
 /**
@@ -1389,6 +1391,8 @@ export function classifyStandaloneAbstention(
       return 'unscoped_imperative';
     }
   }
+
+  if (UNNAMED_REFERENT_IMPERATIVE_RE.test(norm)) return 'unscoped_imperative';
 
   return null;
 }
