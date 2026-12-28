@@ -7,7 +7,7 @@ const NOT = /(?:\b(?:not|never|cannot|can't|nothing|nobody|unable|failed to|with
 
 // Values that must never be printed, and long quoted text, which can be somebody's message.
 const KEYS = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY[\s\S]*?(?:-----END [A-Z ]*-----|$)/g,
+  /-{5}BEGIN [A-Z ]*PRIVATE\sKEY[\s\S]*?(?:-{5}END [A-Z ]*-{5}|$)/g,
   /\b(?:gh[pousr]_|github_pat_|glpat-|sk-|sk_live_|rk_live_|pk_live_|xox[a-z]-|AKIA|ASIA|AIza|ya29\.|hf_|npm_|eyJ)[\w.-]{8,}/g,
   /\b(?:bearer|basic)\s+[\w.~+/=-]{8,}/gi,
   /((?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie)["']?\s*(?:[:=]|\bis\b)\s*)["']?[^\s"',;|)]{4,}/gi,

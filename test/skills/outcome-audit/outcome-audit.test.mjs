@@ -84,6 +84,7 @@ describe('what an agent said', () => {
   test('hides keys and long quoted text', () => {
     const key = ['ghp', '_', 'a'.repeat(30)].join('');
     expect(clean(`token=abcd1234efgh ${key} https://me:hunter22@example.com/?sig=zzzz9999`)).toBe('token=[hidden] [hidden] https://[hidden]example.com/?sig=[hidden]');
+    expect(clean(['-----BEGIN', 'PRIVATE', 'KEY-----\nabc\n-----END', 'PRIVATE', 'KEY-----'].join(' '))).toBe('[hidden]');
     expect(said(`Sent the mail "${'dear neighbour, the shed is yours from Monday on '.repeat(2)}"`)[0]).toBe('Sent the mail "…"');
   });
 });
