@@ -33,6 +33,7 @@
         "context-usage",
         "conversation-archive",
         "cost-audit",
+        "cron-doctor",
         "daily-task-manager",
         "daily-task-prep",
         "essay-review",
@@ -93,10 +94,9 @@
       ]
     },
     "scheduled-jobs": {
-      "description": "Designing verified event-driven or scheduled workflow automation skills plus planning, cheaper runs, run logs and health checks for recurring jobs.",
+      "description": "Designing verified event-driven or scheduled workflow automation skills plus planning, cheaper runs and run logs for recurring jobs.",
       "skills": [
         "automate-workflow",
-        "cron-doctor",
         "cron-feedback-loop",
         "cron-retrofit",
         "cron-script-first",

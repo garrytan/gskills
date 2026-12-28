@@ -107,14 +107,18 @@ function discoverHermesSkills(hermesPy, env, skillsDir) {
     'import tools.skills_tool as st',
     'target = os.path.realpath(os.environ["PROBE_SKILLS_DIR"])',
     'from agent.skill_utils import iter_skill_index_files',
-    'project_dirs, dirs_to_scan, _ = st._skill_search_dirs()',
+    'if hasattr(st, "skill_search_dirs"):',
+    '    dirs_to_scan = [d for _, d in st.skill_search_dirs()[0]]',
+    'else:',
+    '    dirs_to_scan = st._skill_search_dirs()[1]',
     'scanned_reals = {os.path.realpath(str(d)) for d in dirs_to_scan}',
     'assert target in scanned_reals, f"Target {target} not in Hermes search dirs: {scanned_reals}"',
     'target_names = set()',
     'for smd in iter_skill_index_files(pathlib.Path(target), "SKILL.md"):',
     '    fm, _ = st._parse_frontmatter(st._read_skill_text(smd)[:4000])',
     '    target_names.add(fm.get("name", smd.parent.name))',
-    'found = st._find_all_skills()',
+    'found = getattr(st, "find_all_skills", None) or st._find_all_skills',
+    'found = found()',
     'names = [item["name"] for item in found]',
     'from_gskills = sorted(set(names) & target_names)',
     'print(json.dumps({"total": len(names), "from_gskills_count": len(from_gskills), "from_gskills": sorted(set(from_gskills))}))',
@@ -622,7 +626,12 @@ async function main() {
     }
     process.stdout.write(JSON.stringify(receipt, null, 2) + '\n');
   } finally {
-    fs.rmSync(workRoot, { recursive: true, force: true });
+    // Newer Hermes leaves a gateway running for a moment, still writing into the sandbox.
+    try {
+      fs.rmSync(workRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    } catch (err) {
+      process.stderr.write('Left ' + workRoot + ' behind: ' + err.message + '\n');
+    }
   }
 }
 

@@ -13,6 +13,9 @@ on:
       - "test/bench/resolver-prod-regressions.test.ts"
       - "packages/core/src/resolver/**"
       - "lib/core/resolver.js"
+      - "skills/**"
+      - "sets.json"
+      - "brain-modes.json"
       - ".github/workflows/resolver-evals.yml"
   push:
     branches: [main]
@@ -21,6 +24,9 @@ on:
       - "test/bench/resolver-prod-regressions.test.ts"
       - "packages/core/src/resolver/**"
       - "lib/core/resolver.js"
+      - "skills/**"
+      - "sets.json"
+      - "brain-modes.json"
       - ".github/workflows/resolver-evals.yml"
   workflow_dispatch:
     inputs:

@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 (2026-12-27)
+
+- `cron-doctor` is now in the default set, so an install with GBrain has it too. Without GBrain you already had it.
+
+- An order about something it doesn't name, such as "follow through on that item now" with nothing before it, no longer brings up a skill. In 1.4.0 it suggested two unrelated ones; nothing ran. This fix and the one for scheduled jobs below come with `@gskills/core` 1.3.5. If GBrain makes the suggestions for you, they reach you with a later GBrain release.
 
 - `cron-doctor` now finds your scheduled jobs by itself. Ask "Are my scheduled jobs really working?" and you get one table for OpenClaw, crontab, systemd timers and, when you name a repository, GitHub Actions: which jobs work, which fail and since when, which stopped, and which say ok though their message never arrived, their result reads like an error or nothing came out. Each problem has one next step. When a scheduler keeps no result, the table says "not known". It changes nothing and prints no message text and no command arguments; `--no-names` also leaves out the names. Checking your own `jobs.json` works as before.
 

@@ -138,7 +138,6 @@ jobs:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,7 +163,7 @@ jobs:
             "$RUNNER_TEMP/uv-venv/bin/pip" install --quiet uv
             UV_BIN="$RUNNER_TEMP/uv-venv/bin/uv"
           fi
-          (cd "$HERMES_DIR" && "$UV_BIN" sync --locked --no-dev --python 3.12)
+          (cd "$HERMES_DIR" && "$UV_BIN" sync --locked --no-dev)
           bun install -g "github:garrytan/gbrain#$GBRAIN_COMMIT"
 
       - name: Run wire proof against Hermes Agent main

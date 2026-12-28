@@ -251,11 +251,11 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
   expect(setsJson.sets.find((s) => s.name === 'drafting-reference')).toMatchObject({ skills: 2, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'hardware')).toMatchObject({ skills: 22, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'research-workflows')).toMatchObject({ skills: 1, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
-  expect(setsJson.sets.find((s) => s.name === 'default')).toMatchObject({ skills: 59, selected: true, installed_skills: 22, available_after_link: 37, installed: true });
+  expect(setsJson.sets.find((s) => s.name === 'default')).toMatchObject({ skills: 60, selected: true, installed_skills: 23, available_after_link: 37, installed: true });
   expect(setsJson.sets.find((s) => s.name === 'comms')).toMatchObject({ skills: 2, selected: true, installed_skills: 0, available_after_link: 2, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'meetings')).toMatchObject({ skills: 1, selected: true, installed_skills: 0, available_after_link: 1, installed: false });
   const setsText = gskills(['sets'], env).stdout;
-  expect(setsText).toContain('22 installed / 59 in set, 37 after link-brain');
+  expect(setsText).toContain('23 installed / 60 in set, 37 after link-brain');
 
   // Standalone credential readiness in gskills status --json and gskills doctor (secret-free, no export VAR=... traps).
   const canarySecret = ['standalone', 'secret', 'exa', 'canary', '9a8b7c'].join('-');
