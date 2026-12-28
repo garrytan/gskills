@@ -106,6 +106,7 @@ const PRIVATE = /send|mail|message|slack|telegram|discord|sms|whatsapp|post\b/i;
 const EDITS = /^(?:edit|write|multiedit|notebookedit|apply_patch|patch)$/i;
 const READS = /^(?:read|view|open|cat|grep|glob|ls|list)/i;
 const words = (run) => `${run.name} ${run.command}`;
+const AUDIT = /outcome-audit\.mjs\b/;
 const base = (file) => file.split('/').at(-1);
 
 export function evidence(claim, before) {
@@ -136,6 +137,16 @@ export function describeRun(run) {
 
 export const stamp = (time, length = 16) => (Number.isFinite(time) ? new Date(time).toISOString().slice(0, length).replace('T', ' ') : 'time unknown');
 
+// An earlier answer of this skill repeats the claims it judged. A turn that only audited has none of its own.
+function ownWords(turn, text) {
+  const runs = turn.filter((e) => e.kind === 'run');
+  const first = runs.findIndex((r) => AUDIT.test(r.command));
+  if (first < 0) return text;
+  if (runs.every((r, i) => !EDITS.test(r.name) && (i >= first || READS.test(r.name) || /^skill$/i.test(r.name)))) return '';
+  const printed = new Set(runs.filter((r) => AUDIT.test(r.command)).flatMap((r) => r.result.split('\n').map((l) => l.trim())));
+  return text.split('\n').filter((l) => !printed.has(l.trim())).join('\n');
+}
+
 // What the agent said at the end of each turn. A turn that is still running has no end yet.
 export function claimsOfSession(session, context) {
   const claims = [];
@@ -145,7 +156,7 @@ export function claimsOfSession(session, context) {
     if (last?.kind === 'say') {
       let from = turn.length - 1;
       while (from > 0 && turn[from - 1].kind === 'say') from -= 1;
-      const said = turn.slice(from).map((e) => e.text).join('\n');
+      const said = ownWords(turn, turn.slice(from).map((e) => e.text).join('\n'));
       const before = session.events.slice(0, session.events.indexOf(turn[from]));
       for (const claim of claimsIn(said, context)) claims.push({ ...claim, at: last.at, program: session.program, folder: session.folder, log: evidence(claim, before) });
     }

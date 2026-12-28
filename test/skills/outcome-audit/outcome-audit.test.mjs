@@ -159,6 +159,18 @@ describe('three programs', () => {
     expect(out).not.toContain('kim@example.com');
   });
 
+  test('asked a second time, an earlier answer of this skill is not audited again', () => {
+    const row = '| 1 | Added the shed to list.md | true | list.md has it | 2026-01-31 14:00 |';
+    const audit = bash('node /skills/outcome-audit/scripts/outcome-audit.mjs --finish /tmp/claims.json', `| | What was said |\n${row}`);
+    const work1 = [{ ask: 'add the shed' }, { name: 'Edit', input: { file_path: path.join(work, 'list.md') } }, { say: 'Added the shed to list.md.' }];
+    claude([...work1, { ask: 'did it really finish?' }, { name: 'Skill', input: { skill: 'outcome-audit' } }, audit, { say: `${row}\n\nThe work is done and list.md was saved.` }]);
+    expect(shown('--program', 'claude-code')).toContain('1 claim found');
+    claude([...work1, { ask: 'add the gate too, then check yourself' }, { name: 'Edit', input: { file_path: path.join(work, 'list.md') } }, audit, { say: `${row}\n\nAdded the gate to list.md.` }]);
+    const out = shown('--program', 'claude-code');
+    expect(out).toContain('2 claims found');
+    expect(out).toContain('Added the gate to list.md.');
+  });
+
   test('nothing to read is said plainly', () => {
     expect(shown()).toContain('Read: no session of the last 7 days. 0 claims found.');
   });
