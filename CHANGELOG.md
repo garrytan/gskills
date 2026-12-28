@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New `outcome-audit` skill, on by default. Ask "Did my agent really finish what it said it finished?" and it goes through what your agent called done in Claude Code, Codex or OpenClaw, or in a report you name, and looks at each thing as it is now: the file, the commit, the pull request, the release, the web page. You get a table with what is true, false, only partly true or can't be checked, and what was looked at. For GitHub it also names checks that never ran on a commit that was called all green. Ask "Where did it go wrong?" and it finds the first step where the result and what was said about it came apart, and proposes one check that would have caught it. It only looks. It repeats no step from a log and changes nothing.
+
+- "Did my agent really finish what it said it finished?" now brings up a skill in OpenClaw and other agents that get suggestions. It was taken for a question about the agent's own progress.
+
 ## 1.5.0 (2026-12-27)
 
 - `cron-doctor` is now in the default set, so an install with GBrain has it too. Without GBrain you already had it.

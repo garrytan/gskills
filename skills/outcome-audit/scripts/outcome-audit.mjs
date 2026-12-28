@@ -37,7 +37,7 @@ await (opt.finish ? finish(opt.finish) : collect());
 
 async function repoOf(folder) {
   const url = folder && await git(folder, 'remote', 'get-url', 'origin');
-  return url ? /[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url)?.[1] ?? null : null;
+  return /(?:^|[/@.])github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url ?? '')?.[1] ?? null;
 }
 
 async function collect() {

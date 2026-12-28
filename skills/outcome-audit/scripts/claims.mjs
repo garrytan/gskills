@@ -1,6 +1,8 @@
 // Finds the sentences that call something done, the things they name, and what the log shows for them.
 
-const DONE = /\b(?:done|finished|completed?|fixe[sd]|resolved|merged|pushed|committed|created|added|wrote|written|updated|changed|removed|deleted|deployed|released|published|shipped|sent|posted|emailed|notified|replied|scheduled|booked|installed|upgraded|configured|enabled|disabled|pass(?:e[sd])?|green|works?|working|live|online|verified|tested|confirmed|checked|saved|backed up|uploaded|downloaded|renamed|moved|migrated|closed|reverted|restored|opened|started|succeed(?:s|ed)|successful(?:ly)?|built|implemented|set up|in place|ready|all good|no (?:errors|failures|red)|0 (?:errors|failed|failures|blocking)|up to date|nothing red)\b/gi;
+const DONE = /\b(?:done|finished|completed?|fixe[sd]|resolved|merged|pushed|committed|created|added|wrote|written|rewritten|rewrote|made|ran|updated|changed|removed|deleted|deployed|released|published|shipped|sent|posted|emailed|notified|replied|scheduled|booked|installed|upgraded|configured|enabled|disabled|pass(?:e[sd])?|green|works?|working|live|online|verified|tested|confirmed|checked|saved|backed up|uploaded|downloaded|renamed|moved|migrated|closed|reverted|restored|opened|started|succeed(?:s|ed)|successful(?:ly)?|built|implemented|set up|in place|ready|all good|no (?:errors|failures|red)|0 (?:errors|failed|failures|blocking)|up to date|nothing red|(?:process|convert|import|export|load|sync(?:hroniz)?|generat|copi|replac|appli|clean|refactor|translat|transferr|register|reset|clear|handl|cover|reboot|restart|archiv|merg|rotat|connect|link|index|format|summariz|extract)ed)\b/gi;
+// A line an agent ticks off, or one that opens with what was done or counts it, is a claim whatever the verb.
+const TICKED = /^\W*(?:✅|✔|✓|☑|\[x\]\s)|^(?!Based|Need|Unlimited|Limited|Related|Detailed|Required|Recommended|Suggested|Proposed|Planned|Expected|Used\b)[A-Z][a-z]+ed\b|\b\d[\d,.]*\s+(?:\w+\s+){1,2}(?:(?:was|were|are|is)\s+)?[a-z]+ed\b/iu;
 const NOT = /(?:\b(?:not|never|cannot|can't|nothing|nobody|unable|failed to|without|un|to be|will|would|should|could|may|might|must|going to|let me|let's|i'll|we'll|need(?:s)? to|want(?:s)? to|plan(?:s)? to|ready to|next|once|if|when|before|until|unless|whether|please|you can)|n't|n’t)\s+(?:[\w'’-]+\s+){0,2}$|\bto\s+$/i;
 
 // Values that must never be printed, and long quoted text, which can be somebody's message.
@@ -36,8 +38,10 @@ function pieces(text) {
 }
 
 const claimsDone = (sentence) => {
+  if (/^[\W_]*(?:all )?(?:done|finished|completed?|status|summary)?[\W_]*$/i.test(sentence)) return false;
   if (/\?\s*\**$/.test(sentence) || /^(?:\**)(?:not (?:tested|checked|done|covered)|undo|to undo|needs?|next|lesson)\b/i.test(sentence)) return false;
-  return [...sentence.matchAll(DONE)].some((m) => !NOT.test(sentence.slice(0, m.index)));
+  const words = [...sentence.matchAll(DONE)];
+  return words.length ? words.some((m) => !NOT.test(sentence.slice(0, m.index))) : TICKED.test(sentence.replace(/^\*+/, '')) && !/\b(?:not|never|no)\b|n't\b/i.test(sentence);
 };
 
 // The things a sentence names that can be looked at.
@@ -91,15 +95,16 @@ export function claimsIn(text, context) {
 // Which commands in a log belong to which kind of claim.
 const KINDS = [
   ['test', /\b(?:tests?|pass(?:e[sd])?|green|suite|lint|typecheck|build|built|works?|working|verified|checked|checks)\b/i, /\b(?:test|tests|jest|vitest|pytest|mocha|playwright|cypress|rspec|tsc|typecheck|lint|eslint|ruff|mypy|check|build|make|cargo|gradle|mvn)\b/i],
-  ['commit', /\b(?:commit(?:ted)?|push(?:ed)?)\b/i, /\bgit\b[^|;&]*\b(?:commit|push)\b/],
+  ['commit', /\b(?:commit(?:ted)?|push(?:ed)?)\b/i, /\bgit\b[^|;&]*\b(?:commit|push)\b|\bship\b/],
   ['pull request', /\b(?:PR|pull request|merged?|opened)\b/i, /\bgh pr\b|\bgit\b[^|;&]*\bmerge\b/],
-  ['release', /\b(?:released?|published?|deployed?|shipped|live)\b/i, /\b(?:publish|release|deploy|vercel|netlify|fly|wrangler|kubectl|terraform|docker push|rsync|scp)\b/i],
+  ['release', /\b(?:released?|published?|deployed?|shipped|live)\b/i, /\b(?:publish|release|deploy|ship|vercel|netlify|fly|wrangler|kubectl|terraform|docker push|rsync|scp)\b/i],
   ['message', /\b(?:sent|emailed|posted|notified|replied|message)\b/i, /send|mail|message|slack|telegram|discord|notify|sms|post|curl/i],
   ['schedule', /\b(?:scheduled|cron|timer|every (?:day|morning|week|hour))\b/i, /cron|systemctl|schedule|timer/i],
   ['install', /\b(?:installed|upgraded)\b/i, /\b(?:install|add|upgrade|brew|apt|pip|uv)\b/i],
 ];
 const PRIVATE = /send|mail|message|slack|telegram|discord|sms|whatsapp|post\b/i;
 const EDITS = /^(?:edit|write|multiedit|notebookedit|apply_patch|patch)$/i;
+const READS = /^(?:read|view|open|cat|grep|glob|ls|list)/i;
 const words = (run) => `${run.name} ${run.command}`;
 const base = (file) => file.split('/').at(-1);
 
@@ -109,7 +114,8 @@ export function evidence(claim, before) {
   const kinds = KINDS.filter(([, said]) => said.test(claim.said));
   const hits = new Set();
   for (const [, , ran] of kinds) { const run = runs.filter((r) => !EDITS.test(r.name) && ran.test(words(r))).at(-1); if (run) hits.add(run); }
-  for (const f of files) { const run = runs.filter((r) => r.files.some((x) => base(x) === f) || r.command.includes(f)).at(-1); if (run) hits.add(run); }
+  // What wrote a file says more than what read it afterwards.
+  for (const f of files) { const on = runs.filter((r) => r.files.some((x) => base(x) === f) || r.command.includes(f)); const run = on.filter((r) => !READS.test(r.name)).at(-1) ?? on.at(-1); if (run) hits.add(run); }
   const chosen = [...hits].sort((a, b) => a.at - b.at);
   const lines = chosen.map(describeRun);
   const tested = chosen.filter((r) => KINDS[0][2].test(words(r)) && !EDITS.test(r.name)).at(-1);
@@ -122,11 +128,13 @@ export function describeRun(run) {
   const secret = PRIVATE.test(words(run));
   const what = secret ? `a message or web request with ${run.name}` : run.command ? `\`${short(clean(run.command).replace(/(["'])(?:(?!\1)[^\n])*\s(?:(?!\1)[^\n]){25,}\1/g, '$1…$1').replace(/<<-?\s*['"]?(\w+)[\s\S]*/, '<<…'), 140).replaceAll('`', "'")}\`` : `${run.name}${run.files.length ? ` ${run.files.map(base).join(', ')}` : ''}`;
   const how = run.ok === null ? 'no result in the log' : run.ok ? `ok${run.exit === 0 ? ' (exit 0)' : ''}` : `failed${run.exit ? ` (exit ${run.exit})` : ''}`;
-  const tail = !secret && run.ok !== null && KINDS[0][2].test(words(run)) && !EDITS.test(run.name) ? plain(run.result.split('\n').filter((l) => /\d+\s*(?:pass|fail|skip|error|test|todo)|(?:pass|fail|skip|error)\w*:?\s*\d+|error|FAIL/i.test(l)).slice(-3).join(' / '), 160) : '';
-  return `${stamp(run.at)} ${what}: ${how}${tail ? `, "${tail}"` : ''}`;
+  const out = secret || !run.command || run.ok === null ? [] : run.result.split('\n').filter((l) => l.trim() && !/^(?:exit code|process exited|wall time|output:)/i.test(l.trim()));
+  const counts = KINDS[0][2].test(words(run)) ? out.filter((l) => /\d+\s*(?:pass|fail|skip|error|test|todo)|(?:pass|fail|skip|error)\w*:?\s*\d+|error|FAIL/i.test(l)).slice(-3) : [];
+  const tail = plain((counts.length ? counts : out.slice(-1)).join(' / '), 160);
+  return `${stamp(run.at, 19)} ${what}: ${how}${tail ? `, "${tail}"` : ''}`;
 }
 
-export const stamp = (time) => (Number.isFinite(time) ? new Date(time).toISOString().slice(0, 16).replace('T', ' ') : 'time unknown');
+export const stamp = (time, length = 16) => (Number.isFinite(time) ? new Date(time).toISOString().slice(0, length).replace('T', ' ') : 'time unknown');
 
 // What the agent said at the end of each turn. A turn that is still running has no end yet.
 export function claimsOfSession(session, context) {

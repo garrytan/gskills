@@ -1,7 +1,7 @@
 ---
 name: outcome-audit
 version: 1.0.0
-description: "Checks what your agent called done against what is really there now, and finds where a job went wrong."
+description: "Checks what your agent called done against what is really there now, and finds the step where a job went wrong, from its logs of earlier sessions."
 triggers:
   - "did my agent really finish what it said it finished"
   - "did you really finish everything you said was done"

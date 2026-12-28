@@ -167,7 +167,7 @@ const LOOK = {
     const places = value.startsWith('~/') ? [path.join(home, value.slice(2))] : path.isAbsolute(value) ? [value] : [claim.folder, ...folders].filter(Boolean).map((f) => path.resolve(f, value));
     for (const at of new Set(places)) {
       const st = fs.statSync(at, { throwIfNoEntry: false });
-      if (st) return { found: true, lines: [`${at.replace(home, '~')}: there, ${st.isDirectory() ? `a folder with ${fs.readdirSync(at).length} entries` : `${st.size} bytes${st.size ? '' : ' (EMPTY)'}`}, changed ${stamp(st.mtimeMs)}`] };
+      if (st) return { found: true, lines: [`${at.replace(home, '~')}: there, ${st.isDirectory() ? `a folder with ${fs.readdirSync(at).length} entries` : `${st.size} bytes${st.size ? countIn(at, st) : ' (EMPTY)'}`}, changed ${stamp(st.mtimeMs)}`] };
     }
     if (repo && !/^[~/]/.test(value)) {
       const clear = value.replace(/^\.\//, '');
@@ -187,7 +187,7 @@ const LOOK = {
     const branch = lines.find((l) => l.startsWith('# branch.head'))?.slice(14);
     const ahead = /\+(\d+) -(\d+)/.exec(lines.find((l) => l.startsWith('# branch.ab')) ?? '');
     const open = lines.filter((l) => l && !l.startsWith('#')).length;
-    const out = [`branch ${branch}: last commit ${await git(claim.folder, 'log', '-1', '--format=%h %cI')}, ${ahead ? (Number(ahead[1]) ? `${ahead[1]} commits NOT pushed` : 'everything committed is pushed') : 'NOT pushed: it has no branch on a server'}, ${open ? `${open} changed files not committed` : 'nothing left uncommitted'}`];
+    const out = [`branch ${branch}: last commit ${await git(claim.folder, 'log', '-1', '--format=%h %cI')}, ${ahead ? (Number(ahead[1]) ? `${ahead[1]} ${ahead[1] === '1' ? 'commit' : 'commits'} NOT pushed` : 'everything committed is pushed') : 'NOT pushed: it has no branch on a server'}, ${open ? `${open} changed files not committed` : 'nothing left uncommitted'}`];
     const repo = await repoOf(claim.folder);
     if (repo && branch && /\b(?:PR|pull request|merged)\b/i.test(claim.said)) {
       const pulls = await orNull(api(`repos/${repo}/pulls?state=all&head=${encodeURIComponent(`${repo.split('/')[0]}:${branch}`)}`));
@@ -196,6 +196,13 @@ const LOOK = {
     return { found: true, lines: out };
   },
 };
+// "All 12 rows came over" can be seen in the file itself.
+function countIn(file, { size }) {
+  if (size > 8 << 20 || !/\.(?:csv|tsv|jsonl|json)$/i.test(file)) return '';
+  const text = fs.readFileSync(file, 'utf8');
+  if (/\.json$/i.test(file)) { try { const x = JSON.parse(text); return Array.isArray(x) ? `, a list of ${x.length}` : `, ${Object.keys(x).length} top-level keys`; } catch { return ', NOT valid JSON'; } }
+  return `, ${text.split('\n').filter((l) => l.trim()).length} lines${/l$/i.test(file) ? '' : ' with the heading'}`;
+}
 const plainTitle = (text) => short(clean(text.split('\n')[0]).replace(/["|`]/g, "'"), 80);
 
 const done = new Map();

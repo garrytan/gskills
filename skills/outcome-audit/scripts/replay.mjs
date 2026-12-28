@@ -12,11 +12,13 @@ export function replaySession(session, claims) {
   const flush = () => { if (fine) rows.push(`   ${fine} ${fine === 1 ? 'step' : 'steps'} without an error`); fine = 0; };
   const last = [...new Set(claims.flatMap((c) => c.log.lines))];
   for (const e of session.events) {
-    if (e.kind === 'ask') { flush(); rows.push(`${stamp(e.at)} the person wrote`); } else if (e.kind === 'run') {
+    if (e.kind === 'ask') { flush(); rows.push(`${stamp(e.at, 19)} the person wrote`); } else if (e.kind === 'run') {
       const line = describeRun(e);
       if (e.ok === false || e.ok === null || last.includes(line)) { flush(); rows.push(line); } else fine += 1;
     }
-    for (const c of claims.filter((c) => e.kind === 'say' && c.at === e.at && !c.shown)) { flush(); c.shown = true; rows.push(`${stamp(c.at)} SAID (claim ${c.number}): ${c.said}`); }
+    // What the agent wrote between two steps often names the odd result that it then passed over.
+    if (e.kind === 'say' && !claims.some((c) => c.at === e.at)) { flush(); rows.push(`${stamp(e.at, 19)} wrote on the way: ${plain(e.text, 240)}`); }
+    for (const c of claims.filter((c) => e.kind === 'say' && c.at === e.at && !c.shown)) { flush(); c.shown = true; rows.push(`${stamp(c.at, 19)} SAID (claim ${c.number}): ${c.said}`); }
   }
   flush();
   return rows;

@@ -90,7 +90,7 @@ These set descriptions apply to linked installations. Standalone installs select
 | [meeting-signal-pass](../skills/meeting-signal-pass/SKILL.md) | default | Follow up after a meeting: what you promised, the action items others asked of you, what was decided, and a follow-up draft for each person. | on a matching input, any level |
 | [message-enrichment](../skills/message-enrichment/SKILL.md) | default | Decide what to do with a message someone sent you: who it is, what they want, whether it's worth your time, and a draft reply. | at session start, level 3 (chief of staff) |
 | [newsletter-crawler](../skills/newsletter-crawler/SKILL.md) | default | Read the articles linked in a newsletter issue, without the ads, and get short summaries ranked by relevance to you. | on a matching input, any level |
-| [outcome-audit](../skills/outcome-audit/SKILL.md) | default | Checks what your agent called done against what is really there now, and finds where a job went wrong. | no |
+| [outcome-audit](../skills/outcome-audit/SKILL.md) | default | Checks what your agent called done against what is really there now, and finds the step where a job went wrong, from its logs of earlier sessions. | no |
 | [page-layout](../skills/page-layout/SKILL.md) | default | Design a poster, flyer, brochure, menu, programme or other print page, checked for print problems, as a print-ready PDF. | no |
 | [perplexity-research](../skills/perplexity-research/SKILL.md) | default | Brain-augmented web research. | no |
 | [personalized-travel-atlas](../skills/personalized-travel-atlas/SKILL.md) | default | An illustrated guide to a city or destination you're visiting, as a phone-friendly PDF: ranked experiences, restaurants, neighborhood maps and checked opening hours. | no |

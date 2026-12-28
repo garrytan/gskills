@@ -494,7 +494,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Did my agent really finish what it said it finished?"
 
-- **Skill:** [outcome-audit](../skills/outcome-audit/SKILL.md), in the default set. Checks what your agent called done against what is really there now, and finds where a job went wrong.
+- **Skill:** [outcome-audit](../skills/outcome-audit/SKILL.md), in the default set. Checks what your agent called done against what is really there now, and finds the step where a job went wrong, from its logs of earlier sessions.
 - **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
 - **It needs:** Node.js 22.13+ and the logs Claude Code, Codex or OpenClaw already keep, or a report you name. For GitHub, the GitHub CLI signed in (gh auth login), or public repositories without it. It only looks, and sends nothing else.
 - **Saves to your brain:** no.
