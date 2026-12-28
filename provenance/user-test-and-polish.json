@@ -6,6 +6,8 @@
   "do_not_use_when": [
     "The user wants a finished picture scored, not a product used",
     "The only copy available is live and testing it would reach real people",
-    "The user wants unit tests or a security review"
+    "The user wants unit tests or a security review",
+    "audit this css file for visual polish",
+    "check the QA test results for this release"
   ]
 }

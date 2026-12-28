@@ -5,6 +5,8 @@
   "updated_at": "2026-12-28",
   "do_not_use_when": [
     "The user wants legal clearance or a trademark filing",
-    "The name is for a person, a file or a variable"
+    "The name is for a person, a file or a variable",
+    "suggest a clearer filename",
+    "suggest keyword ideas for a website"
   ]
 }

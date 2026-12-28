@@ -1,7 +1,7 @@
 ---
 name: web-artifact
 version: 1.0.0
-description: "Build one self-contained interactive web page, such as a calculator, planner, what-if tool or small dashboard, that loads nothing from other sites and has been used in a real browser at phone and computer size before anyone opens it."
+description: "Build a self-contained interactive calculator, planner, what-if tool or small dashboard as an HTML page that loads nothing from other sites and has been used in a real browser, on small and large screens, before anyone opens it."
 triggers:
   - "build a calculator I can play with"
   - "make an interactive page for this"
@@ -9,6 +9,10 @@ triggers:
   - "make a what-if page"
   - "build a one-page dashboard from these numbers"
   - "make a page where I can change the numbers"
+anti_triggers:
+  - "turn this document into a web page"
+  - "one file web page to open on my phone"
+  - "build a web app with sign-in"
 tools:
   - exec
   - read
@@ -28,7 +32,7 @@ from other sites, and a script has opened it, used it and checked an answer befo
 ## 1. Pick the right thing
 
 - One number or a short answer: say it in chat. One fixed chart: send a picture.
-- The user would change the inputs, compare cases or come back to it: a page, made here.
+- The user would change the inputs, compare cases or return to it: a page, made here.
 - A document to read: `make-html`. A choice the user has to make: `choice-page`.
 - Data saved for several people, sign-in or background jobs: that is an app with a server, not this.
 

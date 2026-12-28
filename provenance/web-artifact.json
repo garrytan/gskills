@@ -6,6 +6,9 @@
   "do_not_use_when": [
     "The user wants a document to read, a print layout or a fixed picture of a chart",
     "The page needs sign-in, a server, or data shared between people",
-    "The answer is one number that fits in chat"
+    "The answer is one number that fits in chat",
+    "turn this document into a web page",
+    "one file web page to open on my phone",
+    "build a web app with sign-in"
   ]
 }

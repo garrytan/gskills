@@ -9,6 +9,9 @@ triggers:
   - "test it on every screen size"
   - "polish this app until it's great"
   - "do black-box QA on this site"
+anti_triggers:
+  - "audit this css file for visual polish"
+  - "check the QA test results for this release"
 tools:
   - exec
   - read
@@ -44,7 +47,7 @@ servers as in step 7.
 ## 2. Learn the product before judging it
 
 - Who uses it, where they are when they do, and the five things they come to do.
-- Every screen, every way in (link, notification, search, back), and every state: first visit, empty, one item, too many,
+- Every screen, every way in (link, notification, search, return visit), and every state: first visit, empty, one item, too many,
   long names, wrong input, slow, offline, signed out, permission refused.
 - The clock and time zone it runs in, and the times that change what it shows, such as just after midnight.
 
@@ -55,8 +58,8 @@ role, never by file, and let one agent merge.
 
 1. **Newcomer** does the five jobs using only what is visible, and never reads the code first.
 2. **Picky designer** looks at every picture at full size against `references/design-bar.md`.
-3. **Breaker** tries wrong input, double taps, turning the phone while typing, going back in the middle, no network.
-4. **Fixer** finds the cause, repairs it and hands it back to whoever found it.
+3. **Breaker** tries wrong input, double taps, turning the phone while typing, leaving in the middle, no network.
+4. **Fixer** finds the cause, repairs it and returns it to whoever found it.
 
 Both scripts below need Node 20 or newer and Chrome or Chromium, and download nothing. In a container or as root, Chrome may
 need `--no-sandbox`. They are in this skill's folder (or `${GSKILLS_HOME:-$HOME/.gskills}/skills/user-test-and-polish`).

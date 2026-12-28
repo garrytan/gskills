@@ -1,13 +1,13 @@
 ---
 name: build-travel-taste-skill
 version: 1.0.0
-description: "Build a small private skill that knows what particular people enjoy on a trip, a couple, family, group or solo traveler, so later planning starts from their taste and gets better after each trip."
+description: "Build a small private skill that knows what particular people enjoy when they travel, whether a couple, family, group or solo traveler, so later planning starts from their taste and improves with use."
 triggers:
   - "build a skill that knows our travel taste"
   - "make a travel taste profile for us"
   - "learn what we like when we travel"
   - "make a skill for how we travel together"
-  - "remember what we like on trips"
+  - "remember our travel taste"
 tools:
   - read
   - write
@@ -68,7 +68,7 @@ Point the update step at a real source: votes and reviews in a trip app, a share
 ## 6. Test it before handing it over
 
 1. Put the folder where the owner's agent loads its private skills, never in a public repository. Start a new session, ask for a day plan for these people without naming the skill, and check that it loads. If you can't start one, give the owner that sentence to try, and say this part isn't checked yet.
-2. Choose a city that was not used as evidence. Plan one day with the skill and one without it, the second in a session or sub-agent that hasn't seen the taste file. If you can't, say the comparison isn't independent. The day with it should be clearly theirs, and every pick should trace to a line in the taste file. If the two days look alike, the lines are too general: go back to step 3.
+2. Choose a city that was not used as evidence. Plan one day with the skill and one without it, the second in a session or sub-agent that hasn't seen the taste file. If you can't, say the comparison isn't independent. The day with it should be clearly theirs, and every pick should trace to a line in the taste file. If the two days look alike, the lines are too general: return to step 3.
 3. Give it a trap: a famous place that one of them dislikes. The plan should leave it out or say who it's for.
 4. Read the plan as each traveler. Remove anything that would make them feel watched.
 5. Show the owner the taste file in plain words and ask only about the guesses that would change a plan.

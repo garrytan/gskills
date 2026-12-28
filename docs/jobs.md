@@ -515,7 +515,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Make me an interactive planner for our kitchen budget that I can use on my phone."
 
-- **Skill:** [web-artifact](../skills/web-artifact/SKILL.md), in the documents set. Build one self-contained interactive web page, such as a calculator, planner, what-if tool or small dashboard, that loads nothing from other sites and has been used in a real...
+- **Skill:** [web-artifact](../skills/web-artifact/SKILL.md), in the documents set. Build a self-contained interactive calculator, planner, what-if tool or small dashboard as an HTML page that loads nothing from other sites and has been used in a real browser, on...
 - **Works:** standalone (no GBrain needed; included in a default 123-skill standalone install).
 - **It needs:** What the page should help you decide or do, and the numbers or text for it. Needs Node.js; checking it in a browser needs Chrome or Chromium.
 - **Saves to your brain:** no.
@@ -533,7 +533,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Put these seven decisions on one page where I can pick an answer for each."
 
-- **Skill:** [choice-page](../skills/choice-page/SKILL.md), in the work-habits set. Put several real decisions, or one with trade-offs worth seeing side by side, on a single phone-friendly page the user taps through, then read their pasted answers back into the...
+- **Skill:** [choice-page](../skills/choice-page/SKILL.md), in the work-habits set. Put several real decisions, or one with trade-offs worth seeing side by side, on a single phone-friendly page the user taps through, then turn their pasted answers into work with...
 - **Works:** standalone (no GBrain needed; included in a default 123-skill standalone install).
 - **It needs:** The decisions, the options for each and what you recommend. Needs Node.js; checking the page needs Chrome or Chromium.
 - **Saves to your brain:** no.
@@ -569,7 +569,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Help me name my new note-taking app."
 
-- **Skill:** [product-naming](../skills/product-naming/SKILL.md), in the writing set. Suggest names for an app, product or open source project, and check each one against the App Store, Google Play, the web and GitHub, with trademark listings for the finalists,...
+- **Skill:** [product-naming](../skills/product-naming/SKILL.md), in the writing set. Suggest names for an app, product or open source project, and check each one against the app stores, the web and public repositories, with trademark listings for the finalists,...
 - **Works:** standalone (no GBrain needed; included in a default 123-skill standalone install).
 - **It needs:** What the product does, who it is for and names you already like or hate. It needs web search to see who already uses a name; it does not replace a trademark lawyer.
 - **Saves to your brain:** no.
@@ -605,7 +605,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Make me a travel skill that knows what kinds of places I like."
 
-- **Skill:** [build-travel-taste-skill](../skills/build-travel-taste-skill/SKILL.md), in the events set. Build a small private skill that knows what particular people enjoy on a trip, a couple, family, group or solo traveler, so later planning starts from their taste and gets better...
+- **Skill:** [build-travel-taste-skill](../skills/build-travel-taste-skill/SKILL.md), in the events set. Build a small private skill that knows what particular people enjoy when they travel, whether a couple, family, group or solo traveler, so later planning starts from their taste...
 - **Works:** standalone (no GBrain needed; included in a default 123-skill standalone install).
 - **It needs:** Places you loved and places you did not, with a reason for each if you have one. It stays on your machine.
 - **Saves to your brain:** no.

@@ -1,13 +1,16 @@
 ---
 name: product-naming
 version: 1.0.0
-description: "Suggest names for an app, product or open source project, and check each one against the App Store, Google Play, the web and GitHub, with trademark listings for the finalists, before recommending it, so a pick doesn't have to be taken back."
+description: "Suggest names for an app, product or open source project, and check each one against the app stores, the web and public repositories, with trademark listings for the finalists, before recommending it, so a pick doesn't have to be undone."
 triggers:
   - "what should we call this app"
   - "help me name this product"
   - "more name ideas for the project"
   - "is this product name taken"
   - "check if this name is free"
+anti_triggers:
+  - "suggest a clearer filename"
+  - "suggest keyword ideas for a website"
 tools:
   - exec
   - read
@@ -36,7 +39,7 @@ proactive: on-request
    - **Web:** search for `"NAME" CATEGORY app`. This finds web-only products the App Store search misses.
    - **Open source:** search GitHub as below, and look at the status of the account address, with the name as one word or with dashes. There,
      200 means taken and a 404
-     suggests the account name is free; GitHub can still hold it back. Without a login GitHub allows about ten searches a minute, so
+     suggests the account name is free; GitHub can still withhold it. Without a login GitHub allows about ten searches a minute, so
      wait when it answers 403 or 429. Check the package registry the project would publish to.
 
      ```bash

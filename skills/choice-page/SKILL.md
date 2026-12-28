@@ -1,7 +1,7 @@
 ---
 name: choice-page
 version: 1.0.0
-description: "Put several real decisions, or one with trade-offs worth seeing side by side, on a single phone-friendly page the user taps through, then read their pasted answers back into the work with every letter checked against what they saw."
+description: "Put several real decisions, or one with trade-offs worth seeing side by side, on a single phone-friendly page the user taps through, then turn their pasted answers into work with every letter checked against what they saw."
 triggers:
   - "make a page where I can tap my choices"
   - "give me choices I can tap"
@@ -39,7 +39,7 @@ page is one HTML file. It saves taps on their own device and sends nothing anywh
 |---|---|
 | `ask` | The choice as one plain question about what they get, not about files or systems. |
 | `why` | One or two sentences on why it's open. |
-| `label` | A few words that make sense alone, because they are what gets pasted back. |
+| `label` | A few words that make sense alone, because they are what the user pastes to you. |
 | `what` | What you will actually do if they pick it. |
 | `tradeoff` | The honest cost or risk, including for the option you recommend. |
 | `recommend`, `because` | One option letter, and why it suits them despite the tradeoff. A pick-several question may take a list, such as `["A", "C"]`. |
@@ -61,7 +61,7 @@ node <this skill's folder>/scripts/choice-page.mjs build SPEC.json --out FOLDER 
 
 (Or `${GSKILLS_HOME:-$HOME/.gskills}/skills/choice-page`.) It needs Node 20 or newer and Chrome or Chromium, and
 downloads nothing. In a container or as root, Chrome may need `--no-sandbox`. The command checks the spec, then uses the
-page at phone size: taps, a note, a reload, copying, and reading the answers back. Don't send a page that failed.
+page at phone size: taps, a note, a reload, copying, and reading the answers. Don't send a page that failed.
 
 1. Look at `full.png` and read it once as the user would, with no other context.
 2. Open the page for them, or put it on the private host they already use, and say in one or two sentences how many choices
