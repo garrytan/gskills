@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-27)
 
 - The descriptions of 38 default skills are less than half as long. Every request in Claude Code carries less text, and there is room to add skills of your own before Claude Code cuts off the description of one of ours. In OpenClaw, "why is your context so full before I say anything?" now gets the measured table from `context-usage`; a small model used to answer it without measuring.
 
