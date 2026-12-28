@@ -8,6 +8,7 @@ triggers:
   - "audit this spreadsheet for broken formulas"
   - "verify excel totals and tie-outs"
   - "check xlsx for hardcoded overrides and stale cache"
+  - "spreadsheet listing the parts"
 tools:
   - exec
   - read

@@ -1,7 +1,7 @@
 ---
 name: book-mirror-synthesis
 version: 1.0.0
-description: "After a book mirror: what the book, read against your own life, revealed. The patterns across chapters, each tied to a moment or quote from your notes."
+description: "After a book-mirror is done, get a synthesis of what the book revealed when read against your life: patterns that run across chapters, each tied to a specific moment, person or quote from your notes."
 triggers:
   - "book mirror synthesis"
   - "synthesize the book mirror"

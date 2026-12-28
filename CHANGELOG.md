@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The descriptions of 38 default skills are less than half as long. Every request in Claude Code carries less text, and there is room to add skills of your own before Claude Code drops the description of one of ours. In OpenClaw, "why is your context so full before I say anything?" now gets the measured table from `context-usage`; a small model used to answer it without measuring.
+- The descriptions of 38 default skills are less than half as long. Every request in Claude Code carries less text, and there is room to add skills of your own before Claude Code cuts off the description of one of ours. In OpenClaw, "why is your context so full before I say anything?" now gets the measured table from `context-usage`; a small model used to answer it without measuring.
 
 - New `context-usage` skill, on by default. Ask "What is filling up your context, and what of it do I never use?" and it reads the logs Claude Code, Codex and OpenClaw already keep. You get a table of what your agent reads before you type: each instruction file, skill list, connected server, memory and hook text, with its tokens, whether it was used in the last 30 days, and for the large ones what to do and what you would lose. It also names text that is sent twice, descriptions that were cut or left out, and files that aren't there any more. It changes nothing.
 

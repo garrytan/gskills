@@ -441,22 +441,22 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
         nonSaving: false,
       },
       'book-mirror-synthesis': {
-        raw4k: 'ed5d07ac54e1109d47e7caf715a82e871910cdb1df003dac520e7ef82c04d7e0',
+        raw4k: '9b3aba99cd9056dce7c3097f680252cb81bbccf7e41f694a5d0aeeac8cffa962',
         body4k: '5f363160f30b32f9a456a3a018f5b2a8930062e0a0d46efeb56d59b30bf8aed1',
         nonSaving: false,
       },
       'brain-enrichment-pipeline': {
-        raw4k: 'ca6d7d27c6f6b7aa5cd88d55754b55edc315d7ade86afab48fdb7786893dfbdb',
+        raw4k: '4d676e58d0003d31aa8aa18c12d9f06d7dba9d3a2654338c044842f4779a618e',
         body4k: '218a7af335f9b41aef738d40545097c381732587f3139395ddbbb0c0bcdf7443',
         nonSaving: false,
       },
       'brainstorm-lsd': {
-        raw4k: 'aa92af5a1b8fea5ea83bce656f167041f0210c5f5a6240b809632782ddb6159a',
+        raw4k: '30e7639e10ec95c38645cda22aff5043bfe140a6e5a27c11473791daeb3c5144',
         body4k: '8615fb3229f26c13963c0aea71c0242294b1511a5573338d7bdaf4003394c368',
         nonSaving: false,
       },
       'file-archive-ingestion': {
-        raw4k: 'cc125fdc9f6709147a68055dc2b5a970d0925bc679c3ae004bcef4cebe4d3787',
+        raw4k: '0e0a8d3bb54a3f0c84b0a24ae9841320c7d5942ee6e345d7cfbbfba2cb8440fb',
         body4k: '5b4b54a2ffcf641fc59b2c9abe231b3d7ac155dd2dec871916020684e22ff1d3',
         nonSaving: false,
       },
@@ -471,7 +471,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
         nonSaving: false,
       },
       'meeting-signal-pass': {
-        raw4k: '2b62c29c3ef86382b7eca996aa5b477b858809807119eaa8291535312663c237',
+        raw4k: '939671596d0d10c0c454e88cc74afba8a023396f0a6064c9724a0f921d7d8559',
         body4k: '6c99fa3cf1f5c73f133b6be82430743625337954b63eb5d9d264132749285aca',
         nonSaving: false,
       },
@@ -481,7 +481,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
         nonSaving: true,
       },
       'post-ingestion-enrichment': {
-        raw4k: '0d958c1aee44de280bbf49321f130427d167bcc3a7909fa18b8caa74c36a07d9',
+        raw4k: '8d6bb11de485b4b012df258eb7660be57458a6e56a172b993fbf503e5421f6f7',
         body4k: '52f26f2f6a89fecdb3e92894581b785bd6fd9446089b60ad89bc18651eca150e',
         nonSaving: false,
       },
@@ -491,7 +491,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
         nonSaving: false,
       },
       'task-hygiene': {
-        raw4k: '50c3b692aa4919f9a5c1153696701fa54af3fa1368c761ac2c6cbfd61315828d',
+        raw4k: '780b1dc1f84bd74dec014d96aa651d23be5e6124894c9793d906a7cf650fbe51',
         body4k: '4fa5bf7734f5dab1dbf701203d60ca9509b6e42f6be865dc6c31d22dc6679711',
         nonSaving: false,
       },
