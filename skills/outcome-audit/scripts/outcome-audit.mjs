@@ -25,8 +25,8 @@ const HELP = `What an agent said was done, against what is there now. It only re
   --claude-dir, --codex-dir, --openclaw-dir   other log folders`;
 
 const KIND = { pull: 'pull request', commit: 'commit', release: 'release', run: 'workflow run', page: 'web page', package: 'package', file: 'file', work: 'repository' };
-const VERDICTS = { true: 'true', false: '**false**', partly: '**only partly**', unknown: "can't be checked" };
-const ORDER = ['false', 'partly', 'unknown', 'true'];
+const VERDICTS = { true: 'true', false: '**false**', half: '**only partly**', unknown: "can't be checked" };
+const ORDER = ['false', 'half', 'unknown', 'true'];
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const cell = (text) => text.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
 const fail = (text) => { console.error(text); process.exit(2); };
@@ -115,7 +115,7 @@ async function collect() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'outcome-audit-'));
   const file = path.join(dir, 'claims.json');
   fs.writeFileSync(file, JSON.stringify({ source, notes, claims: claims.map((c) => ({ number: c.number, said: c.said, looks: c.looks.map((l) => ({ kind: KIND[l.type], at: l.at, found: l.found })) })) }), { mode: 0o600 });
-  console.log(`\nNow judge every claim, 1 to ${claims.length}: true, false, partly or unknown. A log line is no proof. Then print the table with your verdicts:`);
+  console.log(`\nNow judge every claim, 1 to ${claims.length}: true, false, half or unknown. A log line is no proof. Then print the table with your verdicts:`);
   console.log(`node ${process.argv[1]} --finish ${file}${opt['no-names'] ? ' --no-names' : ''} <<'END'\n1 | true | what was looked at and what it shows\n2 | false | ...\nEND`);
 }
 
@@ -126,9 +126,9 @@ function finish(file) {
   const problems = [];
   for (const line of fs.readFileSync(0, 'utf8').split('\n')) {
     if (!line.trim()) continue;
-    const m = /^\s*(\d+)\s*\|\s*\**(true|false|partly|only partly|unknown|can't be checked)\**\s*\|\s*(.*?)\s*\|?\s*$/i.exec(line);
+    const m = /^\s*(\d+)\s*\|\s*\**(true|false|half|half true|partly|only partly|unknown|can't be checked)\**\s*\|\s*(.*?)\s*\|?\s*$/i.exec(line);
     if (!m || !saved.claims[m[1] - 1]) { problems.push(`not understood: ${line.slice(0, 80)}`); continue; }
-    verdicts.set(Number(m[1]), { verdict: { 'only partly': 'partly', "can't be checked": 'unknown' }[m[2].toLowerCase()] ?? m[2].toLowerCase(), saw: plain(m[3], 300) });
+    verdicts.set(Number(m[1]), { verdict: { 'half true': 'half', partly: 'half', 'only partly': 'half', "can't be checked": 'unknown' }[m[2].toLowerCase()] ?? m[2].toLowerCase(), saw: plain(m[3], 300) });
   }
   for (const c of saved.claims) {
     const v = verdicts.get(c.number);
@@ -139,7 +139,7 @@ function finish(file) {
   if (problems.length) fail(`Nothing printed yet. Send all verdicts again:\n- ${problems.join('\n- ')}`);
   const rows = saved.claims.map((c) => ({ ...c, ...verdicts.get(c.number) })).sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict) || a.number - b.number);
   const count = (v) => rows.filter((r) => r.verdict === v).length;
-  const rest = [[count('false'), (n) => `${n} ${n === 1 ? 'is' : 'are'} false`], [count('partly'), (n) => `${n} ${n === 1 ? 'is' : 'are'} only partly true`], [count('unknown'), (n) => `${n} can't be checked`]].filter(([n]) => n).map(([n, say]) => say(n));
+  const rest = [[count('false'), (n) => `${n} ${n === 1 ? 'is' : 'are'} false`], [count('half'), (n) => `${n} ${n === 1 ? 'is' : 'are'} only partly true`], [count('unknown'), (n) => `${n} can't be checked`]].filter(([n]) => n).map(([n, say]) => say(n));
   console.log(`**${rest.length ? `${count('true')} of ${many(rows.length, 'claim')} ${count('true') === 1 ? 'is' : 'are'} true right now. ${rest.join(', ')}.` : rows.length === 1 ? 'The one claim is true right now.' : `All ${rows.length} claims are true right now.`}**\n`);
   console.log('| | What was said | True now? | What was looked at | When (UTC) |\n|---|---|---|---|---|');
   const now = Date.now();
