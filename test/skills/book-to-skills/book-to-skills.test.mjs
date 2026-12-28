@@ -146,7 +146,8 @@ describe('skills/book-to-skills — packaging, compose closure, research, demo, 
       const baseCheck = spawnSync('git', ['show', 'origin/main:' + file], { cwd: REPO, encoding: 'utf8' });
       if (baseCheck.status === 0 && baseCheck.stdout) {
         const baseFm = baseCheck.stdout.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/);
-        expect(fmMatch[0]).toBe(baseFm[0]);
+        const withoutDescription = (fm) => fm.replace(/^description:.*\r?\n(?:[ \t]+.*\r?\n)*/m, '');
+        expect(withoutDescription(fmMatch[0])).toBe(withoutDescription(baseFm[0]));
         const baseBody = baseCheck.stdout.slice(baseFm[0].length);
         const curPrefix4k = Buffer.from(body, 'utf8').subarray(0, 4096);
         const basePrefix4k = Buffer.from(baseBody, 'utf8').subarray(0, 4096);

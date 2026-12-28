@@ -1,7 +1,7 @@
 ---
 name: meeting-feedback-loop
 version: 1.0.0
-description: "Grade calendar meetings from GBrain transcripts and notes: check async eligibility, speaker share, and decisions per call, then produce a rollup of which meetings to cut or shorten."
+description: "Find out which of your calendar meetings were worth it, and which to cut, shorten or handle without a call."
 triggers:
   - "was that meeting worth it"
   - "audit calendar meeting ROI"

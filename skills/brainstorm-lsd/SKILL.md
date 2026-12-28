@@ -1,10 +1,7 @@
 ---
 name: brainstorm-lsd
 version: 1.1.0
-description: |
-  Bisociation brainstorm: collide two or three saved concepts with the user's
-  own experience, kill mashups, book reports and hand-waves with five tests, and
-  keep the few survivors with their mechanism.
+description: "Find new ideas by colliding two or three of your saved concepts with your own experience."
 triggers:
   - "brainstorm lsd"
   - "cross-pollinate"

@@ -1,12 +1,7 @@
 ---
 name: citation-gate
 version: 1.0.0
-description: |
-  Citation registry for research write-ups: record each source URL the moment
-  a search or fetch returns it, cite with short placeholders like
-  {{cite:pricing-page}}, and render footnotes at the end. Refuses to finish
-  while a placeholder is unresolved or a URL appears that was never recorded
-  from a source, so citations are never typed from memory.
+description: "Research write-ups where every citation is real: record each source URL as soon as you find it, use short labels in the draft, and get the footnotes at the end."
 triggers:
   - "citation gate"
   - "citation registry"

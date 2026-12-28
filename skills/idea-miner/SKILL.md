@@ -1,10 +1,7 @@
 ---
 name: idea-miner
 version: 1.0.0
-description: |
-  Mine the last 48 hours of meetings and journal entries for buildable
-  opportunities (skills, scripts, agents, workflows), checked against what
-  already exists and tracked run to run on a dated page.
+description: "Find buildable ideas (skills, scripts, agents, workflows) in the last 48 hours of your meetings and journal entries."
 triggers:
   - "idea miner"
   - "what could I build"

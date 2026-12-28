@@ -3,70 +3,70 @@
   "about": "What tools/cases/cut.mjs treats as script material in each Phase 1 skill with scripts: the lines (or one sentence of a line) whose only content is how to run a script or what its output means. text-only removes them, tools-only adds them to the core text. A contract line is never removed, so none is listed here. kept_references lists every line text-only keeps that still names a removed script, its flags or its output, and why it stays. Line numbers are for the SKILL.md whose sha256 is given; the cut refuses any other.",
   "skills": {
     "task-hygiene": {
-      "skill_md_sha256": "170ddaa48d39bdcf1a0bedadc93e6d632f40408476390a39c3ea5b702260c247",
+      "skill_md_sha256": "e578bcfb344c887e6a76f4dc2773a86ae1acefcbe7c8e3d48fc050c9ad9b2173",
       "material": [
         {
-          "lines": "59-62",
+          "lines": "54-57",
           "why": "the code block that runs scripts/audit.mjs"
         },
         {
-          "lines": "145",
+          "lines": "140",
           "why": "added script flags bullet under Hardening notes"
         },
         {
-          "line": 151,
+          "line": 146,
           "text": "`scripts/audit.mjs` resolves the bound `gbrain` launcher via `lib/gbrain-bin.mjs` and exits `4` with caller-safe stderr on auth, network, or `requires_local_engine` refusals; ",
           "why": "the script-runner clause in Remote-ready steps (keeping the remote MCP clause for text-only)"
         }
       ],
       "kept_references": [
         {
-          "line": 64,
-          "why": "contract line 53 to 58: what audit.mjs prints, starting \"It prints\""
+          "line": 59,
+          "why": "contract line 48 to 53: what audit.mjs prints, starting \"It prints\""
         },
         {
-          "line": 146,
+          "line": 141,
           "why": "contract line under Hardening notes mentioning script flags/outputs"
         }
       ]
     },
     "atom-keep-delete": {
-      "skill_md_sha256": "923210f3b2976f1c492d94b4f0dc32eebb7686b277e3e530eca2237039732b3b",
+      "skill_md_sha256": "0bcfd916ace12254dec3f31789173efe8e609051aac8f6f636293abd5285ab45",
       "material": [
         {
-          "lines": "95",
+          "lines": "89",
           "why": "the scorer's input: \"Write one JSON array for the batch:\""
         },
         {
-          "lines": "97-107",
+          "lines": "91-101",
           "why": "the code block holding an example of the scorer's input"
         },
         {
-          "lines": "109-112",
+          "lines": "103-106",
           "why": "the code block that runs scripts/score.mjs"
         },
         {
-          "lines": "179",
+          "lines": "173",
           "why": "added script flags bullet under Hardening notes"
         }
       ],
       "kept_references": [
         {
-          "line": 93,
+          "line": 87,
           "why": "heading \"4. Run the scorer\"; every heading is kept"
         },
         {
-          "line": 136,
-          "why": "contract line 124 to 139: \"The plan lists each atom ...\" describes the scorer's output"
+          "line": 130,
+          "why": "contract line 118 to 133: \"The plan lists each atom ...\" describes the scorer's output"
         },
         {
-          "line": 157,
-          "why": "contract line 152 to 160: \"the scorer already keeps them apart\""
+          "line": 151,
+          "why": "contract line 146 to 154: \"the scorer already keeps them apart\""
         }
       ]
     },
     "catch-up": {
-      "skill_md_sha256": "45075a91fe35a1fbac98e81217730fbf801243d4aaf701f6a5b254914d7a4695",
+      "skill_md_sha256": "0d62c2bb13713962c8e4155f2c56c542d72ab15adf7f4570a4469e17147a6570",
       "material": [
         {
           "lines": "54-57",
@@ -146,92 +146,92 @@
       ]
     },
     "content-atom-extractor": {
-      "skill_md_sha256": "58bae9379d161fbecc73d72eda44729b979eed3b46c9e3357898633fd1388762",
+      "skill_md_sha256": "99933c717b97d9f2815e8ccecca7218cf7ee40784702fa58d09091ab9aae4885",
       "material": [
         {
-          "lines": "100",
+          "lines": "92",
           "why": "numbered step 6, \"Validate the staging folder:\", which only introduces the script"
         },
         {
-          "lines": "102-104",
+          "lines": "94-96",
           "why": "the code block that runs scripts/validate-atoms.mjs"
         },
         {
-          "lines": "106-111",
+          "lines": "98-103",
           "why": "what validate-atoms.mjs fails and warns on, ending \"Fix and re-run.\""
         },
         {
-          "lines": "228",
+          "lines": "220",
           "why": "added script flags bullet under Hardening notes"
         }
       ],
       "kept_references": [
         {
-          "line": 125,
-          "why": "numbered step 7 and contract line 113 to 129: \"store each passing file\" means each file the script passed"
+          "line": 117,
+          "why": "numbered step 7 and contract line 105 to 121: \"store each passing file\" means each file the script passed"
         }
       ]
     },
     "file-archive-ingestion": {
-      "skill_md_sha256": "c7c0e588b29174a6aaf3da70f5d36924f0f4a5e151f2d78392dfab9fff0d9a4c",
+      "skill_md_sha256": "787bdf73b19f28f7aa0441d25247f10fa63a3d2f49d8281eab1690f08dfed94c",
       "material": [
         {
-          "line": 63,
+          "line": 59,
           "text": "Point the crawler at a folder on disk (for a cloud account, use its desktop sync folder or an export the user downloaded). ",
           "why": "the sentence that says where to point scripts/crawl.mjs"
         },
         {
-          "lines": "65-67",
+          "lines": "61-63",
           "why": "the code block that runs scripts/crawl.mjs"
         },
         {
-          "lines": "173",
+          "lines": "169",
           "why": "added script flags bullet under Hardening notes"
         },
         {
-          "line": 178,
+          "line": 174,
           "text": "Local archive crawling (`scripts/crawl.mjs`) and ",
           "why": "the crawler clause in Remote-ready steps (keeping the remote MCP page-filing guidance for text-only)"
         }
       ],
       "kept_references": [
         {
-          "line": 69,
+          "line": 65,
           "why": "contract line 69: what crawl.mjs writes, starting \"It writes\", with its flags --max-mb and --max-depth"
         }
       ]
     },
     "brain-librarian": {
-      "skill_md_sha256": "cca6a4f66941432dc2d9045888e66c05f1b54c4171ebb91b4caa15c326203f76",
+      "skill_md_sha256": "59c4d60cd9e4a5901a512ef3086cf9d49432fe8a9c1cd5f2ea7e3e308bc59f48",
       "material": [
         {
-          "lines": "30-35",
+          "lines": "27-32",
           "why": "the code block that runs scripts/librarian.mjs"
         },
         {
-          "lines": "76",
+          "lines": "73",
           "why": "added script flags bullet under Hardening notes"
         }
       ],
       "kept_references": [
         {
-          "line": 28,
+          "line": 25,
           "why": "heading \"Run it\"; every heading is kept"
         },
         {
-          "line": 37,
+          "line": 34,
           "why": "contract line 37: the script's flags and exit codes, starting \"It reads\""
         },
         {
-          "line": 41,
+          "line": 38,
           "why": "contract line 41: \"With --fix it commits exactly those Markdown files\""
         },
         {
-          "line": 42,
+          "line": 39,
           "why": "numbered check 2 describes the sync the agent can run itself and names --fix in passing"
         },
         {
-          "line": 43,
+          "line": 40,
           "why": "numbered check 3 names --taxonomy in passing"
         }
       ]

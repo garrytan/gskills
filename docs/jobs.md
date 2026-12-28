@@ -106,7 +106,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Turn ~/Books/example-handbook.epub into verified atoms, or run the zero-cost book-to-skills demo first."
 
-- **Skill:** [book-to-skills](../skills/book-to-skills/SKILL.md), in the default set. Convert local EPUB and PDF books into verified technical knowledge atoms with chapter-offset provenance and opt-in personal skills.
+- **Skill:** [book-to-skills](../skills/book-to-skills/SKILL.md), in the default set. Convert an EPUB or PDF book into checked notes with their chapter as the source and, if you like, a personal skill.
 - **Works:** standalone (no GBrain needed; included in a default 116-skill standalone install).
 - **It needs:** A DRM-free EPUB, PDF, Markdown, or text book on this machine (plus optional poppler and tesseract for scanned-PDF OCR; run gskills doctor to check). Works standalone across Claude Code, Codex, Hermes, Grok Build, Muse Code, and OpenClaw (--openclaw-workspace), or links to GBrain automatically when present; Stage-4 skill distillation is opt-in and installs locally via gskills mine add --local-only.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
@@ -121,7 +121,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Run brainstorm LSD on the hidden assumptions in how small teams price."
 
-- **Skill:** [brainstorm-lsd](../skills/brainstorm-lsd/SKILL.md), in the default set. Bisociation brainstorm: collide two or three saved concepts with the user's own experience, kill mashups, book reports and hand-waves with five tests, and keep the few survivors...
+- **Skill:** [brainstorm-lsd](../skills/brainstorm-lsd/SKILL.md), in the default set. Find new ideas by colliding two or three of your saved concepts with your own experience.
 - **Works:** requires a linked [GBrain](install.md#install) (not installed by a standalone install until you configure GBrain and run `gskills link-brain`).
 - **It needs:** Concept pages under concepts/ and your own reflections or project retrospectives in your brain. Running gbrain lsd or gbrain brainstorm is a paid model call, so the skill asks for a --max-usd cap first; in GBrain 0.60.794.0+ it automatically excludes retired underscore atom folders and runs cleanly in cold-start mode even before you build a calibration profile.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
@@ -154,7 +154,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "What did I miss?"
 
-- **Skill:** [catch-up](../skills/catch-up/SKILL.md), in the default set. Build the 'since you were last here' catch-up brief at session start: who is waiting on the user across inbox and open loops, calendar today and tomorrow, due promises, and brain...
+- **Skill:** [catch-up](../skills/catch-up/SKILL.md), in the default set. What you missed since you were last here: who is waiting on you, today's and tomorrow's calendar, promises due and brain changes.
 - **Works:** requires a linked [GBrain](install.md#install) (not installed by a standalone install until you configure GBrain and run `gskills link-brain`).
 - **It needs:** Your mail and calendar in your brain. [Connect your mail and calendar](mail-and-calendar.md) shows how, and how to keep imported mail out of GBrain's extraction before the first sync.
 - **Saves to your brain:** only after you say yes to a sync or to full meeting prep ([why](#before-your-first-save)).
@@ -171,7 +171,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Someone I don't know sent me this. Is it worth my time?"
 
-- **Skill:** [message-enrichment](../skills/message-enrichment/SKILL.md), in the default set. Triage a message someone sent the user: who it is (from what the user's own brain already holds), what they actually want, whether it is worth the user's time, and the recommended...
+- **Skill:** [message-enrichment](../skills/message-enrichment/SKILL.md), in the default set. Decide what to do with a message someone sent you: who it is, what they want, whether it's worth your time, and a draft reply.
 - **Works:** requires a linked [GBrain](install.md#install) (not installed by a standalone install until you configure GBrain and run `gskills link-brain`).
 - **It needs:** The message, pasted in after your question. People and companies already in your brain make the answer better.
 - **Saves to your brain:** no.
@@ -188,7 +188,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Follow up on this morning's planning meeting."
 
-- **Skill:** [meeting-signal-pass](../skills/meeting-signal-pass/SKILL.md), in the default set. Follow up on a meeting while it is fresh.
+- **Skill:** [meeting-signal-pass](../skills/meeting-signal-pass/SKILL.md), in the default set. Follow up after a meeting: what you promised, the action items others asked of you, what was decided, and a follow-up draft for each person.
 - **Works:** requires a linked [GBrain](install.md#install) (not installed by a standalone install until you configure GBrain and run `gskills link-brain`).
 - **It needs:** The meeting's page in your brain, for example one saved from your recorder's transcript.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
@@ -205,7 +205,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Here's this week's issue of Example Weekly. Pull out what matters to me."
 
-- **Skill:** [newsletter-crawler](../skills/newsletter-crawler/SKILL.md), in the default set. Crawl a received newsletter issue (.eml, HTML email, or web roundup URL), extract its linked articles while skipping opt-out, social, sponsor, and tracking links, read each linked...
+- **Skill:** [newsletter-crawler](../skills/newsletter-crawler/SKILL.md), in the default set. Read the articles linked in a newsletter issue, without the ads, and get short summaries ranked by relevance to you.
 - **Works:** standalone (no GBrain needed; included in a default 116-skill standalone install).
 - **It needs:** The newsletter: a forwarded email (an .eml file), its HTML or the link to its web version.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
@@ -274,7 +274,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Save a copy of this page before it changes: https://example.com/pricing"
 
-- **Skill:** [web-archive](../skills/web-archive/SKILL.md), in the default set. Save a lasting copy of a web page before it changes or disappears: one self-contained HTML file with its styles and images inlined, a screenshot, and a receipt with the capture...
+- **Skill:** [web-archive](../skills/web-archive/SKILL.md), in the default set. Save a lasting copy of a web page before it changes or disappears: one self-contained HTML file, a screenshot, and proof of when it was saved.
 - **Works:** standalone (no GBrain needed; included in a default 116-skill standalone install).
 - **It needs:** The page's address, monolith, and Chrome, Chromium or Edge on this machine.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
@@ -289,7 +289,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Build a personalized illustrated travel guide for our four days in Lisbon with verified hours, menus, maps, and a phone-friendly PDF."
 
-- **Skill:** [personalized-travel-atlas](../skills/personalized-travel-atlas/SKILL.md), in the default set. Build personalized illustrated city and destination handbooks with date-ranked experience cards, verified visitor research, neighborhood maps, menu and admission checks, and...
+- **Skill:** [personalized-travel-atlas](../skills/personalized-travel-atlas/SKILL.md), in the default set. An illustrated guide to a city or destination you're visiting, as a phone-friendly PDF: ranked experiences, restaurants, neighborhood maps and checked opening hours.
 - **Works:** standalone (no GBrain needed; included in a default 116-skill standalone install).
 - **It needs:** Your destination, dates or fluid trip window, party size, interests, mobility or dietary constraints, and any confirmed bookings or vetoes. Works standalone (reading and writing private files locally) or enriches and saves trip pages when linked to GBrain; PDF rendering and phone-hitbox checks use local Chrome, Poppler, and optional qpdf if installed.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
@@ -430,7 +430,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Keep a written method for this task so I can do it again later."
 
-- **Skill:** [task-keeper](../skills/task-keeper/SKILL.md), in the default set. Keep how a task was done and the files it made.
+- **Skill:** [task-keeper](../skills/task-keeper/SKILL.md), in the default set. Keep how a task was done and the files it made, find how an earlier one was done to repeat it, and clear old task files once their copies are checked.
 - **Works:** standalone (no GBrain needed; included in a default 116-skill standalone install).
 - **It needs:** Node.js 20.11+. Copies stay on this computer unless TASK_KEEPER_COPIES names a folder on another disk. Deletion is off until you turn it on.
 - **Saves to your brain:** no.
@@ -463,7 +463,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "What do my scheduled jobs cost, and which runs did nothing?"
 
-- **Skill:** [cost-audit](../skills/cost-audit/SKILL.md), in the default set. What do my agents' scheduled jobs cost, and which runs did nothing?
+- **Skill:** [cost-audit](../skills/cost-audit/SKILL.md), in the default set. What your agents' scheduled jobs (cron, automations, /loop, claude -p) cost in dollars, which runs did nothing, and what to change.
 - **Works:** standalone (no GBrain needed; included in a default 116-skill standalone install).
 - **It needs:** Node.js 22.15+ and the logs OpenClaw or Claude Code already keep on the machine that runs the jobs. No account, no key, nothing is sent anywhere.
 - **Saves to your brain:** no.
@@ -478,7 +478,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "What is filling up your context, and what of it do I never use?"
 
-- **Skill:** [context-usage](../skills/context-usage/SKILL.md), in the default set. What is filling or taking up your context before I type, and which unused skills, servers and files can go?
+- **Skill:** [context-usage](../skills/context-usage/SKILL.md), in the default set. Measured token counts of what fills up your context before I type, and which unused skills, servers and files can go.
 - **Works:** standalone (no GBrain needed; included in a default 116-skill standalone install).
 - **It needs:** Node.js 22.13+ and the logs Claude Code, Codex or OpenClaw already keep. No account, no key, nothing is sent anywhere.
 - **Saves to your brain:** no.

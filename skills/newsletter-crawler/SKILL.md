@@ -1,7 +1,7 @@
 ---
 name: newsletter-crawler
 version: 1.0.0
-description: "Crawl a received newsletter issue (.eml, HTML email, or web roundup URL), extract its linked articles while skipping opt-out, social, sponsor, and tracking links, read each linked piece, and save concise brain summaries ranked by relevance to the user."
+description: "Read the articles linked in a newsletter issue, without the ads, and get short summaries ranked by relevance to you."
 triggers:
   - "crawl this newsletter email"
   - "extract linked articles from a newsletter email"

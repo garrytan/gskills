@@ -1,12 +1,7 @@
 ---
 name: firecrawl
 version: 1.0.0
-description: |
-  Turn web pages into clean Markdown with the Firecrawl API: scrape one URL
-  (including pages that need JavaScript to render), search the web and get each
-  result's full text, map or crawl a site section, or pull structured fields
-  from pages with a schema. Use it when a plain fetch returns an empty shell or
-  messy HTML.
+description: "Get web pages as clean Markdown, also when a plain fetch returns an empty page: one page, a whole site, the full text of search results, or structured fields pulled from pages."
 triggers:
   - "firecrawl"
   - "scrape this page to markdown"

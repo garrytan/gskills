@@ -1,7 +1,7 @@
 ---
 name: quote-card
 version: 1.0.0
-description: "Make a clean, shareable image of an exact quote: a sentence from a ruling, a report, a post, a book or a talk, set in real type with the words that matter highlighted, and the speaker and source printed on the card. The text is the user's exact quote, never redrawn by an image model, so it cannot drift by a word."
+description: "Make a clean, shareable image of an exact quote from a book, post, report or talk, set in real type so no word can change, with the key words highlighted and the speaker and source on it."
 triggers:
   - "quote card"
   - "make a quote card"

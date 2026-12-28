@@ -1,7 +1,7 @@
 ---
 name: cost-audit
 version: 1.0.0
-description: "What do my agents' scheduled jobs cost, and which runs did nothing? For any question about the money that cron jobs, automations, /loop or claude -p runs take. Reads the logs the agent programs already keep and prints one table: dollars per job with failed and quiet runs included, dollars per useful result, the largest cause of the cost, and one suggestion. Changes nothing, sends nothing."
+description: "What your agents' scheduled jobs (cron, automations, /loop, claude -p) cost in dollars, which runs did nothing, and what to change."
 triggers:
   - "what do my scheduled jobs cost"
   - "how much do my cron jobs cost"

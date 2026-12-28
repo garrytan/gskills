@@ -1,10 +1,7 @@
 ---
 name: brain-enrichment-pipeline
 version: 1.0.0
-description: |
-  Hot capture, cold enrich: append a one-line backlog entry after a lookup
-  returns something useful, then process the backlog in a batch into page
-  updates and mark entries done.
+description: "Log a useful lookup now and add it to the right brain pages later, in one batch. Also for working through that backlog."
 triggers:
   - "enrichment backlog"
   - "brain enrichment pipeline"

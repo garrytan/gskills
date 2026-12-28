@@ -1,11 +1,7 @@
 ---
 name: file-archive-ingestion
 version: 1.0.0
-description: |
-  Turn a personal file archive (a synced cloud-storage folder, an old hard
-  drive, a PST or mbox mail export, a social-site data export) into organised
-  pages, through a resumable crawl, triage, text extraction and classification
-  pipeline.
+description: "Turn an old hard drive, a cloud-storage folder, a mail export or a social-site export into organized brain pages."
 triggers:
   - "old hard drive"
   - "dropbox archive"

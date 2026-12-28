@@ -1,10 +1,7 @@
 ---
 name: brain-plan
 version: 1.0.0
-description: |
-  Write a feature spec in nine fixed sections (summary, problem, prior art,
-  design, phases, tests, rollout, open questions, references) that a coding
-  agent can paste in as a pull request brief.
+description: "Write a feature spec or implementation plan that Claude Code or Codex can build from."
 triggers:
   - "brain plan"
   - "pasteable plan"

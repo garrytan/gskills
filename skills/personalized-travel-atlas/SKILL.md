@@ -1,7 +1,7 @@
 ---
 name: personalized-travel-atlas
 version: 1.4.1
-description: "Build personalized illustrated city and destination handbooks with date-ranked experience cards, verified visitor research, neighborhood maps, menu and admission checks, and phone-friendly PDF navigation."
+description: "An illustrated guide to a city or destination you're visiting, as a phone-friendly PDF: ranked experiences, restaurants, neighborhood maps and checked opening hours."
 triggers:
   - "personalized travel atlas"
   - "build an illustrated city guide for our trip"

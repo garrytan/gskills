@@ -1,10 +1,7 @@
 ---
 name: brain-image-embed
 version: 1.0.0
-description: |
-  Image standard for pages: host a copy you control, embed inline with
-  descriptive alt text, keep a full-size link, and lint for bare image links,
-  weak alt text, expiring links and broken images.
+description: "Put images and screenshots on a page so they show inline and keep working, and fix broken images or weak alt text."
 triggers:
   - "embed the screenshot"
   - "inline images"

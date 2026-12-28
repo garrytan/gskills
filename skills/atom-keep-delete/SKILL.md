@@ -1,13 +1,7 @@
 ---
 name: atom-keep-delete
 version: 1.0.0
-description: |
-  Decide which content atoms (the note-card quotes, stories and insights in the
-  brain) are worth keeping, which should be merged into a stronger atom, which
-  need a rewrite, and which should go. Scores each atom on six weighted axes
-  with anchors, applies substance gates so good wording cannot rescue an empty
-  idea, folds near-duplicates into one canonical atom with their sources kept
-  as facets, and proposes deletions for the user to approve.
+description: "Go through the content atoms in your brain (saved quotes, stories and insights) and decide which to keep, merge, rewrite or delete."
 triggers:
   - "audit my atoms"
   - "cull my atoms"

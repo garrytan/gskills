@@ -1,7 +1,7 @@
 ---
 name: task-keeper
 version: 1.0.0
-description: "Keep how a task was done and the files it made. Starts a work folder with a METHOD.md (what came out, why, from what, how to do it again), copies the folder and checks every copy, clears old task files only after that, and finds the method of an earlier task so a familiar job is repeated instead of redone."
+description: "Keep how a task was done and the files it made, find how an earlier one was done to repeat it, and clear old task files once their copies are checked."
 triggers:
   - "keep a record of how this task was done"
   - "write down how to do this task again"

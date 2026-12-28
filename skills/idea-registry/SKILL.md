@@ -1,7 +1,7 @@
 ---
 name: idea-registry
 version: 1.0.0
-description: "Maintain an IDEA_REGISTRY.md per project: numbered, dated, sourced feature ideas moving from idea to specced, in progress, shipped or rejected, reconciled against releases."
+description: "Keep a project's numbered list of feature ideas and see which are planned, in progress, shipped or rejected, checked against its releases."
 triggers:
   - "idea registry"
   - "idea_registry"

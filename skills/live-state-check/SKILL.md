@@ -1,12 +1,7 @@
 ---
 name: live-state-check
 version: 1.0.0
-description: |
-  Before you tell the user to act on something that came from a snapshot (a
-  digest, a summary, a monitor's report, a note, an earlier turn), check the
-  live source to see whether it is still open: the thread, the inbox, the
-  calendar, the pull request. Say how old the information is, drop what has
-  already been handled, and never repeat an ask you have not re-checked.
+description: "Before telling the user to act on a digest, summary, report or older note, check the live source to see whether it's still open."
 triggers:
   - "is this still open"
   - "has anyone already handled this"

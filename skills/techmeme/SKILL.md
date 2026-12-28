@@ -1,11 +1,7 @@
 ---
 name: techmeme
 version: 1.0.0
-description: |
-  Read Techmeme's public front-page feed of top technology news and commentary:
-  today's headlines, stories since a time, or headlines matching a topic,
-  filtered to what the user cares about. Use it for a quick tech news check or
-  as one source in a morning briefing.
+description: "Today's top technology news and headlines from Techmeme, all of them or on one topic."
 triggers:
   - "techmeme"
   - "what's on techmeme"

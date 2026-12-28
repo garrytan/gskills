@@ -1,12 +1,7 @@
 ---
 name: exa
 version: 1.0.0
-description: |
-  Search the web by meaning with Exa: find a study, paper, essay, article or
-  piece of documentation from a description of its idea when you don't know
-  its title, find writing that makes the same argument as a page you already
-  have, or fetch the clean text of known URLs. Checks your brain first and
-  saves what it finds back with the source link.
+description: "Search the web by meaning: find a study, paper, essay, article or piece of documentation when you know the idea but not the title, find writing that makes the same argument as a page, or fetch the clean text of known URLs."
 triggers:
   - "exa search"
   - "search with exa"

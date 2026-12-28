@@ -1,12 +1,7 @@
 ---
 name: meeting-signal-pass
 version: 1.0.0
-description: |
-  Follow up on a meeting while it is fresh. After a meeting page lands in the
-  brain, pulls out what the user promised, what others asked of them, what was
-  decided and what is still open, adds the missing action items to the page,
-  and drafts one follow-up per person for the user to send. Also keeps the
-  user's own new ideas from the conversation.
+description: "Follow up after a meeting: what you promised, the action items others asked of you, what was decided, and a follow-up draft for each person."
 triggers:
   - "follow up on that meeting"
   - "draft the follow-ups from my call"

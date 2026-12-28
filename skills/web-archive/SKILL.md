@@ -1,11 +1,7 @@
 ---
 name: web-archive
 version: 1.0.0
-description: |
-  Save a lasting copy of a web page before it changes or disappears: one
-  self-contained HTML file with its styles and images inlined, a screenshot,
-  and a receipt with the capture time and a SHA-256 hash so you can later show
-  the copy was not edited. Works on one URL, a list, or a file of URLs.
+description: "Save a lasting copy of a web page before it changes or disappears: one self-contained HTML file, a screenshot, and proof of when it was saved."
 triggers:
   - "archive this page"
   - "save a copy of this page"

@@ -1,14 +1,7 @@
 ---
 name: page-layout
 version: 1.0.0
-description: |
-  Design a print page from HTML, such as a poster, flyer, cover, spread,
-  programme, menu, timetable or one-page report, and check it for the faults a
-  reader or a printer would hit before handing it over: text that overflows or
-  collides, type too small or too close to the trim, missing glyphs, stretched
-  or low-resolution pictures, pages that don't match the paper. It builds each
-  page on a grid, renders it with your own Chrome to a print-ready PDF, page
-  images and a contact sheet, and checks that the given copy is printed exactly.
+description: "Design a poster, flyer, brochure, menu, programme or other print page, checked for print problems, as a print-ready PDF."
 triggers:
   - "design a poster"
   - "print layout"

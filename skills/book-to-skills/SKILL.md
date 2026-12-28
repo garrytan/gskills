@@ -1,7 +1,7 @@
 ---
 name: book-to-skills
 version: 1.0.0
-description: Convert local EPUB and PDF books into verified technical knowledge atoms with chapter-offset provenance and opt-in personal skills.
+description: "Convert an EPUB or PDF book into checked notes with their chapter as the source and, if you like, a personal skill."
 triggers:
   - "convert this epub book into a personal skill"
   - "distill this nonfiction book into verified atoms"

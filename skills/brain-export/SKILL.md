@@ -1,7 +1,7 @@
 ---
 name: brain-export
 version: 1.0.0
-description: "Export a folder or selection of GBrain Markdown notes as a zip bundle preserving vault folder structure, running a privacy check before sharing with a collaborator; read-only."
+description: "Get a folder or selection of your brain notes as a zip to share or open in another editor, with a privacy check first."
 triggers:
   - "zip my brain notes"
   - "zip archive of my notes under"

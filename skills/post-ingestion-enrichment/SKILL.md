@@ -1,10 +1,7 @@
 ---
 name: post-ingestion-enrichment
 version: 1.0.0
-description: |
-  Batch pass over newly saved articles: one model read per article, then
-  concept-page references and timeline lines added in code. New concepts are
-  flagged for review, never created.
+description: "Link newly saved articles to the concept pages in your brain, many at once."
 triggers:
   - "post-ingestion enrichment"
   - "link new articles to my concepts"

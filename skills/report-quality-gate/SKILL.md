@@ -1,12 +1,7 @@
 ---
 name: report-quality-gate
 version: 1.0.0
-description: |
-  Check every link in a report, brief or digest before it goes out: can the
-  reader click it and land on the exact thing (the post, the article, the
-  filing, the video), not a homepage, a profile, a channel or a search page?
-  Blocks placeholder, broken and indirect links, warns on items that mention
-  a source with no link, and says how to fix each one.
+description: "Before a report, brief or digest goes out, check that every link opens the exact post, article or video, not a homepage or a dead page."
 triggers:
   - "check the links in this report"
   - "link quality check"

@@ -1,7 +1,7 @@
 ---
 name: context-usage
 version: 1.0.0
-description: "What is filling or taking up your context before I type, and which unused skills, servers and files can go? One table for Claude Code, Codex and OpenClaw from their own logs: each instruction file, skill, server, memory and hook with its tokens, use in 30 days, and what to do. Changes nothing."
+description: "Measured token counts of what fills up your context before I type, and which unused skills, servers and files can go."
 triggers:
   - "what is filling up your context"
   - "what fills up my context"
@@ -11,6 +11,8 @@ triggers:
   - "how many tokens do my skills take"
   - "what can I remove from your context"
   - "how big is your system prompt"
+  - "what is eating up your context window"
+  - "what gets loaded at the start of a chat"
 tools:
   - exec
   - read

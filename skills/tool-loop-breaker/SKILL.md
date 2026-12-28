@@ -1,12 +1,7 @@
 ---
 name: tool-loop-breaker
 version: 1.0.0
-description: |
-  Stop a retry loop. When the same tool call fails the same way twice in a
-  row, stop calling it, print the exact argument the tool received, compare it
-  with what you meant to send, and change how you build the call. Never retry
-  an unchanged call, never apologise and resend, and never tell the user a
-  root cause no command has proven.
+description: "When the same tool call or command fails the same way twice in a row: stop retrying, see what was really sent, and change it."
 triggers:
   - "same error twice in a row"
   - "stop retrying the same command"

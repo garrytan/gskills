@@ -1,15 +1,7 @@
 ---
 name: content-atom-extractor
 version: 1.0.0
-description: |
-  Mine a full text the user provides (an article, essay, book chapter,
-  newsletter, talk transcript, thread) for content atoms: the stories, quotes,
-  insights, frameworks and stand-out numbers worth keeping on a note card.
-  Stages validated cards locally first with verbatim source quotes, lessons,
-  links to people, companies and concepts, 0-100 scores and (for non-private
-  atoms only) four draft angles (post, thread opener, essay hook, video cold
-  open); asks once before saving to GBrain, refuses teasers or paywall stubs
-  without writing files, never posts drafts, and excludes credentials or secrets.
+description: "Pull the best stories, quotes, insights and numbers out of an article, essay, book chapter, talk transcript or thread, and keep them as note cards."
 triggers:
   - "extract atoms"
   - "atomize this"

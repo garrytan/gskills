@@ -1,12 +1,7 @@
 ---
 name: message-enrichment
 version: 1.0.0
-description: |
-  Triage a message someone sent the user: who it is (from what the user's own
-  brain already holds), what they actually want, whether it is worth the
-  user's time, and the recommended move (reply, delegate, schedule, decline
-  or let it go) with a reply drafted. Works on the people waiting in the
-  user's inbox and on any message the user pastes; drafts and never sends.
+description: "Decide what to do with a message someone sent you: who it is, what they want, whether it's worth your time, and a draft reply. Also for everyone waiting in your inbox."
 triggers:
   - "triage this email"
   - "should I reply to this"

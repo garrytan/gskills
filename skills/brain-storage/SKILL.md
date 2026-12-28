@@ -1,10 +1,7 @@
 ---
 name: brain-storage
 version: 1.0.0
-description: |
-  Choose the storage tier for a file (git, database-only, or an S3-compatible
-  bucket fetched on demand) and upload, fetch, link and cache-evict through one
-  script.
+description: "Decide where a large file should live (git, database or a cloud bucket), and upload, fetch or link it."
 triggers:
   - "storage tier"
   - "s3 bucket"

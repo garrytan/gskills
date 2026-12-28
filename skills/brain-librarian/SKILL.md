@@ -1,10 +1,7 @@
 ---
 name: brain-librarian
 version: 1.0.0
-description: |
-  Integrity check for the GBrain repository and index: uncommitted note files,
-  committed pages missing from the index, and pages that outgrew their folder,
-  title or file name. Repairs the first two; proposes refiles for approval.
+description: "Check your brain for uncommitted notes, pages missing from the index and pages with the wrong folder or title, and get them fixed."
 triggers:
   - "brain librarian"
   - "uncommitted notes"

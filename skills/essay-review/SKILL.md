@@ -1,14 +1,7 @@
 ---
 name: essay-review
 version: 3.0.0
-description: |
-  Review an essay, article or long post before it is published, with two
-  models from different labs reading it independently for factual errors,
-  weak arguments, lines a hostile reader would quote out of context, missing
-  context and unclear prose. The findings come back as one numbered list with
-  a recommended fix each; the writer answers by number, unmentioned items get
-  the recommendation, and the fixes go in one pass that keeps the writer's
-  voice.
+description: "Have an essay, article or long post reviewed before you publish it: factual errors, weak arguments, lines critics would quote, and a fix for each."
 triggers:
   - "essay review"
   - "review my essay before I publish"

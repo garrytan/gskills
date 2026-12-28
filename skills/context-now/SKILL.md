@@ -1,7 +1,7 @@
 ---
 name: context-now
 version: 1.0.0
-description: "Read the machine clock and GBrain calendar pages before stating the user's current local time, date, countdown, or upcoming call; never compute a clock offset or countdown from memory."
+description: "Check the real clock and your calendar before stating the current time or date, your next call or the countdown to it."
 triggers:
   - "check my current local time and calendar"
   - "how long until my next meeting"

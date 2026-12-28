@@ -1,12 +1,7 @@
 ---
 name: task-hygiene
 version: 1.0.0
-description: |
-  Keep the user's task list true. Checks every task on the ops/tasks page
-  against what the brain, calendar and mail show (done with evidence, stale,
-  overtaken by events) and finds promises the user made that never reached the
-  list, then proposes one diff and applies it on the user's word. Never deletes
-  a task.
+description: "Clean up your task list: what's done, stale or overtaken by events, and which promises never made it onto the list."
 triggers:
   - "task hygiene"
   - "clean up my task list"
