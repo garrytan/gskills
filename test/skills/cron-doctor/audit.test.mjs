@@ -1,11 +1,12 @@
 // cron-doctor's own search for scheduled jobs, on made-up jobs and with made-up programs instead of crontab, systemctl and gh.
+import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { REPO, run, tempDir } from '../../install/helpers.mjs';
-import { audit, render } from '../../../skills/cron-doctor/scripts/audit.mjs';
+import { audit, judge, render } from '../../../skills/cron-doctor/scripts/audit.mjs';
 import { readRuns } from '../../../skills/cron-doctor/scripts/doctor.mjs';
 import { schedulesIn } from '../../../skills/cron-doctor/scripts/github.mjs';
 import { parseCrontab, readCrontabs } from '../../../skills/cron-doctor/scripts/local.mjs';
@@ -49,8 +50,8 @@ function openclaw(jobs) {
   jobs.forEach(({ name, enabled = true, schedule = { kind: 'every', everyMs: HOUR }, payload, delivery = { mode: 'none' }, state = {}, runs = [], owner = null, job = {} }, at) => {
     const id = `id-of-${name}`;
     db.prepare('insert into cron_jobs values (?,?,?,?,?,?)').run(id, owner, name, enabled ? 1 : 0, JSON.stringify({ createdAtMs: now - 30 * DAY, schedule, payload: payload ?? { kind: 'command', argv: ['sh', '-lc', `do-${name} --key=PRIVATE-ARGUMENT`] }, delivery, ...job }), JSON.stringify({ nextRunAtMs: now + 30 * MIN, ...state }));
-    runs.forEach((detail, index) => {
-      const start = now - (runs.length - index) * HOUR;
+    runs.forEach(({ ago, ...detail }, index) => {
+      const start = now - (ago ?? (runs.length - index) * HOUR);
       db.prepare('insert into task_runs values (?,?,?,?,?,?,?,?,?)').run(`${at}-${index}`, 'cron', id, detail.row ?? (detail.status === 'error' ? 'failed' : 'succeeded'), null, start, start, start + MIN, JSON.stringify({ status: 'ok', summary: 'made-up PRIVATE-RESULT', deliveryStatus: 'not-requested', ...detail }));
     });
   });
@@ -74,7 +75,7 @@ describe('OpenClaw', () => {
       { name: 'gave-up', enabled: false, state: { autoDisabled: { reason: 'PRIVATE' } }, runs: [failed] },
       { name: 'paused', enabled: false, runs: [failed] },
       { name: 'new', runs: [] },
-      { name: 'hangs', state: { runningAtMs: Date.now() - 9 * HOUR }, runs: [good] },
+      { name: 'hangs', state: { runningAtMs: Date.now() - 9 * HOUR }, runs: [{ ago: 10 * HOUR }] },
     ]);
     const report = json();
     expect(Object.fromEntries(report.jobs.map((job) => [job.job, job.state]))).toEqual({ fine: 'works', broken: 'fails', 'once-bad': 'failed-once', shaky: 'often-fails', lost: 'ok-but', hidden: 'ok-but', silent: 'nothing', beat: 'works', late: 'stopped', 'gave-up': 'stopped', paused: 'off', new: 'waiting', hangs: 'stuck' });
@@ -114,6 +115,37 @@ describe('OpenClaw', () => {
       { name: 'other-place', payload, schedule: daily('0 7 * * *'), delivery: { mode: 'webhook', to: 'https://example.com/b' }, runs: [good] },
     ]);
     expect(json().jobs.map((job) => [job.job, job.state])).toEqual([['two', 'twice'], ['one', 'works'], ['other-time', 'works'], ['other-place', 'works']]);
+  });
+
+  test('a job that used to have a result and went silent is told from one that seldom has any', () => {
+    const days = (pattern) => [...pattern].map((c, i) => ({ ago: (pattern.length - i) * DAY - HOUR, summary: c === 'x' ? 'made-up' : null }));
+    openclaw([
+      { name: 'hushed', runs: days('xxxx...') },
+      { name: 'gaps', runs: days('xx.xx...') },
+      { name: 'longer-gaps', runs: days('xx..xx....') },
+      { name: 'just-now', runs: days('xxxxx..') },
+      { name: 'watcher', runs: days('x...x.....') },
+      { name: 'an-hour', runs: Array.from({ length: 30 }, (_, i) => ({ ago: (30 - i) * 10 * MIN, summary: i < 20 ? 'made-up' : null })) },
+      { name: 'no-work', runs: [...days('xxxx'), ...[1, 2, 3].map((i) => ({ ago: (4 - i) * HOUR, triggerFired: false, status: undefined }))].map((r, i) => (i < 4 ? { ...r, ago: r.ago + 3 * DAY } : r)) },
+    ]);
+    const report = json();
+    expect(Object.fromEntries(report.jobs.map((job) => [job.job, job.state]))).toEqual({ hushed: 'silenced', gaps: 'silenced', 'longer-gaps': 'works', 'just-now': 'works', watcher: 'works', 'an-hour': 'works', 'no-work': 'works' });
+    expect(find(report, 'hushed').saw).toBe('Its last 3 runs ended without an error and without any result. Before that, all 4 had one.');
+    expect(Date.now() - Date.parse(find(report, 'hushed').lastRunThatWorked)).toBeGreaterThan(3 * DAY);
+  });
+
+  test('the mark of a run that broke off long ago is not a stuck job', () => {
+    openclaw([
+      { name: 'ran-again', state: { runningAtMs: Date.now() - 20 * HOUR }, runs: [good, good] },
+      { name: 'not-due', state: { runningAtMs: Date.now() - 9 * DAY }, runs: [{ ago: 10 * DAY }] },
+      { name: 'failing', state: { runningAtMs: Date.now() - 9 * DAY }, runs: [failed, failed] },
+      { name: 'no-plan', state: { runningAtMs: Date.now() - 9 * DAY, nextRunAtMs: null }, runs: [{ ago: 10 * DAY }] },
+      { name: 'overdue', state: { runningAtMs: Date.now() - 9 * DAY, nextRunAtMs: Date.now() - 8 * DAY }, runs: [{ ago: 10 * DAY }] },
+      { name: 'no-history', state: { runningAtMs: Date.now() - 9 * DAY }, runs: [] },
+    ]);
+    const report = json();
+    expect(Object.fromEntries(report.jobs.map((job) => [job.job, job.state]))).toEqual({ 'ran-again': 'works', 'not-due': 'works', failing: 'fails', 'no-plan': 'stopped', overdue: 'stuck', 'no-history': 'unknown' });
+    expect(find(report, 'no-plan').saw).toBe('It has no next run planned. An old mark says that a run from 9 days ago has not ended.');
   });
 
   test('says so when nothing has started since the scheduler stopped', () => {
@@ -235,7 +267,25 @@ describe('run logs', () => {
     write('sweep', [[3 * HOUR, true], [2 * HOUR, false], [HOUR, false]]);
     write('gone-quiet', [[53 * HOUR, true], [52 * HOUR, true], [51 * HOUR, true]]);
     const report = json('--logs', dir);
-    expect(report.jobs.map((job) => [job.job, job.state])).toEqual([['gone-quiet', 'stopped'], ['sweep', 'fails']]);
+    // Without a schedule nobody can say that a run is missing, so it is no problem and no live job.
+    expect(report.jobs.map((job) => [job.job, job.state])).toEqual([['sweep', 'fails'], ['gone-quiet', 'no-schedule']]);
+    expect(cli('--logs', dir).stdout).toStartWith('**1 of 1 scheduled job needs attention: sweep.**');
+  });
+
+  test('our own update job whose schedule was removed is switched off, not stopped', () => {
+    const dir = path.join(home, 'run-logs');
+    const own = path.join(home, '.gskills');
+    const removed = '2026-01-20T10:00:00.000Z';
+    const state = (schedule) => { fs.mkdirSync(path.join(own, 'sync'), { recursive: true }); fs.writeFileSync(path.join(own, 'sync/state.json'), JSON.stringify({ schedule })); };
+    state({ enabled: false, removed_at: removed });
+    const name = `gskills-sync-${createHash('sha256').update(fs.realpathSync(own)).digest('hex').slice(0, 12)}`;
+    for (const job of [name, 'gskills-sync-0123456789ab']) {
+      fs.mkdirSync(path.join(dir, job), { recursive: true });
+      fs.writeFileSync(path.join(dir, job, 'runs.jsonl'), [20, 19, 18].map((d) => JSON.stringify({ runId: `r${d}`, event: 'finish', t: new Date(Date.now() - d * DAY).toISOString(), ok: true, summary: 'done' })).join('\n'));
+    }
+    expect(json('--logs', dir).jobs.map((job) => [job.job, job.state, job.saw])).toEqual([[name, 'off', 'Its schedule was removed on 2026-01-20.'], ['gskills-sync-0123456789ab', 'no-schedule', '']]);
+    state({ enabled: true });
+    expect(find(json('--logs', dir), name).state).toBe('no-schedule');
   });
 });
 
@@ -314,4 +364,32 @@ test('a long list shows the problems and counts the rest', async () => {
   expect(render(report).match(/^\| \*\*/gm)).toHaveLength(1);
   expect(render(report)).toContain('Not in the table: 18 × works.');
   expect(render(report, { all: true }).match(/^\| \*\*/gm)).toHaveLength(19);
+});
+
+test('on a long list, jobs about which there is nothing to say share one line each kind', () => {
+  const quiet = [{ summary: null }, { summary: null }, { summary: null }];
+  const hushed = [6, 5, 4].map((d) => ({ ago: d * DAY })).concat([3, 2, 1].map((d) => ({ ago: d * DAY - HOUR, summary: null })));
+  openclaw([...Array.from({ length: 9 }, (_, i) => ({ name: `quiet-${i}`, runs: quiet })), ...Array.from({ length: 5 }, (_, i) => ({ name: `fine-${i}`, runs: [good] })), { name: 'hushed', runs: hushed }]);
+  const logs = path.join(home, 'logs');
+  for (const name of ['old-one', 'old-two']) { fs.mkdirSync(path.join(logs, name), { recursive: true }); fs.writeFileSync(path.join(logs, name, 'runs.jsonl'), JSON.stringify({ runId: 'r', event: 'finish', t: '2026-01-02T03:04:05Z', ok: true, summary: 'x' })); }
+  const { stdout } = cli('--logs', logs);
+  const rows = stdout.split('\n').filter((line) => line.startsWith('| **'));
+  expect(rows.map((line) => line.split(',')[0])).toEqual(['| **hushed**']);
+  expect(stdout).toContain('9 have always ended without any result');
+  expect(stdout).toContain('- 9 jobs have always ended without an error and without any result: quiet-0, quiet-1, quiet-2, quiet-3, quiet-4 and 4 more. That is right for a job that only speaks up when something is wrong. `--all` lists them.');
+  expect(stdout).toContain('- 2 jobs are known only from a run log, with no schedule found: old-one (last run 2026-01-02) and old-two (last run 2026-01-02).');
+  expect(stdout).toContain('Not in the table: 5 × works.');
+  expect(cli('--logs', logs, '--all').stdout.match(/^\| \*\*/gm)).toHaveLength(17);
+  expect(json('--logs', logs).jobs).toHaveLength(17);
+  expect(cli('--logs', logs, '--no-names').stdout).not.toMatch(/quiet-|old-one|hushed/);
+});
+
+test('crontab jobs without a result share one line on a long list, and a missing script keeps its own', () => {
+  const now = Date.now();
+  const job = (i, extra = {}) => ({ program: 'crontab', name: `line-${i}`, label: `line-${i}`, place: 'crontab', schedule: 'hourly', crontab: true, enabled: true, runs: [], plan: {}, ...extra });
+  const rows = [job(0, { gone: 'the script it should run is not there' }), ...Array.from({ length: 16 }, (_, i) => job(i + 1))].map((one) => judge(one, { now }));
+  const text = render({ now, rows, checked: [], missed: [] });
+  expect(text.match(/^\| \*\*/gm)).toHaveLength(1);
+  expect(text).toContain('- 16 crontab jobs with no result to go by: line-1, line-2, line-3, line-4, line-5 and 11 more. cron keeps none; the skill `cron-retrofit` gives them a run log.');
+  expect(render({ now, rows, checked: [], missed: [] }, { broken: true })).not.toContain('- 16 crontab');
 });

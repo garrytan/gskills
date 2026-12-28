@@ -1,8 +1,10 @@
 // The scheduled jobs of this computer: crontab, systemd timers, and the run logs our own skills write.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describeCron, localZone, parseCron, plannedBefore, plannedAfter, span } from './schedule.mjs';
 import { commandName, exitWords, readsLikeError, sameCommand } from './words.mjs';
 
@@ -211,6 +213,21 @@ export function readTimers({ now }) {
   return reached ? { jobs, shipped } : null;
 }
 
+// When the schedule of our own update job was taken away on purpose. An install notes that, and the job's name says which install it belongs to.
+function removedOn(name) {
+  const tag = /^gskills-sync-([0-9a-f]{12})$/.exec(name)?.[1];
+  if (!tag) return null;
+  const homes = [process.env.GSKILLS_HOME, path.join(os.homedir(), '.gskills'), path.join(os.homedir(), '.gskills-openclaw'), fileURLToPath(new URL('../../..', import.meta.url))];
+  for (const dir of homes.filter(Boolean)) {
+    try {
+      if (createHash('sha256').update(fs.realpathSync(dir)).digest('hex').slice(0, 12) !== tag) continue;
+      const { schedule } = JSON.parse(fs.readFileSync(path.join(dir, 'sync', 'state.json'), 'utf8'));
+      if (schedule?.enabled === false && Date.parse(schedule.removed_at)) return Date.parse(schedule.removed_at);
+    } catch {}
+  }
+  return null;
+}
+
 export function readRunLogs({ dir, readRuns, jobs, now }) {
   let names = [];
   try { names = fs.readdirSync(dir).filter((name) => fs.existsSync(path.join(dir, name, 'runs.jsonl'))); } catch { return []; }
@@ -233,7 +250,8 @@ export function readRunLogs({ dir, readRuns, jobs, now }) {
     const gaps = runs.slice(-20).slice(1).map((run, index) => run.start - runs.slice(-20)[index].start).filter((gap) => gap > 0).sort((a, b) => a - b);
     const usual = gaps.length >= 2 ? gaps[Math.floor(gaps.length / 2)] : null;
     const last = runs.at(-1).start;
-    rest.push({ program: 'run log', name, plan: {}, schedule: usual ? `about every ${span(usual)}` : 'schedule not known', enabled: true, runs, next: null, dueSince: usual && now - last > 3 * usual ? last + usual : null, facts: [], command: '', key: null, see });
+    const removed = removedOn(name);
+    rest.push({ program: 'run log', name, plan: {}, schedule: usual ? `about every ${span(usual)}` : 'schedule not known', enabled: !removed, removed, runs, next: null, noSchedule: now - last > (usual ? 3 * usual : 7 * DAY), facts: [], command: '', key: null, see });
   }
   return rest;
 }

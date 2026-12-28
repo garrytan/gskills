@@ -17,6 +17,8 @@ const LONG = 1500;
 // Text that comes again with every message adds up.
 const AGAIN = 200;
 const REPEATED = 50;
+// Below this share the parts found don't stand for the whole.
+const MOST = 0.8;
 const HELP = `context-usage [options]
   --days N            how far back "used" looks (default 30)
   --program NAME      claude-code, codex or openclaw only
@@ -149,21 +151,39 @@ export function audit(sources, { hide = false, home, now, days = 30 }) {
         items: (part.items ?? []).slice().sort((a, b) => b.tokens - a.tokens).map((i) => ({ name: names.of(i, part.kind === 'agents' ? 'helper agent' : part.source === 'program' ? 'built-in skill' : part.source === 'own' ? 'own skill' : 'skill', i.name), tokens: i.tokens, uses: i.uses })) };
     });
     const problems = source.problems.map((p) => (p.type === 'links' ? `${plural(p.files.length, 'skill link')} in your folders ${p.files.length === 1 ? 'leads' : 'lead'} nowhere: ${names.list(p.files, 'link')}.` : `A hook names ${p.files.length === 1 ? 'a file that isn\'t' : 'files that aren\'t'} there: ${names.list(p.files, 'file')}.`));
-    return { program: source.program, version: source.version ?? null, model: hide ? { claude: 'a Claude model', openai: 'an OpenAI model', other: 'another model' }[family] : source.model ?? null, measured_at: new Date(source.at).toISOString(), folder: hide ? null : source.cwd,
-      reported: source.reported || null, counted, rough: family === 'other', rows, problems, sessions: source.history.sessions, days: source.days, enough: source.enough, other_agents: source.others ?? 0 };
+    return { program: source.program, version: source.version ?? null, model: hide ? { claude: 'a Claude model', openai: 'an OpenAI model', other: 'another model' }[family] : source.model ?? null, measured_at: new Date(source.at).toISOString(), sizes_at: source.sizesAt && source.reported && Math.abs(source.sizesAt - source.at) > DAY ? new Date(source.sizesAt).toISOString() : null, folder: hide ? null : source.cwd,
+      reported: source.reported || null, counted, explained_percent: source.reported ? Math.round(counted / source.reported * 100) : null, tools_logged: source.toolsLogged ?? null, rough: family === 'other', rows, problems, sessions: source.history.sessions, days: source.days, enough: source.enough, other_agents: source.others ?? 0 };
   });
 }
 
 const added = (r) => r.rows.filter((x) => x.added);
 
+const mostly = (r) => r.reported && r.counted >= r.reported * MOST;
+
 function headline(r) {
-  const total = r.reported ?? r.counted;
   const mine = added(r);
   const top = mine[0];
   const share = Math.round(sum(mine, (x) => x.tokens) / Math.max(1, r.counted) * 100);
-  const first = `${r.program} reads ${r.reported ? num(total) : about(total)} tokens before your first message, on every request.`;
-  if (!top) return `${first} All of it comes with the program.`;
-  return `${first} About ${share}% of that was added to it. The largest added part: ${top.what[0].toLowerCase()}${top.what.slice(1)}, ${about(top.tokens)} tokens${/ of /.test(top.used) ? `, ${top.used} used in the logs we have` : ''}.`;
+  const first = mostly(r) ? `${r.program} reads ${num(r.reported)} tokens before your first message, on every request.`
+    : r.reported ? `${r.program}: ${about(r.counted)} tokens of what it reads before your first message are explained here, ${r.explained_percent}% of what it reported. The rest is not known.`
+      : `What ${r.program} reads in all before your first message is not known. The parts found here are ${about(r.counted)} tokens.`;
+  if (!top) return `${first} All of ${mostly(r) ? 'it' : 'the part found'} comes with the program.`;
+  return `${first} About ${share}% of ${mostly(r) ? 'that' : 'the part found'} was added to it. The largest added part: ${top.what[0].toLowerCase()}${top.what.slice(1)}, ${about(top.tokens)} tokens${/ of /.test(top.used) ? `, ${top.used} used in the logs we have` : ''}.`;
+}
+
+const minute = (iso) => iso.slice(0, 16).replace('T', ' ');
+
+// Where the figures come from, and why the parts and the total can differ.
+function origin(r) {
+  const gap = r.reported ? (r.counted - r.reported) / r.reported : 0;
+  const where = `${r.folder ? ` in ${code(r.folder)}` : ''}${r.model ? ` with ${clean(r.model)}` : ''}`;
+  const out = [`${r.program}${r.version ? ` ${clean(r.version)}` : ''}: measured on the ${r.reported ? 'first request of a session' : 'latest request it kept a report of,'} from ${minute(r.measured_at)} UTC${where}.`];
+  if (r.reported) out.push(`The program reported ${num(r.reported)} tokens; the parts here add up to ${about(r.counted)}${Math.abs(gap) > 0.1 ? `, ${Math.round(Math.abs(gap) * 100)}% ${gap > 0 ? 'more' : 'less'}. So part of it is not explained here, and the figures per part are only a rough guide` : ''}.`);
+  else out.push('The total is not known: no log of this period goes back to the first request of a conversation. It may have been shortened or cleared since. A new conversation gives one.');
+  if (r.sizes_at) out.push(`The sizes of the parts are from ${minute(r.sizes_at)} UTC, the latest request of the same conversation.`);
+  if (gap < -0.1 && r.tools_logged === false) out.push(`This version of ${r.program} doesn't write its tools into its log, so they are missing here. For the full picture, update it, start a new session and measure again.`);
+  if (r.other_agents) out.push(`${plural(r.other_agents, 'other agent')} not shown: choose one with --agent.`);
+  return out.join(' ');
 }
 
 const nothingFound = (r) => !r.problems.length && added(r).every((x) => !x.findings.length && (!x.advice || /Nothing to do|Too early/.test(x.advice)));
@@ -173,7 +193,7 @@ function render(results, { days, all, absent }) {
   const shown = results.filter((r) => !r.empty);
   if (!shown.length) out.push('**No first request of an agent was found to measure.**', '');
   for (const r of shown) out.push(`**${headline(r)}**`, '');
-  for (const r of shown.filter(nothingFound)) out.push(`Nothing stands out in ${r.program}. Checked: size, use, repeated text, cut or missing descriptions, and pointers to files that aren't there.`, '');
+  for (const r of shown.filter(nothingFound)) out.push(`Nothing stands out in ${mostly(r) ? r.program : `the part of ${r.program} found here`}. Checked: size, use, repeated text, cut or missing descriptions, and pointers to files that aren't there.`, '');
   if (shown.length) {
     out.push(`| What is sent | Tokens, every request | Used in the last ${days} days | What stands out, and what to do |`, '|---|---|---|---|');
     for (const r of shown) {
@@ -188,8 +208,7 @@ function render(results, { days, all, absent }) {
     out.push('');
   }
   for (const r of shown) {
-    const gap = r.reported ? (r.counted - r.reported) / r.reported : null;
-    out.push(`- ${r.program}: measured on the first request of a session from ${r.measured_at.slice(0, 16).replace('T', ' ')} UTC${r.folder ? ` in ${code(r.folder)}` : ''}${r.model ? ` with ${clean(r.model)}` : ''}. ${r.reported ? `The program reported ${num(r.reported)} tokens; the parts here add up to ${about(r.counted)}${Math.abs(gap) > 0.1 ? `, ${Math.round(Math.abs(gap) * 100)}% ${gap > 0 ? 'more' : 'less'}. So part of it is not explained here, and the figures per part are only a rough guide` : ''}.` : 'What the program reported for it is not known.'}${r.other_agents ? ` ${plural(r.other_agents, 'other agent')} not shown: choose one with --agent.` : ''}`);
+    out.push(`- ${origin(r)}`);
     out.push(`- ${r.program}: use was looked up in ${plural(r.sessions, 'session')} from the last ${plural(Math.min(r.days, days), 'day')}. "Not in these logs" doesn't mean useless.${r.enough ? '' : ' That is too little to call something unused.'}`);
     for (const p of r.problems) out.push(`- ${r.program}: ${p}`);
   }

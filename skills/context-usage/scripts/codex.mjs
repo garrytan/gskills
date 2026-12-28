@@ -11,12 +11,14 @@ function sessionFiles(root) {
 }
 
 async function firstRequest(file) {
-  const s = { file, items: [], reported: 0 };
+  const s = { file, items: [], reported: 0, tools: false };
   await eachLine(file, (line) => {
     const p = line.payload ?? {};
+    // A conversation that goes on from another one, or was shortened, begins with what was said before.
+    if (line.type === 'compacted' || (line.type === 'session_meta' && p.forked_from_id)) return false;
     if (line.type === 'session_meta') { s.cwd = p.cwd; s.version = p.cli_version; s.helper = p.thread_source === 'subagent' || Boolean(p.source?.subagent); s.base = typeof p.base_instructions === 'string' ? p.base_instructions : p.base_instructions?.text; }
     if (line.type === 'turn_context') { s.model ??= p.model; s.cwd = p.cwd ?? s.cwd; }
-    if (line.type === 'response_item' && p.type === 'additional_tools') s.items.push({ tools: p.tools ?? [] });
+    if (line.type === 'response_item' && p.type === 'additional_tools') { s.tools = true; s.items.push({ tools: p.tools ?? [] }); }
     if (line.type === 'response_item' && p.type === 'message' && ['developer', 'user', 'system'].includes(p.role)) {
       const kinds = p.internal_chat_message_metadata_passthrough?.content_item_kinds ?? [];
       for (const [i, c] of (p.content ?? []).entries()) if (typeof c.text === 'string') s.items.push({ role: p.role, text: c.text, kind: kinds[i] ?? guess(c.text) });
@@ -133,5 +135,5 @@ function measure(session, { dir, home, uses, history }) {
   const gone = [...new Set(commands.flatMap((c) => missingInCommand(c.command, where)))];
   if (gone.length) problems.push({ type: 'hooks', files: gone });
   add({ kind: 'program', tokens: own });
-  return { program: 'Codex', version: session.version, model: session.model, at: session.at, cwd, reported: session.reported, parts, texts, problems, history };
+  return { program: 'Codex', version: session.version, model: session.model, at: session.at, cwd, reported: session.reported, toolsLogged: session.tools, parts, texts, problems, history };
 }

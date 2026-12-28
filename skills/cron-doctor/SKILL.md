@@ -1,6 +1,6 @@
 ---
 name: cron-doctor
-version: 1.1.0
+version: 1.2.0
 description: "Finds scheduled jobs that fail, stopped, or say ok while nothing came out: cron, OpenClaw, timers, GitHub Actions. A job list alone misses those."
 triggers:
   - "are my scheduled jobs really working"
@@ -45,7 +45,7 @@ The person sees only your answer, not what the command printed.
 
 1. **First, the script's whole output, pasted as it is.** Start at the bold
    first sentence and stop after the last line. All five columns, every row,
-   every link and every note, word for word. Not in a code block, and with
+   every line below the table, every link and every note, word for word. Not in a code block, and with
    nothing of yours before or inside it. A shortened or rebuilt table is a
    wrong answer, also when the question is about one job.
 2. **Then your explanation,** short, below what you pasted: what to do first
@@ -93,16 +93,26 @@ those.
 ## What the states mean
 
 - **stopped**: it should have run and didn't, or its scheduler switched it off.
-- **stuck**: a run has been going for more than 6 hours.
+- **stuck**: a run has been going for more than 6 hours. An old mark of a run
+  that broke off doesn't count: the job has run since, or days have passed and no
+  run is due.
 - **fails** and **failed last time**: two or more failed runs in a row, or one.
 - **says ok, but**: the run counts as a success, yet its message didn't arrive,
   its result reads like an error, or a part of a green workflow failed.
 - **often fails**: the last run worked, but a quarter or more of the recent ones
   didn't.
+- **went silent**: it usually had a result, and its latest runs, at least three
+  and over more than a day, ended without an error and without any.
 - **runs twice**: another job does the same thing at the same time.
 - **nothing comes out**: every run was silent. That can be right: a job that
   only speaks up when something is wrong should be silent.
+- **no schedule found**: only its run log is left, and no scheduler here starts
+  it. Nobody can say whether a run is missing, so it isn't counted as a live job.
 - **not known**: nothing records the result. Never call such a job fine.
+
+With more than 15 jobs, the table has only what needs a look. The jobs that
+were always silent, the crontab jobs without a result and those without a
+schedule each become one line below it; `--all` lists every one.
 
 "Works" is what the log says, not that the result was good.
 

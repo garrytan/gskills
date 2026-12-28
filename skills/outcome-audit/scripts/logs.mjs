@@ -1,8 +1,7 @@
 // Reads the newest sessions of Claude Code, Codex and OpenClaw as one plain list of events. Changes nothing.
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
-import { hasTable, openStore, parse } from '../../../lib/openclaw-runs.mjs';
+import { eventsFrom, hasTable, openStore, parse, seqSince, sessionsSince } from '../../../lib/openclaw-runs.mjs';
 
 const list = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
 const linesOf = (file) => fs.readFileSync(file, 'utf8').split('\n').map((line) => (line ? parse(line) : null)).filter(Boolean);
@@ -91,9 +90,11 @@ async function readOpenClaw(dir, since) {
       const store = await openStore(db);
       try {
         if (hasTable(store, 'transcript_events')) {
-          for (const { session_id: id } of store.sql('select session_id, max(created_at) as at from transcript_events group by session_id having at >= ? order by at desc limit 40').all(since)) {
+          for (const { id } of sessionsSince(store, since).slice(0, 40)) {
             const s = new Session('OpenClaw', id);
-            for (const row of store.sql('select * from transcript_events where session_id = ? order by seq').iterate(id)) openClawEvent(s, row.event_json ? parse(row.event_json) : row.event_zstd && zlib.zstdDecompressSync ? parse(zlib.zstdDecompressSync(row.event_zstd).toString('utf8')) : null);
+            // The first row names the folder.
+            for (const event of eventsFrom(store, id, 0)) { if (event?.type === 'session') openClawEvent(s, event); break; }
+            for (const event of eventsFrom(store, id, seqSince(store, id, since))) openClawEvent(s, event);
             found.push(s);
           }
         }

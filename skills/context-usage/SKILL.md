@@ -1,6 +1,6 @@
 ---
 name: context-usage
-version: 1.0.0
+version: 1.1.0
 description: "Measured token counts of what fills up your context before I type, and which unused skills, servers and files can go."
 triggers:
   - "what is filling up your context"
@@ -44,6 +44,11 @@ If a tool handed you only this text, it is on its "Skill folder:" line, else
 `${GSKILLS_HOME:-$HOME/.gskills}/skills/context-usage`. Don't search the disk.
 It needs Node.js 22.13 or newer.
 
+It usually takes a second or two. On a server in long use it reads only the
+period's part of OpenClaw's database: with 6 GB from 200 days, 30 days took
+6 seconds on a fast disk and read about 1 GB. A slow disk can take a minute;
+give the command that long, or a shorter period with `--days 7`.
+
 ## Your answer has two parts
 
 The person sees only your answer, not what the command printed.
@@ -60,6 +65,8 @@ The person sees only your answer, not what the command printed.
 - "Not in these logs" isn't "useless": some skills are for rare days. Before
   you call something unused, look at what it is for.
 - "Not known" isn't 0. Never fill it in.
+- When the first sentence says that the rest or the total isn't known, say so
+  too. Never call the parts found the whole, and never state a total yourself.
 - Tokens with ~ are estimates. Don't make them more exact than they are.
 - Never suggest a weaker or cheaper model to save context.
 - If nothing stands out, say that. Don't look for something to cut.

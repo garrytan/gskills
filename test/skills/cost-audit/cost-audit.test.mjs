@@ -39,7 +39,7 @@ function openclaw({ jobs, runs, sessions = [], keepOpen = false }) {
   const agent = new DatabaseSync(path.join(dir, 'agents/main/agent/openclaw-agent.sqlite'));
   agent.exec(`pragma journal_mode=wal;
     create table session_windows (session_id text primary key, session_key text, previous_session_id text, reason text, created_at integer, spawned_by text, parent_session_key text);
-    create table transcript_events (session_id text, seq integer, event_json text, event_zstd blob, message_role text, primary key (session_id, seq));
+    create table transcript_events (session_id text, seq integer, event_json text, event_zstd blob, message_role text, created_at integer, primary key (session_id, seq));
     create table session_usage_sources (source_id integer primary key, session_id text, family_key text);
     create table session_usage_tools (source_id integer, quarter_time integer, tool text, calls integer);
     create table session_transcript_archives (session_id text, session_key text, encoding text, archive_blob blob, created_at integer);
@@ -50,7 +50,7 @@ function openclaw({ jobs, runs, sessions = [], keepOpen = false }) {
     if (s.cleared === 'archived') agent.prepare('insert into session_transcript_archives values (?,?,?,?,?)').run(s.id, s.key, 'zstd', zlib.zstdCompressSync(Buffer.from(`{"type":"session"}\n${s.events.map((message, seq) => JSON.stringify({ type: 'message', id: `${s.id}-${seq}`, timestamp: iso(s.at + 1000 + seq), message })).join('\n')}\n`)), s.at + HOUR);
     (s.cleared ? [] : s.events ?? []).forEach((message, seq) => {
       const text = JSON.stringify({ type: 'message', id: `${s.id}-${seq}`, timestamp: iso(message.at ?? s.at + 1000 + seq), message });
-      agent.prepare('insert into transcript_events values (?,?,?,?,?)').run(s.id, seq, s.gone || s.zstd ? null : text, s.zstd ? zlib.zstdCompressSync(Buffer.from(text)) : null, message.role);
+      agent.prepare('insert into transcript_events values (?,?,?,?,?,?)').run(s.id, seq, s.gone || s.zstd ? null : text, s.zstd ? zlib.zstdCompressSync(Buffer.from(message.broken ? 'x' : text)).subarray(message.broken ? 9 : 0) : null, message.role, message.at ?? s.at + 1000 + seq);
     });
     if (s.total) {
       agent.prepare('insert into session_usage_sources values (?,?,?)').run(i, s.id, s.key);
@@ -338,6 +338,13 @@ describe('OpenClaw', () => {
     expect(out.jobs.reduce((t, j) => t + j.runs, 0)).toBe(2000);
     expect(out.jobs.reduce((t, j) => t + j.cost_usd, 0)).toBeCloseTo(1900 * 0.02 + 100 * 0.01, 6);
   }, 60_000);
+
+  test('a shared conversation that goes back months is read only from the period on', () => {
+    const old = Array.from({ length: 500 }, (_, i) => user('x', { at: Date.now() - (600 - i) * 24 * HOUR, broken: true }));
+    openclaw({ jobs: [{ id: J, name: 'digest', session: 'session:room' }], runs: [{ job: J, session: uuid(1), key: 'agent:main:room', at: at() }],
+      sessions: [{ id: uuid(1), key: 'agent:main:room', at: at(), zstd: true, events: [...old, user(), billed('a', 0.02)] }] });
+    expect(json().jobs[0].cost_usd).toBe(0.02);
+  });
 
   test('reading leaves the folder as it was, and works while OpenClaw has it open', () => {
     const list = (dir) => fs.readdirSync(dir, { recursive: true }).map(String).sort();

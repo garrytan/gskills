@@ -1,10 +1,11 @@
 // The scheduled jobs of OpenClaw as cron-doctor's audit sees them.
 import { cronJobs, cronRuns, openState, parse, reasonOf } from '../../../lib/openclaw-runs.mjs';
-import { describeCron, describeEvery, localZone, parseCron } from './schedule.mjs';
+import { describeCron, describeEvery, localZone, parseCron, span } from './schedule.mjs';
 import { exitWords, readsLikeError, sameCommand } from './words.mjs';
 
 const DAY = 86_400_000;
 const GRACE = 10 * 60_000;
+const OLD_MARK = 3 * DAY;
 const QUIET = /^(NO_REPLY|HEARTBEAT_OK)$/i;
 const SAID_NOTHING = ['empty', 'silent', 'heartbeat'];
 
@@ -62,21 +63,30 @@ export async function readOpenClawJobs({ dir, now }) {
   if (!store) return null;
   try {
     const runs = new Map();
-    for (const run of cronRuns(store, now - 60 * DAY, now + DAY)) runs.set(run.row.source_id, [...(runs.get(run.row.source_id) ?? []), toRun(run)]);
+    for (const run of cronRuns(store, now - 60 * DAY, now + DAY)) {
+      const id = run.row.source_id;
+      if (!runs.has(id)) runs.set(id, []);
+      runs.get(id).push(toRun(run));
+    }
     const jobs = cronJobs(store).map(({ row, job }) => {
       const state = parse(row.state_json) ?? {};
       const plan = planOf(job.schedule);
       const enabled = (row.enabled ?? Number(job.enabled !== false)) !== 0;
       const own = (runs.get(row.job_id) ?? []).filter((run) => run.state !== 'running');
-      const running = state.runningAtMs ?? null;
       const due = state.nextRunAtMs ?? null;
+      const known = own.length ? own : fromState(state);
+      const mark = state.runningAtMs ?? null;
+      // OpenClaw can leave the mark of a run that broke off. It means nothing once the job has run again, or days later when no run is due.
+      const old = mark !== null && (known.some((run) => run.start >= mark - 1000) || (now - mark > OLD_MARK && !(due !== null && due + GRACE < now)));
+      const running = old ? null : mark;
+      const noNext = enabled && !running && due === null && Boolean(plan.every || plan.cron) && (job.createdAtMs ?? 0) + GRACE < now;
       const once = plan.once !== undefined;
       return {
         program: 'OpenClaw', name: row.name, id: row.job_id, plan, schedule: plan.words, enabled, once,
         stopped: state.autoDisabled ? 'OpenClaw switched it off by itself after too many errors' : null,
-        created: job.createdAtMs ?? null, runs: own.length ? own : fromState(state), running, underWay: running !== null || (runs.get(row.job_id) ?? []).length > 0, quietIsFine: String(row.declaration_key ?? '').startsWith('heartbeat:'), failedInARow: state.consecutiveErrors ?? 0,
+        created: job.createdAtMs ?? null, runs: known, running, oldMark: old, underWay: running !== null || (runs.get(row.job_id) ?? []).length > 0, quietIsFine: String(row.declaration_key ?? '').startsWith('heartbeat:'), failedInARow: state.consecutiveErrors ?? 0,
         next: due, dueSince: enabled && !running && due !== null && due + GRACE < now ? due : null,
-        noNext: enabled && !running && due === null && Boolean(plan.every || plan.cron) && (job.createdAtMs ?? 0) + GRACE < now,
+        noNext, facts: old && (noNext || !known.length) ? [`an old mark says that a run from ${span(now - mark)} ago has not ended`] : [],
         key: keyOf(job), command: job.payload?.argv?.join(' ') ?? '',
         see: `Read its last run: \`openclaw cron runs --id ${row.job_id} --limit 1\``,
       };

@@ -136,14 +136,16 @@ describe('three programs', () => {
     store.exec('create table transcript_events (session_id text, seq integer, created_at integer, event_json text)');
     const events = [
       { type: 'session', cwd: work },
+      { type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'Months ago all 99 plants were watered.' }] } },
       { type: 'message', message: { role: 'user', content: SECRET } },
       { type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'I see 3 orders, the converter said 12.' }, { type: 'toolCall', id: 'c1', name: 'exec', arguments: { command: 'node convert.mjs orders.json' } }] } },
       { type: 'message', message: { role: 'toolResult', toolCallId: 'c1', content: [{ type: 'text', text: 'Converted 12 of 12' }], details: { exitCode: 0 } } },
       { type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'All 12 orders are saved in orders.json.' }] } },
     ];
-    for (const [i, e] of events.entries()) store.prepare('insert into transcript_events values (?, ?, ?, ?)').run('s1', i, Date.now(), JSON.stringify({ ...e, timestamp: at(i) }));
+    for (const [i, e] of events.entries()) store.prepare('insert into transcript_events values (?, ?, ?, ?)').run('s1', i, Date.now() - (i < 2 ? 100 * 86_400_000 : 0), JSON.stringify({ ...e, timestamp: at(i) }));
     store.close();
     const out = shown('--program', 'openclaw', '--replay');
+    expect(out).not.toContain('99 plants');
     expect(out).toContain('`node convert.mjs orders.json`: ok (exit 0), "Converted 12 of 12"');
     expect(out).toContain('orders.json: there, 7 bytes, a list of 3');
     expect(out).toContain('wrote on the way: I see 3 orders, the converter said 12.');

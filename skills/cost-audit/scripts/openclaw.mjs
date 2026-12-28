@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { NO_SIGN_IN, RUN_STATES, cronJobs, cronRuns, hasTable, openState, openStore, parse, reasonOf } from '../../../lib/openclaw-runs.mjs';
+import { NO_SIGN_IN, RUN_STATES, cronJobs, cronRuns, hasTable, openState, openStore, parse, reasonOf, seqSince } from '../../../lib/openclaw-runs.mjs';
 
 function group(rows, of) {
   const groups = new Map();
@@ -57,16 +57,16 @@ function readEvent(row, session) {
   return event;
 }
 
-// Many runs can share one conversation, so that one is kept.
-function readSession(s) {
-  const read = () => eventsOf(s.store, s.id).map((row) => ({ zstd: Boolean(row.event_zstd), role: row.message_role, event: readEvent(row, s.id) }));
+// Many runs can share one conversation, so that one is kept. It can go back months, so only the part since the period began is read.
+function readSession(s, since) {
+  const read = () => eventsOf(s.store, s.id, s.windowed ? seqSince(s.store, s.id, since - 60_000) : 0).map((row) => ({ zstd: Boolean(row.event_zstd), role: row.message_role, event: readEvent(row, s.id) }));
   return s.windowed ? s.store.once(`session ${s.id}`, read) : read();
 }
 
 // OpenClaw packs a conversation it clears, a helper's soon after it ends, into an archive in the same database.
-function eventsOf(store, session) {
-  const rows = store.sql('select event_json, event_zstd, message_role from transcript_events where session_id = ? order by seq').all(session);
-  if (rows.length || !hasTable(store, 'session_transcript_archives')) return rows;
+function eventsOf(store, session, from) {
+  const rows = store.sql('select event_json, event_zstd, message_role from transcript_events where session_id = ? and seq >= ? order by seq').all(session, from);
+  if (rows.length || from || !hasTable(store, 'session_transcript_archives')) return rows;
   return store.sql('select encoding, archive_blob from session_transcript_archives where session_id = ? order by created_at').all(session).flatMap((a) => {
     if (a.encoding === 'zstd' && !zlib.zstdDecompressSync) return [{ event_zstd: a.archive_blob, message_role: 'assistant' }];
     const text = Buffer.from(a.encoding === 'zstd' ? zlib.zstdDecompressSync(a.archive_blob) : a.archive_blob).toString('utf8');
@@ -154,7 +154,7 @@ export async function readOpenClaw({ dir, since, until }) {
         let read = 0;
         let unread = false;
         const from = run.calls.length;
-        for (const { zstd, role, event: e } of readSession(s)) {
+        for (const { zstd, role, event: e } of readSession(s, since)) {
           if (e === undefined) { if (role === 'assistant') unread = true; if (zstd) unreadable = compressed = true; continue; }
           if (!e || (s.windowed && (e.at < start - 1000 || e.at > end + 1000))) continue;
           for (const k of e.started ?? []) {

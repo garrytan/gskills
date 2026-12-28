@@ -21,6 +21,7 @@ const STATES = {
   'ok-but': { label: 'says ok, but', group: 'problem' },
   'failed-once': { label: 'failed last time', group: 'problem' },
   'often-fails': { label: 'often fails', group: 'problem' },
+  silenced: { label: 'went silent', group: 'problem' },
   twice: { label: 'runs twice', group: 'problem' },
   system: { label: 'fails, part of the system', group: 'look' },
   nothing: { label: 'nothing comes out', group: 'look' },
@@ -30,9 +31,18 @@ const STATES = {
   waiting: { label: 'first run to come', group: 'fine' },
   off: { label: 'switched off', group: 'off' },
   finished: { label: 'done, ran once', group: 'off' },
+  'no-schedule': { label: 'no schedule found', group: 'off' },
 };
 const ORDER = Object.keys(STATES);
 
+// On a long list, each of these becomes one line under the table: there is nothing to say about a single one.
+const LINES = [
+  { is: (row) => row.state === 'nothing', text: (n) => `${n === 1 ? 'job has' : 'jobs have'} always ended without an error and without any result`, note: () => 'That is right for a job that only speaks up when something is wrong.' },
+  { is: (row) => row.state === 'unknown' && row.job.crontab, text: (n) => `crontab ${n === 1 ? 'job' : 'jobs'} with no result to go by`, note: (n) => `cron keeps none; the skill \`cron-retrofit\` gives ${n === 1 ? 'it' : 'them'} a run log.` },
+  { is: (row) => row.state === 'no-schedule', date: true, text: (n) => `${n === 1 ? 'job is' : 'jobs are'} known only from a run log, with no schedule found` },
+];
+
+const day = (time) => new Date(time).toISOString().slice(0, 10);
 const ago = (time, now) => `${span(now - time)} ago`;
 const times = (count) => (count === 1 ? 'once' : count === 2 ? 'twice' : `${count} times`);
 const sentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
@@ -58,6 +68,19 @@ function partWords(part, names) {
   return `${part.count === 1 ? 'the part' : `${part.count} parts, first`} "${part.name}"${part.step ? ` at the step "${part.step}"` : ''}`;
 }
 
+// A job that usually had something to say, and then stopped having it. A pause has to be longer than any before it, and longer than a day.
+function wentSilent(spoke, now) {
+  const at = spoke.findLastIndex((run) => !run.quiet);
+  const before = spoke.slice(0, at + 1);
+  const silent = spoke.length - before.length;
+  const said = before.filter((run) => !run.quiet).length;
+  if (said < 2 || said * 2 < before.length || now - before[at].start < DAY || spoke.slice(at + 1).some((run) => run.checkedOnly)) return null;
+  let pause = 0;
+  let longest = 0;
+  for (const run of before) { pause = run.quiet ? pause + 1 : 0; longest = Math.max(longest, pause); }
+  return silent >= Math.max(3, 2 * longest + 1) ? { silent, said, of: before.length, last: before[at].start } : null;
+}
+
 export function judge(job, { now, names = true }) {
   const runs = job.runs.filter((run) => run.state === 'ok' || run.state === 'failed');
   const last = runs.at(-1);
@@ -75,11 +98,13 @@ export function judge(job, { now, names = true }) {
   const other = (text) => { if (text) facts.push(text); };
 
   if (job.stopped) return answer('stopped', sentence(job.stopped), job.wake ?? job.see);
+  if (job.removed) return answer('off', `Its schedule was removed on ${day(job.removed)}.`);
   if (!job.enabled) return job.once && last?.state === 'ok' ? answer('finished', '') : answer('off', '', 'None, if that is meant.');
   if (job.once && !job.dueSince && last?.state === 'ok' && !last.doubt) return answer('finished', '');
   if (job.gone) return answer('fails', sentence(job.gone), 'Correct the path in its schedule, or remove the line.');
   if (job.running && now - job.running > STUCK) return answer('stuck', `Its run from ${ago(job.running, now)} has not ended.`, job.see);
   if (job.asleep) return answer('stopped', sentence(job.asleep), job.wake);
+  if (job.noSchedule) return answer('no-schedule', streak ? 'Its last run failed.' : '', 'None, if it was given up. Otherwise give it a schedule again.');
   if (job.dueSince || job.neverSeen || job.noNext || job.schedulerDown) {
     const due = job.dueSince ?? job.neverSeen;
     if (streak) other(`${streak === 1 ? 'its last run' : `its last ${streak} runs`} failed`);
@@ -110,6 +135,8 @@ export function judge(job, { now, names = true }) {
     if (spoke.some((run) => run.checkedOnly)) return answer('works', `Its check found nothing to do in any of the ${spoke.length} runs.`);
     return answer('nothing', `All ${spoke.length} runs ended without an error and without any result.`, 'None, if it should stay silent. Otherwise check what it is meant to produce.');
   }
+  const hush = !job.quietIsFine && wentSilent(spoke, now);
+  if (hush) return { ...answer('silenced', `Its last ${hush.silent} runs ended without an error and without any result. Before that, ${hush.said === hush.of ? `all ${hush.of}` : `${hush.said} of ${hush.of}`} had one.`, job.see ?? 'Check what it is meant to produce.'), lastWorked: hush.last };
   if (spoke.length >= 3 && spoke.slice(-3).every((run) => run.partFailed)) other('a command inside it failed in each of the last 3 runs, though the run counts as ok');
   if (last?.doubt) return answer('unknown', sentence(last.doubt.text), 'Look whether the message is there.');
   if (last?.state === 'ok' && !(newest.state === 'unknown' && newest.start > last.start + 60_000)) {
@@ -119,7 +146,7 @@ export function judge(job, { now, names = true }) {
   if (newest?.state === 'unknown') return answer('unknown', job.crontab ? 'cron started it, but keeps no result.' : 'It ran, but nothing says how it ended.', job.crontab ? 'Give it a run log with the skill `cron-retrofit`.' : job.see);
   if (job.crontab) return answer('unknown', job.logHidden ? 'cron keeps no result, and this account cannot see when it started the job.' : 'cron keeps no result, and its log shows no start of this job.', 'Give it a run log with the skill `cron-retrofit`.');
   if (job.underWay) return answer('waiting', 'Its first run is under way.');
-  if (job.next > now) return answer('waiting', `It has not had its first run yet; that is planned in ${span(job.next - now)}.`);
+  if (job.next > now && !job.oldMark) return answer('waiting', `It has not had its first run yet; that is planned in ${span(job.next - now)}.`);
   return answer('unknown', 'No run is known.', job.see);
 }
 
@@ -175,12 +202,13 @@ const listed = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0,
 
 function headline(rows) {
   const problems = group(rows, 'problem');
-  const look = group(rows, 'look').length;
+  const silent = rows.filter((row) => row.state === 'nothing').length;
+  const look = group(rows, 'look').length - silent;
   const unknown = group(rows, 'unknown').length;
   const live = rows.length - group(rows, 'off').length;
   if (!rows.length) return '**No scheduled jobs found in the places this looked.**';
-  if (!live) return `**No scheduled job is switched on. ${rows.length} ${rows.length === 1 ? 'is' : 'are'} switched off or done.**`;
-  const rest = [look && `${look} ${look === 1 ? 'is' : 'are'} worth a look`, unknown && `for ${unknown} nothing shows whether ${unknown === 1 ? 'it works' : 'they work'}`].filter(Boolean);
+  if (!live) return `**No scheduled job is switched on. ${rows.length} ${rows.length === 1 ? 'is' : 'are'} switched off, done or without a schedule.**`;
+  const rest = [look && `${look} ${look === 1 ? 'is' : 'are'} worth a look`, silent && `${silent} ${silent === 1 ? 'has' : 'have'} always ended without any result`, unknown && `for ${unknown} nothing shows whether ${unknown === 1 ? 'it works' : 'they work'}`].filter(Boolean);
   const more = rest.length ? ` ${sentence(listed(rest))}` : '';
   if (problems.length) {
     const named = problems.slice(0, 5).map((row) => row.job.label);
@@ -200,11 +228,21 @@ function toRow({ job, state, lastRun, lastWorked, saw, step }, now) {
   return `| ${[`**${job.label}**${job.place ? `, ${job.place}` : ''}, ${job.schedule}`, STATES[state].label, lastRun ? ago(lastRun, now) : 'none known', lastWorked ? ago(lastWorked, now) : none, what || '–'].map(cell).join(' | ')} |`;
 }
 
+function foldedLine({ text, note, date }, rows) {
+  const named = rows.slice(0, 5).map((row) => `${row.job.label}${date && row.lastRun ? ` (last run ${day(row.lastRun)})` : ''}`);
+  if (rows.length > 5) named.push(`${rows.length - 5} more`);
+  return `- ${rows.length} ${text(rows.length)}: ${listed(named)}.${note ? ` ${note(rows.length)}` : ''} \`--all\` lists ${rows.length === 1 ? 'it' : 'them'}.`;
+}
+
 export function render({ now, rows, checked, missed }, { all = false, broken = false } = {}) {
-  const wanted = broken ? group(rows, 'problem') : all || rows.length <= SHORT_LIST ? rows : rows.filter((row) => ['problem', 'look', 'unknown'].includes(STATES[row.state].group));
-  const left = rows.filter((row) => !wanted.includes(row));
+  const short = all || rows.length <= SHORT_LIST;
+  const folded = broken || short ? [] : LINES.map((line) => [line, rows.filter(line.is)]).filter(([, found]) => found.length);
+  const inLine = new Set(folded.flatMap(([, found]) => found));
+  const wanted = broken ? group(rows, 'problem') : short ? rows : rows.filter((row) => !inLine.has(row) && ['problem', 'look', 'unknown'].includes(STATES[row.state].group));
+  const left = rows.filter((row) => !wanted.includes(row) && !inLine.has(row));
   const lines = [headline(rows), ''];
   if (wanted.length) lines.push('| Job | State | Last run | Last run that worked | What we saw, and the next step |', '|---|---|---|---|---|', ...wanted.map((row) => toRow(row, now)), '');
+  if (folded.length) lines.push(...folded.map(([line, found]) => foldedLine(line, found)), '');
   if (left.length) {
     const counts = ORDER.map((state) => [left.filter((row) => row.state === state).length, STATES[state].label]).filter(([number]) => number);
     lines.push(`Not in the table: ${listed(counts.map(([number, label]) => `${number} × ${label}`))}. \`--all\` shows them too.`, '');

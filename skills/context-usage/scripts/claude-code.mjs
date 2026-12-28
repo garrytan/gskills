@@ -17,8 +17,12 @@ const promptOf = (u) => (u ? (u.input_tokens ?? 0) + (u.cache_creation_input_tok
 async function firstRequest(file) {
   const s = { file, lines: [], tools: null, prompt: null, reported: 0, requests: 0, cwd: null, at: 0 };
   let ids = new Set();
+  const lines = new Set();
   await eachLine(file, (line) => {
     if (line.isSidechain) return;
+    // A conversation that was shortened, or whose beginning is gone, has no first request to read.
+    if (!s.reported && (line.subtype === 'compact_boundary' || line.isCompactSummary || (line.parentUuid && !lines.has(line.parentUuid)))) return false;
+    if (line.uuid) lines.add(line.uuid);
     s.cwd ??= line.cwd ?? null;
     s.version ??= line.version ?? null;
     if (line.type === 'attachment') {
