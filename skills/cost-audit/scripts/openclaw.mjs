@@ -1,36 +1,8 @@
 // Reads the scheduled runs of OpenClaw from its own databases, without changing them.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { pathToFileURL } from 'node:url';
-
-async function open(file) {
-  let sqlite;
-  try { sqlite = await import('node:sqlite'); } catch { throw new Error('OpenClaw keeps its history in SQLite: run this with Node.js 22.13 or newer'); }
-  let temp = null;
-  let target = file;
-  if (fs.existsSync(`${file}-wal`)) {
-    // Without its -shm file SQLite would have to create one, so read a copy instead.
-    if (!fs.existsSync(`${file}-shm`)) {
-      temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cost-audit-'));
-      target = path.join(temp, 'copy.sqlite');
-      fs.copyFileSync(file, target);
-      fs.copyFileSync(`${file}-wal`, `${target}-wal`);
-    }
-  } else {
-    const url = pathToFileURL(file);
-    url.searchParams.set('immutable', '1');
-    target = url.href;
-  }
-  const db = new sqlite.DatabaseSync(target, { readOnly: true });
-  const statements = new Map();
-  return { db, close() { db.close(); if (temp) fs.rmSync(temp, { recursive: true, force: true }); },
-    sql(text) { if (!statements.has(text)) statements.set(text, db.prepare(text)); return statements.get(text); },
-    once(key, make) { if (!statements.has(key)) statements.set(key, make()); return statements.get(key); } };
-}
-
-const hasTable = (store, table) => store.once(`table ${table}`, () => store.sql("select 1 from sqlite_master where type='table' and name=?").get(table) !== undefined);
+import { NO_SIGN_IN, RUN_STATES, cronJobs, cronRuns, hasTable, openState, openStore, parse, reasonOf } from '../../../lib/openclaw-runs.mjs';
 
 function group(rows, of) {
   const groups = new Map();
@@ -53,14 +25,10 @@ function indexOf(store, agents) {
   });
 }
 
-const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
 const BROKE_OFF = 'one of its calls broke off, and the log does not say what it cost';
 const HELPER_GONE = 'the conversation of a helper is gone, and no total was kept';
 const NO_WORD = 'the log does not say whether a model ran';
-const NO_SIGN_IN = 'could not sign in to the model';
 const UNREADABLE = 'its conversation is compressed, and this Node.js version cannot read it';
-const RUN_STATES = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'timed_out', 'lost'];
-const AGENT_STATES = [undefined, 'ok', 'error', 'skipped'];
 const STARTED = /"status\\*":\\*"accepted\\*",\\*"childSessionKey\\*":\\*"(agent:[^"\\]+)/g;
 const QUIET = /^(NO_REPLY|HEARTBEAT_OK)$/i;
 // OpenClaw names the last step a run reached before its time was up. In a tool the model has already answered, and before these other steps no model was asked.
@@ -132,65 +100,29 @@ function toCall(event, sessionId) {
   };
 }
 
-function reasonOf(detail, { status, error }) {
-  const text = `${detail.error ?? error ?? ''} ${detail.errorReason ?? ''}`.toLowerCase();
-  if (status === 'cancelled') return 'was cancelled';
-  if (detail.status === 'ok' && detail.deliveryStatus !== 'not-requested') return 'could not deliver its message';
-  if (detail.triggerFired === false) return 'could not run the check that comes before it';
-  if (status === 'timed_out' || /timed? ?out|timeout/.test(text)) return 'timed out';
-  if (/restart|interrupt|abort/.test(text) || status === 'lost') return 'was interrupted';
-  if (/not logged in|auth|unauthori|api key|forbidden/.test(text)) return NO_SIGN_IN;
-  if (/rate.?limit|overload|429|quota/.test(text)) return 'was refused by the provider (too many requests)';
-  if (/model/.test(text)) return 'was refused by the provider (model)';
-  return 'ended with an error';
-}
-
-// How a run ended. OpenClaw keeps it in two places: the row says whether the run and its delivery succeeded, the detail what the agent did.
-// A check that found nothing to do has only `triggerFired: false`, without a status in the detail.
-function outcomeOf(row, detail) {
-  if (['queued', 'running'].includes(row.status)) return 'running';
-  if (!RUN_STATES.includes(row.status) || !AGENT_STATES.includes(detail.status)) return 'unrecognized';
-  if (detail.triggerFired === false && detail.status !== 'error' && row.status !== 'cancelled') return 'not started';
-  if (detail.status === 'skipped') return 'skipped';
-  if (detail.status === 'error' || ['cancelled', 'timed_out', 'lost'].includes(row.status)) return 'failed';
-  if (detail.status === 'ok') {
-    if (row.status === 'failed' && (detail.completionStatus === 'failed' || detail.deliveryError || ['not-delivered', 'not-requested'].includes(detail.deliveryStatus))) return 'failed';
-    return row.status === 'failed' || detail.deliveryStatus === 'unknown' ? 'delivery unknown' : 'ok';
-  }
-  return row.status === 'failed' ? 'failed' : 'unknown';
-}
-
 export async function readOpenClaw({ dir, since, until }) {
-  const stateFile = path.join(dir, 'state', 'openclaw.sqlite');
-  if (!fs.existsSync(stateFile)) return null;
+  const state = await openState(dir);
+  if (!state) return null;
   const notes = [];
   const jobs = new Map();
   const runs = [];
   const agents = new Map();
-  const state = await open(stateFile);
   try {
-    if (!hasTable(state, 'task_runs') || !hasTable(state, 'cron_jobs')) throw new Error(`${stateFile} has no run history this version can read. Update OpenClaw and run this again.`);
-    for (const row of state.db.prepare('select job_id, name, job_json from cron_jobs').all()) {
-      const job = parse(row.job_json) ?? {};
+    for (const { row, job } of cronJobs(state)) {
       jobs.set(row.job_id, { id: row.job_id, name: row.name, command: ['command', 'script'].includes(job.payload?.kind), checked: Boolean(job.trigger?.script), shared: /^(main|session:|current)/.test(job.sessionTarget ?? ''), noDelivery: (job.delivery?.mode ?? 'none') === 'none' });
     }
     for (const agent of fs.existsSync(path.join(dir, 'agents')) ? fs.readdirSync(path.join(dir, 'agents')) : []) {
       const file = path.join(dir, 'agents', agent, 'agent', 'openclaw-agent.sqlite');
-      if (fs.existsSync(file)) agents.set(agent, await open(file));
+      if (fs.existsSync(file)) agents.set(agent, await openStore(file));
     }
     let running = 0;
     let skipped = 0;
     let unreadable = false;
-    const rows = state.db.prepare("select * from task_runs where runtime = 'cron' and source_id is not null and coalesce(started_at, created_at) >= ? and coalesce(started_at, created_at) < ? order by coalesce(started_at, created_at)").all(since, until);
-    for (const row of rows) {
-      const detail = parse(row.detail_json) ?? {};
-      const outcome = outcomeOf(row, detail);
+    for (const { row, detail, outcome, start, end } of cronRuns(state, since, until)) {
       if (outcome === 'running') { running += 1; continue; }
       if (outcome === 'skipped') { skipped += 1; continue; }
       const job = jobs.get(row.source_id) ?? { id: row.source_id, name: `deleted job ${row.source_id.slice(0, 8)}`, deleted: true, noDelivery: true };
       jobs.set(row.source_id, job);
-      const start = row.started_at ?? row.created_at;
-      const end = row.ended_at ?? start;
       const ok = outcome !== 'failed';
       const unsure = ['unknown', 'delivery unknown', 'unrecognized'].includes(outcome);
       const sent = detail.delivered === true || detail.delivery?.messageToolSentTo?.length > 0;

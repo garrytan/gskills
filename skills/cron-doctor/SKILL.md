@@ -1,19 +1,25 @@
 ---
 name: cron-doctor
-version: 1.0.0
-description: "Read-only health audit of scheduled jobs, crontabs, and data freshness: runs doctor.mjs on run logs and output freshness for failure streaks or silent jobs, and reviews crontab entries for DST traps, missing flock locking, PATH gaps, and silent log redirection without changing anything."
+version: 1.1.0
+description: "Finds scheduled jobs that fail, stopped, or say ok while nothing came out: cron, OpenClaw, timers, GitHub Actions. A job list alone misses those."
 triggers:
+  - "are my scheduled jobs really working"
+  - "are my scheduled jobs running"
+  - "which cron jobs are broken"
+  - "which of my cron jobs say they are fine but nothing comes out"
+  - "did my nightly job run"
+  - "do all my automations still work"
+  - "which of my scheduled tasks stopped"
+  - "is anything that runs on a schedule failing"
   - "cron doctor"
+  - "cron health check"
+  - "cron report card"
   - "crontab audit"
   - "diagnose broken crontab"
   - "cron DST"
   - "cron flock"
   - "audit crontab for DST flock PATH and logging"
-  - "which cron jobs are broken"
-  - "cron health check"
-  - "are my scheduled jobs running"
   - "check data freshness"
-  - "cron report card"
 tools:
   - exec
   - read
@@ -21,22 +27,92 @@ mutating: false
 proactive: on-request
 env:
   - GSKILLS_RUN_LOG_DIR
+  - OPENCLAW_STATE_DIR
+  - CLAUDE_CONFIG_DIR
 ---
 
-# Cron doctor: are the jobs running, and is the data fresh
+# Cron doctor: do the scheduled jobs really work
 
-A scheduled job fails in quiet ways: it errors every run, it stops being
-scheduled, it crashes before it can say so, or it "succeeds" while doing
-nothing. And the user usually notices only when something downstream is old:
-yesterday's calendar, a feed that stopped a week ago. This check answers both
-questions, from evidence, and changes nothing.
+A scheduled job fails without telling anyone: it errors every night, it stops
+being started, or it reports success while its message never arrived. A script
+finds the jobs by itself and judges each one from what its scheduler recorded.
+It changes nothing, starts nothing, calls no model, and prints no message
+text and no command arguments.
 
-It reads the run logs that `cron-retrofit` adds to job scripts, and the
-files your jobs produce. It needs no model and makes no network calls.
+## Your answer has two parts
 
-## What you give it
+The person sees only your answer, not what the command printed.
 
-A job list, `jobs.json` (the same file `cron-script-first` uses works):
+1. **First, the script's whole output, pasted as it is.** Start at the bold
+   first sentence and stop after the last line. All five columns, every row,
+   every link and every note, word for word. Not in a code block, and with
+   nothing of yours before or inside it. A shortened or rebuilt table is a
+   wrong answer, also when the question is about one job.
+2. **Then your explanation,** short, below what you pasted: what to do first
+   and why. No second table.
+
+## Run it
+
+Run the script before anything else. Don't answer from the scheduler's own job
+list or tool: it shows `ok` for a job whose message was lost or whose result was
+an error.
+
+```bash
+D=<this skill's folder>/scripts/doctor.mjs
+node $D                                 # every scheduled job found on this computer
+node $D --repo OWNER/NAME               # and the scheduled workflows of a GitHub repository; repeat for more
+node $D --name backup                   # jobs with this in their name
+node $D --broken                        # only what needs attention
+node $D --all                           # a long list in full
+node $D --no-names                      # numbers instead of names, to show someone else
+node $D --json                          # the same for another program
+```
+
+`<this skill's folder>` is the full path of the folder you read this file from.
+If a tool handed you only this text, it is on its "Skill folder:" line, else
+`${GSKILLS_HOME:-$HOME/.gskills}/skills/cron-doctor`. Don't search the disk.
+
+Add `--repo` when the person names a repository, or asks about jobs of the
+repository you are in (`gh repo view --json nameWithOwner`). It uses their
+`gh` sign-in and only reads.
+
+It needs Node.js 22.13 or newer, and exits 0 also when jobs need attention.
+
+| Where it looks | How it knows the result |
+|---|---|
+| OpenClaw (`--openclaw-dir`, else `OPENCLAW_STATE_DIR` or `~/.openclaw`) | its run history (7 days) and the state of each job, delivery included |
+| crontab of this account, `/etc/crontab`, `/etc/cron.d` | cron keeps no result: only when a job started, if the system's log is readable, and the run log `cron-retrofit` adds |
+| systemd timers, the system's and the person's own | the last result and the journal |
+| run logs in `GSKILLS_RUN_LOG_DIR` or `--logs` | each run's own finish line |
+| GitHub Actions, with `--repo` | the scheduled runs, and the parts inside the newest one |
+
+It says what it didn't check. macOS's launchd, the Windows Task Scheduler and
+Claude Code's own scheduled tasks are not read; say so if the person means
+those.
+
+## What the states mean
+
+- **stopped**: it should have run and didn't, or its scheduler switched it off.
+- **stuck**: a run has been going for more than 6 hours.
+- **fails** and **failed last time**: two or more failed runs in a row, or one.
+- **says ok, but**: the run counts as a success, yet its message didn't arrive,
+  its result reads like an error, or a part of a green workflow failed.
+- **often fails**: the last run worked, but a quarter or more of the recent ones
+  didn't.
+- **runs twice**: another job does the same thing at the same time.
+- **nothing comes out**: every run was silent. That can be right: a job that
+  only speaks up when something is wrong should be silent.
+- **not known**: nothing records the result. Never call such a job fine.
+
+"Works" is what the log says, not that the result was good.
+
+This skill only reads. Don't repair, rerun, switch off or edit a job unless the
+person asks for that. Never suggest a weaker model as a fix.
+
+## Your own list: files that must be fresh, jobs with limits
+
+The script can't guess how old a file may get. For that, give it a job list,
+`jobs.json` (the same file `cron-script-first` uses works):
 
 ```json
 {"jobs": [
@@ -61,10 +137,7 @@ each, `sources.json`:
 A path may start with `~/` for the home folder. Ask the user which
 sources matter and how stale is too stale; don't guess limits for them.
 
-## Run it
-
 ```bash
-D=skills/cron-doctor/scripts/doctor.mjs
 node $D --jobs jobs.json --sources sources.json      # grouped report; exit 1 when anything needs attention
 node $D --jobs jobs.json --broken                    # shows failures only (the exit code and --json still cover everything)
 node $D --jobs jobs.json --name calendar --json      # one job, machine-readable
@@ -73,8 +146,7 @@ node $D --jobs jobs.json --name calendar --json      # one job, machine-readable
 Logs are read from `GSKILLS_RUN_LOG_DIR` (default
 `~/.local/state/gskills/run-logs`) or `--logs`.
 
-## What it checks
-
+With `--jobs` or `--sources` it checks only what is in your lists.
 For each enabled job, from its last 20 runs:
 
 - **Broken**: one or more failed runs in a row at the end, or a run that
@@ -99,12 +171,10 @@ For each data source: **OK** within its limit, **STALE** past it, **ERROR**
 when nothing exists at the path. Directories are searched two levels deep,
 ignoring hidden files.
 
-## Reading the scheduler too
+## Weak spots in a crontab
 
-`doctor.mjs` only reads `jobs.json`, `sources.json`, and JSONL run logs; it
-does not parse crontabs. The logs say what the job did; the scheduler says what
-it was asked to do. When the user supplies a crontab or `crontab -l` is
-reachable, inspect the entries read-only (never edit the crontab) and flag:
+When the person asks for an audit of the crontab itself, or supplies one, read
+its entries (`crontab -l`, never edit it) and flag:
 
 - **DST / timezone traps**: fixed-time schedules in local DST transition hours
   (North American zones skip `02:00–02:59` on spring-forward and repeat
@@ -128,17 +198,12 @@ reachable, inspect the entries read-only (never edit the crontab) and flag:
   exit status;
 - a job whose model was retired or renamed by its provider (compare with the
   provider's current model list, or [config/models.json](../../config/models.json));
-- a user-facing job whose delivery is switched off;
-- a job the scheduler shows as erroring that has no run log yet.
+- a user-facing job whose delivery is switched off.
 
 GBrain users: GBrain's `cron-scheduler` keeps a report per run under
 `reports/<job>/`; a job with no recent report there is silent too.
 
-## Report
-
-Group the result: broken first, then no log, then needs attention, then
-healthy. Every line names the job and what to look at. For each problem say
-the next step:
+## Next steps for your own list
 
 | Finding | Next step |
 |---|---|
@@ -148,15 +213,13 @@ the next step:
 | Stale output or STALE source | find the job that feeds it and check that job |
 | No log | `cron-retrofit` |
 
-This skill only reads. It never edits, disables or reruns a job; propose the
-fix and let the user decide. If the user wants the check scheduled, register
+If the person wants the check scheduled, register
 it through `cronify` and GBrain's `cron-scheduler`, as a plain script job:
 it needs no model. Without GBrain, a crontab line or system timer works.
 
-The report repeats run summaries and paths from your logs; keep it with the
-user, and don't post it to a wider channel without reading it first.
-## Hardening notes
+With `--jobs`, the report repeats run summaries and paths from the logs; keep it
+with the person, and don't post it to a wider channel without reading it first.
 
-- **Scope & anti-triggers:** Standalone read-only diagnostic (Node.js 20.11+). Use for auditing failed, stale, or silent scheduled jobs; not for planning/deduplicating schedules (`cronify`), adding precheck gates (`cron-script-first`), or retrofitting run-log wrappers (`cron-retrofit`).
-- **Large-log safety:** `node <this skill's folder>/scripts/doctor.mjs` uses stack-safe `.reduce()` aggregation (avoiding argument-spread stack overflows on large run-log histories), handles malformed JSONL lines without crashing, and never mutates live crontabs or job state.
-- **Actionable reporting:** Lead with broken/stale jobs, exact last-success timestamps, and concrete repair commands rather than raw log dumps.
+Not for planning new schedules (`cronify`), adding a check before a model starts
+(`cron-script-first`), giving a script a run log (`cron-retrofit`), or what the
+jobs cost (`cost-audit`).

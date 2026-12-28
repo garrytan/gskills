@@ -3,4 +3,8 @@
 {"intent":"are my scheduled jobs running? nothing new showed up today","expected_skill":"cron-doctor"}
 {"intent":"check data freshness for the calendar and mail digests","expected_skill":"cron-doctor"}
 {"intent":"give me a cron report card","expected_skill":"cron-doctor"}
+{"intent":"are my scheduled jobs really working, or do some just say they do?","expected_skill":"cron-doctor"}
+{"intent":"do all my automations still work","expected_skill":"cron-doctor"}
+{"intent":"did my nightly job run last night","expected_skill":"cron-doctor"}
+{"intent":"what do my scheduled jobs cost me each week","expected_skill":"cost-audit"}
 {"intent":"what's a good recipe for banana bread","expected_skill":null}

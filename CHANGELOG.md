@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `cron-doctor` now finds your scheduled jobs by itself. Ask "Are my scheduled jobs really working?" and you get one table for OpenClaw, crontab, systemd timers and, when you name a repository, GitHub Actions: which jobs work, which fail and since when, which stopped, and which say ok though their message never arrived, their result reads like an error or nothing came out. Each problem has one next step. When a scheduler keeps no result, the table says "not known". It changes nothing and prints no message text and no command arguments; `--no-names` also leaves out the names. Checking your own `jobs.json` works as before.
+
+- Questions such as "Are my scheduled jobs running?" now bring up a skill in OpenClaw and other agents that get suggestions. They were taken for a question about the agent's own progress.
+
 ## 1.4.0 (2026-12-27)
 
 - The descriptions of 38 default skills are less than half as long. Every request in Claude Code carries less text, and there is room to add skills of your own before Claude Code cuts off the description of one of ours. In OpenClaw, "why is your context so full before I say anything?" now gets the measured table from `context-usage`; a small model used to answer it without measuring.

@@ -173,9 +173,12 @@ function validateEntries(jobs, sources) {
   });
 }
 
-function main(argv) {
+async function main(argv) {
   const opt = {};
-  const usage = "usage: doctor.mjs --jobs jobs.json [--sources sources.json] [--logs dir] [--name part] [--broken] [--json]";
+  const usage = "usage: doctor.mjs [--repo OWNER/NAME]... [--openclaw-dir dir] [--logs dir] [--name part] [--broken] [--all] [--no-names] [--json]\n"
+    + "         finds the scheduled jobs by itself; --repo adds the scheduled workflows of a GitHub repository\n"
+    + "       doctor.mjs --jobs jobs.json [--sources sources.json] [--logs dir] [--name part] [--broken] [--json]\n"
+    + "         checks the jobs and files in your own lists";
   if (argv.includes("--help") || argv.includes("-h")) { console.log(usage); return 0; }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -186,9 +189,23 @@ function main(argv) {
     else if (a === "--name") opt.name = next();
     else if (a === "--json") opt.json = true;
     else if (a === "--broken") opt.brokenOnly = true;
+    else if (a === "--repo") { const repo = next(); if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("--repo needs OWNER/NAME"); (opt.repos ||= []).push(repo); }
+    else if (a === "--openclaw-dir") opt.openclawDir = next();
+    else if (a === "--all") opt.all = true;
+    else if (a === "--no-names") opt.names = false;
     else throw new Error("unknown option " + a);
   }
-  if (!opt.jobs && !opt.sources) { console.error(usage); return 2; }
+  if (!opt.jobs && !opt.sources) {
+    const { run } = await import("./audit.mjs");
+    console.log(await run({
+      ...opt, broken: opt.brokenOnly, readRuns, repos: [...new Set(opt.repos)],
+      logs: opt.dir ? expand(opt.dir) : logDir(),
+      openclawDir: expand(opt.openclawDir || process.env.OPENCLAW_STATE_DIR || "~/.openclaw"),
+    }));
+    return 0;
+  }
+  const own = [["--repo", opt.repos], ["--openclaw-dir", opt.openclawDir], ["--all", opt.all], ["--no-names", opt.names === false]].find(([, used]) => used);
+  if (own) throw new Error(own[0] + " works only without --jobs and --sources, when the jobs are found automatically");
   const list = (file, key) => {
     const p = expand(file);
     const v = JSON.parse(readFileSync(p, "utf8"));
@@ -216,5 +233,5 @@ function main(argv) {
 
 const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
 if (isMain) {
-  try { process.exitCode = main(process.argv.slice(2)); } catch (err) { console.error(err.message); process.exitCode = 2; }
+  try { process.exitCode = await main(process.argv.slice(2)); } catch (err) { console.error(err.message); process.exitCode = 2; }
 }

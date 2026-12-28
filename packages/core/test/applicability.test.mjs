@@ -2534,3 +2534,11 @@ Read documents safely on reader-portal.example.test via aside.
   assert.equal(hAct?.read_confirmed, true);
 });
 
+test('a question about jobs that run on their own is not a question about the agent\'s own progress', () => {
+  for (const question of ['Are my scheduled jobs really working?', 'did my nightly job run last night?', 'are my cron jobs still running?', 'have all my automations finished?', 'is the weekly backup script running?']) {
+    assert.equal(classifyStandaloneAbstention(question), null, question);
+  }
+  for (const question of ['is the build still running?', 'are the jobs finished yet?', 'did you run it already?', 'is my upload done?']) {
+    assert.equal(classifyStandaloneAbstention(question), 'standalone_status', question);
+  }
+});
