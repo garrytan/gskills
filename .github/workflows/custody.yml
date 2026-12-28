@@ -47,6 +47,7 @@ on:
       - "skills/content-atom-extractor/**"
       - "package.json"
       - ".github/workflows/custody.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read

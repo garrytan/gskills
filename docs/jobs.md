@@ -91,7 +91,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 Say something like: "Mirror ~/Books/example-book.epub against my life and notes."
 
-- **Skill:** [book-mirror](../skills/book-mirror/SKILL.md), in the default set. Take any book (EPUB/PDF) you own, produce a personalized chapter-by-chapter analysis.
+- **Skill:** [book-mirror](../skills/book-mirror/SKILL.md), in the default set. Take any book (EPUB/PDF) you own and get a personalized chapter-by-chapter analysis: each chapter summarized with brief quotes and mirrored back to your actual life using brain...
 - **Works:** requires a linked [GBrain](install.md#install) (not installed by a standalone install until you configure GBrain and run `gskills link-brain`).
 - **It needs:** An EPUB or PDF of a book you own on this machine, your notes in your brain, and approval of the per-chapter model cost estimate before gbrain book-mirror runs. On a harness that already loads GBrain's older bundled book-mirror (v0.5.0), the installer keeps that existing copy until GBrain retires it (see [Install and upgrade](install.md)). After the mirror lands, you can follow up with [book-mirror-synthesis](../skills/book-mirror-synthesis/SKILL.md) for a ten-section synthesis.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).

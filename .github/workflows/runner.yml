@@ -12,6 +12,7 @@ on:
       - "runner/**"
       - "test/runner/**"
       - ".github/workflows/runner.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read

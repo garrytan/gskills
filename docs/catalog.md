@@ -50,7 +50,7 @@ These set descriptions apply to linked installations. Standalone installs select
 | [ask-user](../skills/ask-user/SKILL.md) | default | Reusable pattern for presenting the user with explicit choices and gating execution until they respond. | no |
 | [atom-keep-delete](../skills/atom-keep-delete/SKILL.md) | default | Go through the content atoms in your brain (saved quotes, stories and insights) and decide which to keep, merge, rewrite or delete. | no |
 | [blog-ingest](../skills/blog-ingest/SKILL.md) | default | Feed and whole-publication ingestion: turn an entire blog, newsletter, or RSS/Atom archive into brain source pages. | no |
-| [book-mirror](../skills/book-mirror/SKILL.md) | default | Take any book (EPUB/PDF) you own, produce a personalized chapter-by-chapter analysis. | no |
+| [book-mirror](../skills/book-mirror/SKILL.md) | default | Take any book (EPUB/PDF) you own and get a personalized chapter-by-chapter analysis: each chapter summarized with brief quotes and mirrored back to your actual life using brain... | no |
 | [book-mirror-synthesis](../skills/book-mirror-synthesis/SKILL.md) | default | After a book-mirror is done, get a synthesis of what the book revealed when read against your life: patterns that run across chapters, each tied to a specific moment, person or... | no |
 | [book-to-skills](../skills/book-to-skills/SKILL.md) | default | Convert an EPUB or PDF book into checked notes with their chapter as the source and, if you like, a personal skill. | no |
 | [brain-enrichment-pipeline](../skills/brain-enrichment-pipeline/SKILL.md) | default | Log a useful lookup now and add it to the right brain pages later, in one batch. | no |

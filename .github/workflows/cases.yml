@@ -43,6 +43,7 @@ on:
       - "skills/brainstorm-lsd/**"
       - "skills/brain-plan/**"
       - ".github/workflows/cases.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read

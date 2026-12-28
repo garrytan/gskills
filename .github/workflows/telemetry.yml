@@ -21,6 +21,7 @@ on:
       - "tools/telemetry/**"
       - "test/telemetry/**"
       - ".github/workflows/telemetry.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read

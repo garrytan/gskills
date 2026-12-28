@@ -29,6 +29,7 @@ on:
       - "test/skills/archive-data/**"
       - "test/skills/restore-data/**"
       - ".github/workflows/brain-backup-drill.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -23,6 +23,7 @@ on:
 permissions:
   contents: read
   checks: read
+  actions: read
 
 concurrency:
   group: release-train-${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true && 'dry-run' || github.run_id }}
@@ -208,7 +209,7 @@ jobs:
           for ATTEMPT in $(seq 120); do
             gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate --jq '.check_runs[]' > "$RUNS" || : > "$RUNS"
             RESULT=0
-            node "$CHECKS" "$HEAD_SHA" < "$RUNS" || RESULT=$?
+            bun "$CHECKS" "$HEAD_SHA" < "$RUNS" || RESULT=$?
             [ "$RESULT" -eq 75 ] || exit "$RESULT"
             sleep 30
           done

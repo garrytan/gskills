@@ -158,8 +158,8 @@ describe("release-train.yml", () => {
       try {
         answers.forEach((a, i) => fs.writeFileSync(path.join(dir, String(i)), (a.partial ?? a).map((r) => JSON.stringify(r) + "\n").join("")));
         const fails = answers.flatMap((a, i) => (a.partial ? [i] : []));
-        fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\nn=$(cat "${dir}/calls" 2>/dev/null || echo 0)\necho $((n + 1)) > "${dir}/calls"\n[ "$*" = "api repos/o/r/commits/abc/check-runs?per_page=100 --paginate --jq .check_runs[]" ] || exit 2\n[ "$n" -lt ${answers.length} ] || n=${answers.length - 1}\ncat "${dir}/$n"\ncase " ${fails.join(" ")} " in *" $n "*) exit 1;; esac\n`, { mode: 0o755 });
-        fs.writeFileSync(path.join(dir, "git"), `#!/bin/bash\n[ "$*" = "show origin/main:tools/release/main-checks.mjs" ] && cat "${REPO}/tools/release/main-checks.mjs"\n`, { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\ncase "$2" in repos/o/r/actions/workflows/*) exit 0;; esac\nn=$(cat "${dir}/calls" 2>/dev/null || echo 0)\necho $((n + 1)) > "${dir}/calls"\n[ "$*" = "api repos/o/r/commits/abc/check-runs?per_page=100 --paginate --jq .check_runs[]" ] || exit 2\n[ "$n" -lt ${answers.length} ] || n=${answers.length - 1}\ncat "${dir}/$n"\ncase " ${fails.join(" ")} " in *" $n "*) exit 1;; esac\n`, { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, "git"), `#!/bin/bash\ncase "$*" in\n  "show origin/main:"*) cat "${REPO}/\${2#origin/main:}";;\n  ls-tree*) cd "${REPO}" && ls .github/workflows/*.yml;;\n  "show -s"*) echo 2026-01-01T00:00:00Z;;\n  rev-list*) echo abc;;\n  tag*) ;;\n  *) exit 2;;\nesac\n`, { mode: 0o755 });
         fs.writeFileSync(path.join(dir, "sleep"), `#!/bin/bash\necho "$1" >> "${dir}/slept"\n`, { mode: 0o755 });
         const r = spawnSync("bash", ["-e", "-c", run], { env: { PATH: dir + path.delimiter + process.env.PATH, HEAD_SHA: "abc", REPO: "o/r", RUNNER_TEMP: dir }, encoding: "utf8" });
         const slept = fs.existsSync(path.join(dir, "slept")) ? fs.readFileSync(path.join(dir, "slept"), "utf8").trim().split("\n").map(Number) : [];

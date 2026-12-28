@@ -436,7 +436,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
   test('all 13 editable remote-note SKILL.md files preserve bytes [0, 4096) identically (raw + trimmed body) and keep non-saving skills non-saving', () => {
     const PINNED_13 = {
       'book-mirror': {
-        raw4k: 'ca75a7455ce55f63221264fba8309c3c15662b1e93d1e1ce3ac443d2b4d45490',
+        raw4k: '5774b37dc26ad085876a9ee01fb6feabfcb97d8674af7f6e59a64e16dd65aab7',
         body4k: '7e6e414a0e6609d452bf3bb110acbc9fc74adc23f5d413fe2e8a1cf5f978f78a',
         nonSaving: false,
       },

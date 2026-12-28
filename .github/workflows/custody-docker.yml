@@ -3,7 +3,8 @@ name: custody on Docker
 # The whole custody path on a real Docker daemon and the pinned skill-eval
 # runner: run.mjs, the bridge, gskills-eval's custody mode, its free checks and
 # arm builds, and a plan with no send. It takes no secret and sets no provider
-# key, and runs only on trusted same-repository pull requests and main pushes.
+# key, and runs only on trusted same-repository pull requests, main pushes and
+# when a maintainer starts it.
 
 on:
   pull_request:
@@ -21,6 +22,7 @@ on:
       - "test/custody/helpers.mjs"
       - "test/custody-docker/**"
       - ".github/workflows/custody-docker.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read

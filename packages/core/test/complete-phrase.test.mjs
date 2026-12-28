@@ -66,6 +66,13 @@ test('book mirror requests list the right skill first and never Git cleanup', as
   assert.deepEqual(await suggest('Thanks!'), []);
 });
 
+test('a default install with GBrain lists book-mirror first when asked to mirror a book', async (t) => {
+  const { sets } = JSON.parse(readFileSync(join(ROOT, 'sets.json'), 'utf8'));
+  const suggest = await catalog(t, only(sets.default.skills));
+  for (const message of ['Mirror this book', 'Make a book mirror for one of these books.']) assert.equal((await suggest(message))[0], 'book-mirror', message);
+  assert.equal((await suggest('Synthesize my finished book mirror.'))[0], 'book-mirror-synthesis');
+});
+
 test('without the book skills, one shared word does not bring in Git cleanup', async (t) => {
   const suggest = await catalog(t, only(readdirSync(SKILLS).filter((name) => !name.startsWith('book-mirror'))));
   for (const message of ['Mirror this book', 'Make a book mirror for one of these books.', 'Synthesize my finished book mirror.']) {

@@ -30,6 +30,7 @@ on:
       - "test/gate/**"
       - "package.json"
       - ".github/workflows/gate.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
