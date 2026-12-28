@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 (2026-12-29)
 
 - `context-usage` no longer gives a total it can't prove. On an OpenClaw in use for months it could take a request from the middle of a conversation for the first one, because OpenClaw had cleared or packed the older messages. Now the log has to go back without a gap to where the conversation began; otherwise another conversation is taken, and if none will do, the total is "not known". When less than 80% of a total is explained, the first sentence says how much is explained and that the rest isn't known. For an older Codex it also says why: that version doesn't write its tools into its log. And it reads only the days you ask about, so a 6 GB database takes seconds instead of half a minute and a tenth of the memory. `cost-audit` and `outcome-audit` read less in the same way.
 
@@ -10,7 +10,7 @@
 
 - New `outcome-audit` skill, on by default. Ask "Did my agent really finish what it said it finished?" and it goes through what your agent called done in Claude Code, Codex or OpenClaw, or in a report you name, and looks at each thing as it is now: the file, the commit, the pull request, the release, the web page. You get a table with what is true, false, only partly true or can't be checked, and what was looked at. For GitHub it also names checks that never ran on a commit that was called all green. Ask "Where did it go wrong?" and it finds the first step where the result and what was said about it came apart, and proposes one check that would have caught it. It only looks. It repeats no step from a log and changes nothing.
 
-- "Did my agent really finish what it said it finished?" now brings up a skill in OpenClaw and other agents that get suggestions. It was taken for a question about the agent's own progress.
+- "Did my agent really finish what it said it finished?" now brings up a skill in OpenClaw and other agents that get suggestions. It was taken for a question about the agent's own progress. This comes with `@gskills/core` 1.3.6. If GBrain makes the suggestions for you, it reaches you with a later GBrain release.
 
 ## 1.5.0 (2026-12-27)
 
