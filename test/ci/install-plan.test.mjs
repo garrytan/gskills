@@ -720,7 +720,7 @@ describe("the outputs the workflow reads", () => {
         expect(job["runs-on"], key + " runs-on").toBe(paid ? UBICLOUD : key === "windows.yml:start" ? "windows-latest" : "ubuntu-latest");
         if (paid) {
           expect(hasPr, key + " runs on pull requests").toBe(true);
-          expect([guard, "(" + guard + ") && needs.plan.outputs.run == 'true'", "(github.event_name == 'pull_request' || github.event_name == 'push') && (" + guard + ")"], key + " fork guard").toContain(job.if);
+          expect([guard, "(" + guard + ") && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")"], key + " fork guard").toContain(job.if);
           expect(job["timeout-minutes"], key + " time limit").toBeGreaterThan(0);
         }
         const hasCheckout = (job.steps ?? []).some((s) => String(s.uses ?? "").startsWith("actions/checkout@"));
