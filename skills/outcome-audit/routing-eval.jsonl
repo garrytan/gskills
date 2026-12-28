@@ -1,0 +1,10 @@
+// Routing eval fixtures for skills/outcome-audit. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"did my agent really finish what it said it finished?","expected_skill":"outcome-audit"}
+{"intent":"you told me everything was fixed yesterday. Is it really done?","expected_skill":"outcome-audit"}
+{"intent":"is what this report says really true? Check each thing against the repository","expected_skill":"outcome-audit"}
+{"intent":"the release went out broken. Where did it go wrong?","expected_skill":"outcome-audit"}
+{"intent":"replay the incident step by step and show me what we could have known","expected_skill":"outcome-audit"}
+{"intent":"check what my agent claimed against what is really there","expected_skill":"outcome-audit"}
+{"intent":"are my scheduled jobs really working?","expected_skill":"cron-doctor"}
+{"intent":"is the new version running in production yet?","expected_skill":"verify-release"}
+{"intent":"finish the report I started yesterday","expected_skill":null}

@@ -1275,6 +1275,9 @@
     "oss-radar-compendium": {
       "brain_mode": "none"
     },
+    "outcome-audit": {
+      "brain_mode": "none"
+    },
     "outbound-link-unwrap": {
       "brain_mode": "none"
     },

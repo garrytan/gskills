@@ -1,0 +1,13 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human",
+  "updated_at": "2026-12-28",
+  "do_not_use_when": [
+    "Prove that a deploy that just went out is the build that is running (use verify-release instead).",
+    "Check facts in an article or report against published sources (use fact-check instead).",
+    "See whether an open item in a digest is still open (use live-state-check instead).",
+    "Find scheduled jobs that fail or stopped (use cron-doctor instead).",
+    "Do, finish or ship a piece of work, or ask how far along it is."
+  ]
+}

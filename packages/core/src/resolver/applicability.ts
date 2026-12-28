@@ -1317,12 +1317,15 @@ const NON_SLUG_PREFIX_RE = /^(?:high|low|real|self|cross|full|open|long|short|no
 // "Are my scheduled jobs running?" asks for a check of jobs that run on their own, not how far the agent is.
 const STANDING_JOBS_RE = /^(?!.*\b(?:you|we)\b).*\b(?:cron\s?jobs?|crontab|automations|(?:scheduled|nightly|overnight|hourly|daily|weekly|monthly|recurring|automated)\s+(?:[a-z0-9_-]+\s+)?(?:jobs?|tasks?|runs?|scripts?|workflows?|agents?|stuff|things))\b(?!-)/i;
 
+// "Did my agent really finish what it said it finished?" doubts what was said to be done. The answer is a check, not how far the agent is.
+const OUTCOME_DOUBT_RE = /\b(?:really|actually|truly|genuinely)\b.{0,60}\b(?:you|he|she|it|they|(?:the|my|our|your|that|this)\s+[a-z0-9_-]+(?:\s+[a-z0-9_-]+)?)\s+(?:just\s+)?(?:said|says?|claim(?:s|ed)?|reported|told\s+(?:me|us)|promised)\b/i;
+
 function matchesOpenSubjectStatusInterrogative(
   norm: string,
   hasKnownSlug?: (slug: string) => boolean,
 ): boolean {
   if (norm.length > 320 || !norm.endsWith('?')) return false;
-  if (REQUEST_TO_ACT_RE.test(norm) || QUALITY_EVAL_QUESTION_RE.test(norm) || STANDING_JOBS_RE.test(norm)) return false;
+  if (REQUEST_TO_ACT_RE.test(norm) || QUALITY_EVAL_QUESTION_RE.test(norm) || STANDING_JOBS_RE.test(norm) || OUTCOME_DOUBT_RE.test(norm)) return false;
   const coreQ = norm.replace(CONVERSATIONAL_PREFACE_RE, '').trim() || norm;
   if (NON_STATUS_QUESTION_LEAD_RE.test(norm) || NON_STATUS_QUESTION_LEAD_RE.test(coreQ)) return false;
   const wordCount = coreQ.split(/\s+/).length;

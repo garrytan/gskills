@@ -188,6 +188,13 @@
       "say": "What is filling up your context, and what of it do I never use?",
       "skill": "context-usage",
       "needs": "Node.js 22.13+ and the logs Claude Code, Codex or OpenClaw already keep. No account, no key, nothing is sent anywhere."
+    },
+    {
+      "title": "Check what your agent really finished",
+      "mode": "standalone",
+      "say": "Did my agent really finish what it said it finished?",
+      "skill": "outcome-audit",
+      "needs": "Node.js 22.13+ and the logs Claude Code, Codex or OpenClaw already keep, or a report you name. For GitHub, the GitHub CLI signed in (gh auth login), or public repositories without it. It only looks, and sends nothing else."
     }
   ]
 }

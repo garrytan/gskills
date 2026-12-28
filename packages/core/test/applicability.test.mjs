@@ -2551,3 +2551,12 @@ test('an order about something it does not name brings up no skill, however skil
     assert.equal(classifyStandaloneAbstention(order), null, order);
   }
 });
+
+test('doubting what somebody said is done asks for a check, not for the agent\'s own progress', () => {
+  for (const question of ['Did my agent really finish what it said it finished?', 'did you really finish everything you said was done?', 'has my agent actually done what it claimed?', 'did the import truly load every row the report says?']) {
+    assert.equal(classifyStandaloneAbstention(question), null, question);
+  }
+  for (const question of ['did you finish it?', 'did you really send it?', 'is the export actually done?', 'has the agent finished?', 'did my agent finish the report?']) {
+    assert.equal(classifyStandaloneAbstention(question), 'standalone_status', question);
+  }
+});

@@ -155,6 +155,7 @@ export const LISTS: Record<string, string[]> = {
     "open-drafting-standard",
     "oss-radar-compendium",
     "outbound-link-unwrap",
+    "outcome-audit",
     "page-layout",
     "parametric-cad-prototype",
     "pdf-ingest",
