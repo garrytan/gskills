@@ -16,7 +16,7 @@ export const toolExtra = (family) => RATIOS[family].extra;
 export const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
 export const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 export const readJson = (file) => parse(readText(file) ?? '');
-export const list = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
+export const list = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)); } catch { return []; } };
 
 export async function eachLine(file, fn, wanted = () => true) {
   const input = fs.createReadStream(file, 'utf8');
