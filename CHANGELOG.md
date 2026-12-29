@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- "My computer got stolen, how do I get my agent back" now suggests `brain-restore`, and "set up a nightly backup so I can restore my agent" suggests `brain-backup` first. "I deleted my agent by accident" still suggests nothing: ask to "restore my agent".
+
 Six new skills in a new set, `extras`. A normal install leaves them out; add them with `gskills add extras`.
 
 - New `web-artifact` skill. Ask for a planner, a calculator, a comparison or a dashboard and your agent makes one page you can use on a phone, in one file that works offline, and tries it in a browser before you get it.
