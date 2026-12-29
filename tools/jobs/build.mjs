@@ -126,7 +126,7 @@ export function renderJobs({ files, text }) {
     "",
     "## Install",
     "",
-    "Without a configured GBrain, a plain `install.mjs --yes` installs " + standalonePhrase + ", including every job marked **standalone** below. Jobs marked **standalone (opt-in)** need one more word: pass `--set <set>`, or run `gskills add <set>` or `gskills add <skill>` later. `--all` installs every set. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.",
+    "Without a configured GBrain, a plain `install.mjs --yes` installs " + standalonePhrase + ", including every job marked **standalone** below; jobs marked **standalone (opt-in)** are excluded until you add them: pass `--set <set>`, or run `gskills add <set>` or `gskills add <skill>` later. `--all` installs every set. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.",
     "",
     "Each job shows the command for a new install. It installs for every harness it finds (Claude Code, Codex or both); add `--harness claude-code` or `--harness codex` to pick one. [Install and upgrade](install.md) says what it changes.",
     "",

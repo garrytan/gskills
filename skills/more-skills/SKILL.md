@@ -22,6 +22,10 @@ others are on this computer too and take one command to add. Use this when the
 person asks what else there is, or asks for a job that no skill in your list
 does.
 
+In Claude Code, Codex, Gemini CLI, Hermes and Muse Code, a `gskills_more` note
+beside the message can already name the skill that fits. Then use that one: the
+note has the command, and gskills has recorded that it was offered.
+
 ## Look
 
 ```bash

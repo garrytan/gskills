@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+A new install starts with a shorter list of skills: 48 with GBrain instead of 62, and 26 without GBrain instead of 117. **An install you already have keeps every skill**, also the ones you never used, and a skill you switched off stays off. A short list costs less of your agent's context, and Claude Code no longer has to cut the descriptions your agent chooses by.
+
+- New `gskills more` command. It lists every skill you could still add, one line each. `gskills add <skill>` adds one, `gskills add <set>` adds a kind of work, and `./install.mjs --all` gives you everything.
+
+- New `more-skills` skill, on by default. When you ask for something that a skill you don't have would do, your agent tells you once that it exists and gives you the command. In Claude Code, Codex, Gemini CLI, Hermes and Muse Code, the message hook spots the fitting skill by itself, on this computer, and names it at most once per install. On Hermes only the owner gets that note.
+
+- With GBrain, 15 skills are now optional. Ten of them are in a new set, `brain-extras`; `techmeme` and `newsletter-crawler` are in `social-intel`, `quote-card` in `documents`, `essay-review` in `writing` and `personalized-travel-atlas` in `events`.
+
+- `--set <name>` now always adds to the default list. Without GBrain it used to leave out all other sets.
+
 Six new skills in a new set, `extras`. A normal install leaves them out; add them with `gskills add extras`.
 
 - New `web-artifact` skill. Ask for a planner, a calculator, a comparison or a dashboard and your agent makes one page you can use on a phone, in one file that works offline, and tries it in a browser before you get it.
