@@ -55,19 +55,7 @@ export function spacingReport(pdf, name = pdf) {
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const files = process.argv.slice(2);
   if (!files.length || files.some(f => f.startsWith('-'))) { console.error('usage: node letterspacing.mjs file.pdf [more.pdf ...]'); process.exit(2); }
-  let code = 0;
-  for (const f of files) {
-    try {
-      const r = checkPdf(f);
-      if (r.bad.length) {
-        code = Math.max(code, 1);
-        console.log('FAIL  ' + f + ': letters are snapped to whole pixels on ' + r.bad.length + ' of ' + r.pages + ' pages (first: ' + r.bad.slice(0, 5).join(', ') + '). Print it again with Chrome started with --font-render-hinting=none. If it still fails, set hintstyle to hintslight in the fontconfig settings.');
-      } else if (!r.checked) { code = 2; console.log('SKIP  ' + f + ': too little text to check, not counting fixed-pitch text; look at the letter spacing yourself.'); }
-      else console.log('PASS  ' + f + ': letter spacing is fine on the ' + r.checked + ' of ' + r.pages + ' pages with enough text to check.');
-    } catch (e) {
-      code = 2;
-      console.error('letterspacing.mjs: ' + (e.code === 'ENOENT' ? 'pdftotext (from Poppler) is not installed; ask the user before installing it (macOS: brew install poppler; Debian/Ubuntu: apt-get install poppler-utils)' : 'could not read ' + f + ': ' + String(e.stderr || e.message).trim().split('\n')[0]));
-    }
-  }
-  process.exit(code);
+  const reports = files.map(f => spacingReport(f));
+  for (const r of reports) console.log(r.text);
+  process.exit(Math.max(...reports.map(r => r.code)));
 }
