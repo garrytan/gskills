@@ -237,6 +237,21 @@ describe('the rules for a report', () => {
     expect(await send(s.paths, s.env, Date.now() + 3 * DAY)).toBe(false);
   });
 
+  test('a sender that finds the counts just taken by another one leaves them alone', async () => {
+    const s = small('telemetry-taken');
+    s.ready();
+    count(s.paths, s.env, { event: 'skills', skill: 'qr-code' });
+    const [real, taken] = [fs.readFileSync, s.file('part-1-1.jsonl')];
+    fs.readFileSync = (file, ...rest) => {
+      if (file === s.file('events.jsonl') && !fs.existsSync(taken)) fs.renameSync(file, taken);
+      return real(file, ...rest);
+    };
+    try { expect(await send(s.paths, s.env)).toBe(false); } finally { fs.readFileSync = real; }
+    expect(fs.existsSync(taken)).toBe(true);
+    expect(await send(s.paths, s.env)).toBe(true);
+    expect(JSON.parse(s.server.got[0].body).events[0].counts).toEqual({ 'qr-code': 1 });
+  });
+
   test('turning the counts off drops what waits, and counts older than a week never go out', async () => {
     const s = small('telemetry-drop');
     s.ready();
