@@ -34,6 +34,16 @@ sha256sum dist/gskills-manifest.json
 
 Put the commit and that sha256 in the release notes. Then `install.mjs --release v1.0.0 --expect-commit <commit> --expect-manifest <sha256>` installs exactly that release (see [Install a named release](install.md#install-a-named-release)). The `stable` tag marks the release `gskills updates` compares an install with.
 
+## The install archive
+
+The release run also puts `gskills-install-<tag>.tar.gz` on the release's GitHub page, with its sha256 in a file beside it. It holds only what an install needs (the skills, the installer and the manifest), about 6 MB, for a program that installs gskills without cloning the repository. Unpack it with its file modes. A release that is already out can be packed again from its checkout and its manifest, and gives the same archive:
+
+```bash
+node tools/release/archive.mjs --manifest dist/gskills-manifest.json --out dist/
+```
+
+GBrain unpacks it and calls `install.mjs --from-gbrain` ([the call and its answers](../lib/install/ERRORS.md#exit-codes-when-gbrain-starts-the-install)). Before anything is installed, that call compares every unpacked file with the manifest.
+
 ## gskills_check_manifest_stale
 
 The manifest does not describe this tree: a file was added, removed, changed or had its executable bit changed after it was built; its sets, skill digests or formatting differ; its commit, tag or recorded checks are not this checkout's; or the tree has uncommitted changes or is not a git checkout. The finding names each file that differs, with the sha256 the manifest lists and the one the tree has (up to 20 files), and each identity field that differs. Fix: build it again from this tree with `node tools/release/manifest.mjs build --out <dir>`.

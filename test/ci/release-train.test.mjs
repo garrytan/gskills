@@ -205,6 +205,78 @@ describe("release-train.yml", () => {
     });
   });
 
+  describe("the install archive", () => {
+    const { run, env } = publish.steps[step(publish.steps, "Publish @gskills/core")];
+    const digest = (text) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+    const [core, archive] = ["gskills-core-1.0.0.tgz", "gskills-install-v1.7.0.tar.gz"];
+
+    // A gh that keeps a release's files in a folder; no folder means no release.
+    const attempt = ({ runtime = "true", name = archive, there = null, change = null } = {}) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gskills-publish-assets-"));
+      try {
+        const [out, release] = ["release-out", "release"].map((n) => path.join(dir, n));
+        fs.mkdirSync(out);
+        for (const n of [core, archive]) { fs.writeFileSync(path.join(out, n), n); fs.writeFileSync(path.join(out, n + ".sha256"), digest(n) + "  " + n + "\n"); }
+        if (change) fs.writeFileSync(path.join(out, change), "other bytes");
+        if (there) { fs.mkdirSync(release); for (const [n, text] of Object.entries(there)) fs.writeFileSync(path.join(release, n), text); }
+        fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash
+R="${release}"
+case "$2" in
+  view) [ -d "$R" ] || { echo "release not found" >&2; exit 1; }; ls "$R";;
+  create) mkdir "$R"; for f in "$@"; do [ ! -f "$f" ] || cp "$f" "$R/"; done;;
+  upload) [ "$#" -eq 4 ] && cp "$4" "$R/";;
+  download) cp "$R/$5" "$7/";;
+  *) exit 2;;
+esac
+`, { mode: 0o755 });
+        const r = spawnSync("bash", ["-e", "-c", run], { cwd: dir, env: { PATH: dir + path.delimiter + process.env.PATH, RUNNER_TEMP: dir, NEXT_TAG: "v1.7.0", RUNTIME_CHANGED: runtime, TGZ_NAME: core, EXPECTED_TGZ_SHA: digest(core), ARCHIVE_NAME: name, EXPECTED_ARCHIVE_SHA: name && digest(archive) }, encoding: "utf8" });
+        return { status: r.status, files: fs.existsSync(release) ? fs.readdirSync(release).sort() : [], said: r.stdout + r.stderr };
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const pair = (n) => [n, n + ".sha256"];
+
+    test("goes out with every release, also when only skills changed", () => {
+      expect(attempt()).toMatchObject({ status: 0, files: [...pair(core), ...pair(archive)] });
+      expect(attempt({ runtime: "false" })).toMatchObject({ status: 0, files: pair(archive) });
+      expect(env.ARCHIVE_NAME).toBe("${{ needs.plan-and-verify.outputs.archive_name }}");
+      expect(doc.jobs["plan-and-verify"].outputs).toMatchObject({ archive_name: "${{ steps.archive.outputs.name }}", archive_sha256: "${{ steps.archive.outputs.sha256 }}" });
+    });
+
+    test("is added to a release that lacks it, and never replaces one", () => {
+      expect(attempt({ there: { [core]: core } })).toMatchObject({ status: 0, files: [...pair(core), ...pair(archive)] });
+      const other = attempt({ there: { [archive]: "older bytes" } });
+      expect(other.status).toBe(1);
+      expect(other.said).toContain("Refusing to overwrite existing release asset " + archive);
+    });
+
+    test("is not published when it isn't the file the first job checked", () => {
+      for (const change of [archive, archive + ".sha256"]) expect(attempt({ change })).toMatchObject({ status: 1, files: [] });
+    });
+
+    test("is left out for a repair of a release from before it", () => {
+      expect(attempt({ name: "" })).toMatchObject({ status: 0, files: pair(core) });
+      const pack = steps[step(steps, "Pack the install archive")];
+      expect(step(steps, "Pack the install archive")).toBeLessThan(step(steps, "Save verified release artifacts"));
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gskills-old-tag-"));
+      try {
+        const r = spawnSync("bash", ["-e", "-c", pack.run], { cwd: dir, env: { PATH: process.env.PATH, GITHUB_OUTPUT: path.join(dir, "output") }, encoding: "utf8" });
+        expect(r.status).toBe(0);
+        expect(fs.existsSync(path.join(dir, "output"))).toBe(false);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("is looked for when a release is resumed or repaired", () => {
+      const list = /EXPECTED=\([\s\S]*?\n( +)if [^\n]*fi\n/.exec(plan)[0];
+      const names = (cwd) => spawnSync("bash", ["-e", "-c", list + 'printf "%s\\n" "${EXPECTED[@]}"'], { cwd, env: { PATH: process.env.PATH, EXPECTED_TGZ: core, NEXT_TAG: "v1.7.0" }, encoding: "utf8" }).stdout.trim().split("\n");
+      expect(names(REPO)).toEqual([...pair(core), ...pair(archive)]);
+      expect(names(os.tmpdir())).toEqual(pair(core));
+    });
+  });
+
   test("the publish job stops when an existing tag is not the verified commit", () => {
     const list = publish.steps;
     expect(list[0].with.ref).toBe("${{ needs.plan-and-verify.outputs.head_sha }}");

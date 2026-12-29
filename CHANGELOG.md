@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- GSkills can now come with GBrain. When a coming GBrain release connects Claude Code or Codex for the first time, it can add GSkills in the same step, without a question. Every skill is there when you ask for it, nothing speaks up by itself, and GBrain works even when this step fails. Whoever has GSkills already, or removed it, is left alone. Connect a second program later, and `gbrain setup codex --gskills` adds GSkills there too. Usage counts start only for somebody new to both, and never for somebody who only updates GBrain. Each release now also has a small install archive with its checksum for this.
+
+- Installing or updating GSkills no longer switches GBrain's own hooks back on. If you connected GBrain with `--no-hooks`, the installer turned those hooks on. If that happened to you, `gbrain setup claude-code --no-hooks` takes them away again, and now they stay away.
+
 - New `skill-library-cleanup` skill, in the default set: every new install gets it, with or without GBrain. Say "I have too many skills" and it finds exact copies and skills that overlap, and gives you one list: keep, merge, retire. Nothing goes without your yes. Before a merge it saves the old skill byte for byte, then tests old against new with questions the merging agent never sees; if the merged one does worse, you keep both. You hear how many model calls a test takes and roughly what it costs before it starts. One command brings a skill back. Skills that gskills installed are left alone; `gskills skills off <name>` turns those off.
 
 - "My computer got stolen, how do I get my agent back" now suggests `brain-restore`, and "set up a nightly backup so I can restore my agent" suggests `brain-backup` first. "I deleted my agent by accident" still suggests nothing: ask to "restore my agent".
