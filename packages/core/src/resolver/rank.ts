@@ -344,17 +344,36 @@ function collectQueryHits(
   const expandedSources: Array<readonly string[] | undefined> = [];
   const termToQi = new Map<string, number>();
   let idfSum = 0;
+  // An intent cue's words count only on skills whose name holds one of its name words.
+  const cueDocs = new Map<number, Set<number>>();
+  for (const q of qAll) {
+    if (!q.cue?.name) continue;
+    const ti = ix.termIndex(q.term);
+    if (ti < 0) continue;
+    const { docs, tfs } = ix._postingsView(ti);
+    for (let k = 0; k < docs.length; k++) {
+      if ((k & 4095) === 4095) check();
+      if (!tfs[k * 3]) continue;
+      let set = cueDocs.get(q.cue.group);
+      if (!set) { set = new Set(); cueDocs.set(q.cue.group, set); }
+      set.add(docs[k]!);
+    }
+  }
+  const cueSets: Array<Set<number> | undefined> = [];
   for (const q of qAll) {
     const ti = ix.termIndex(q.term);
     if (ti < 0) continue;
+    const only = q.cue ? cueDocs.get(q.cue.group) : undefined;
+    if (q.cue && !only) continue;
     const localDf = ix.df(ti);
     const localIdf = Math.log(1 + (ix.n - localDf + 0.5) / (localDf + 0.5));
     const globalDf = corpus ? corpus.dfOf(q.term) : localDf;
-    const idf = Math.log(1 + (totalN - globalDf + 0.5) / (globalDf + 0.5));
+    const idf = q.cue?.name ? maxIdf(totalN) : Math.log(1 + (totalN - globalDf + 0.5) / (globalDf + 0.5));
     idfSum += q.weight * idf;
     termToQi.set(q.term, qIx.length);
     qIx.push({ term: q.term, weight: q.weight, direct: q.direct, ti, idf, localIdf });
     expandedSources.push(q.expandedFrom);
+    cueSets.push(only);
   }
 
   const nq = qIx.length;
@@ -388,10 +407,12 @@ function collectQueryHits(
 
   for (let qi = 0; qi < nq; qi++) {
     const q = qIx[qi]!;
+    const only = cueSets[qi];
     const { docs, tfs } = ix._postingsView(q.ti);
     for (let k = 0; k < docs.length; k++) {
       if ((k & 4095) === 4095) check();
       const doc = docs[k]!;
+      if (only && !only.has(doc)) continue;
       let t = 0;
       let nameT = 0;
       let mask = 0;
@@ -417,11 +438,13 @@ function collectQueryHits(
     for (let k = 0; k < pIds.length; k++) {
       if ((k & 4095) === 4095) check();
       const u = pIds[k]!;
+      if (only && !only.has(ix.phraseDoc[u]!)) continue;
       let arr = phraseHits.get(u);
       if (!arr) { arr = []; phraseHits.set(u, arr); touchedDocs.add(ix.phraseDoc[u]!); }
       arr.push(qi);
     }
 
+    if (only) continue;
     const { refs, tfs: rtfs } = ix._refPostingsView(q.ti);
     for (let k = 0; k < refs.length; k++) {
       if ((k & 4095) === 4095) check();

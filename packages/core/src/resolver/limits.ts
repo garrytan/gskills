@@ -31,6 +31,10 @@ export const V4_GATE_SINGLE_TERM_FLOOR = 0.9;
 export const V4_GATE_SINGLE_TERM_LONG_LEN = 5;
 export const V4_GATE_SINGLE_TERM_LONG_FLOOR = 1.4;
 export const V4_GATE_BODY_ONLY_FLOOR = 1.15;
+/** A question about wording, meaning or arithmetic mentions a skill's words without asking for its work: its gate is this much higher. */
+export const ASIDE_GATE_SCALE = 2;
+/** A message whose own words reach this ratio is ranked on them alone; below it, intent cues (intent-cues.ts) join in. */
+export const CUE_MAX_RATIO = 1;
 /** Minimum parent/child score ratio for promoting a matched composing parent above its matched required helper. */
 export const COMPOSE_PARENT_PROMOTE_MIN_RATIO_FRAC = 0.6;
 
