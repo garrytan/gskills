@@ -102,8 +102,9 @@ import { assertValidApplicabilitySettings, readResolverSettings, type ResolverSe
 import { formatCliPrefix, ResolverError, shellQuote } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
-import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
-import { lexTerms, queryTermsWithIntent, stripNegatedClausesDetailed, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
+import { ASIDE_GATE_SCALE, CUE_MAX_RATIO, EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
+import { isAsideQuestion } from './intent-cues.js';
+import { lexTerms, queryTermsWithIntent, withIntentCues, stripNegatedClausesDetailed, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { NGRAM_FLOOR } from './ngram.js';
@@ -515,7 +516,7 @@ export { EXCLUDE_MAX, MATCH_STRENGTHS, TOP_K_DEFAULT, TOP_K_MAX, type MatchStren
 export const RESUGGEST_AFTER_TURNS = 10;
 export const STAT_CHECK_INTERVAL_MS = 60_000;
 /** Stat calls one turn may spend on the freshness sweep; a larger catalog is swept over several turns. */
-export const STAT_CHECK_SLICE = 1024;
+export const STAT_CHECK_SLICE = 512;
 
 export interface TurnInput {
   message: string;
@@ -1560,6 +1561,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // A mixed turn is matched on its work part; named skills still read the whole message.
     const matchMessage = turnAct?.act === 'mixed' ? workPart(turnAct.residual, positiveMessage) : positiveMessage;
     const positiveQuery = queryTermsWithIntent(matchMessage);
+    const aside = isAsideQuestion(matchMessage);
     const negatedAll = positiveMessage !== input.message
       && positiveQuery.terms.length === 0
       && !/[$@\/][\p{L}\p{N}]/u.test(positiveMessage);
@@ -1609,8 +1611,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       nDirect: number,
       { directMatches, bodyOnly, nameHit, wholeTrigger }: ReturnType<RankResult['gateStats']>,
     ): boolean => {
-      const gate = input.top_gate;
-      if (gate === undefined || gate <= 0) return true;
+      if (input.top_gate === undefined || input.top_gate <= 0) return true;
+      const gate = input.top_gate * (aside ? ASIDE_GATE_SCALE : 1);
       if (wholeTrigger && ratio + V4_GATE_NGRAM_WEIGHT * ngramSim >= gate) return true;
       if (ratio < gate) return false;
       if (!loaded[c]!.ix.hasNgrams) return true;
@@ -1629,8 +1631,15 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const thr = (V4_GATE_BASE + V4_GATE_CATALOG_SLOPE * Math.log(Math.max(1, total / V4_GATE_CATALOG_REF)) + lenTerm) * scale;
       return ratio + V4_GATE_NGRAM_WEIGHT * ngramSim >= thr;
     };
-    const rankText = (text: string, precomputed?: { terms: QueryTerm[]; intentText: string }): RankResult[] =>
-      loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus, precomputed); check(); return r; });
+    const rankAll = (text: string, query: { terms: QueryTerm[]; intentText: string }): RankResult[] =>
+      loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus, query); check(); return r; });
+    // The words themselves decide; everyday phrasing only fills in when they point nowhere strong.
+    const rankText = (text: string, query: { terms: QueryTerm[]; intentText: string } = queryTermsWithIntent(text)): RankResult[] => {
+      const found = rankAll(text, query);
+      const top = Math.max(0, ...found.map(r => r.ranked[0]?.ratio ?? 0));
+      const cued = top < CUE_MAX_RATIO ? withIntentCues(query) : null;
+      return cued ? rankAll(text, cued) : found;
+    };
     const hasNgramQualifying = (rs: readonly RankResult[]): boolean => rs.some((r, c) =>
       r.ranked.some(x => {
         if (!(x.ngramSim > NGRAM_FLOOR)) return false;
