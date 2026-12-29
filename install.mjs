@@ -4,8 +4,11 @@
 // "node install.mjs" it is only a comment, so install() makes the same check.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fromGbrain } from './lib/install/from-gbrain.mjs';
 import { install } from './lib/install/main.mjs';
 import { ignoreClosedPipe } from './lib/install/util.mjs';
 
 ignoreClosedPipe();
-process.exitCode = await install(process.argv.slice(2), { srcDir: path.dirname(fileURLToPath(import.meta.url)) });
+const argv = process.argv.slice(2);
+const start = argv.some((a) => a.split('=')[0] === '--from-gbrain') ? fromGbrain : install;
+process.exitCode = await start(argv, { srcDir: path.dirname(fileURLToPath(import.meta.url)) });

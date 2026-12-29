@@ -8,6 +8,8 @@ gskills counts how it's used, without your name or any ID, so we can see what br
 | install it for the first time in Europe, or on a computer set to UTC or without a time zone | off, unless you say yes to the installer's question. No answer means no. |
 | already had gskills, whatever you update or install again | as they were: off, unless you turned them on yourself |
 | turned them off | off, also after an update, a new install, or an uninstall and an install |
+| get it with GBrain, as somebody new to both | the same as a first install: on outside Europe, and GBrain shows you the notice. Off if GBrain's own counts are off. |
+| get it with GBrain, and had GBrain before | off, and off is saved |
 | install it in a container, on a cloud agent's machine, in CI, with `--quiet`, or with `DO_NOT_TRACK` set | off, and nothing asks |
 
 To turn them off: `gskills telemetry off`.
