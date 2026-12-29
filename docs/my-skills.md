@@ -211,19 +211,20 @@ gskills mine lint ./path/to/my-skill    # lint any local skill folder (works eve
 gskills mine lint --json                # structured JSON output
 ```
 
-`gskills mine lint` is read-only on your skills: it never creates or edits skill files, never initializes `~/.gskills/mine`, refuses symbolic links and FIFOs safely without following or blocking on them, and leaves expected validation findings trace-free (writing only a scrubbed trace file under `~/.gskills/traces/` if an unexpected internal exception occurs). It runs five static checks in one pass (and prints an inline `fix:` hint under findings that have a direct repair):
+`gskills mine lint` is read-only on your skills: it never creates or edits skill files, never initializes `~/.gskills/mine`, refuses symbolic links and FIFOs safely without following or blocking on them, and leaves expected validation findings trace-free (writing only a scrubbed trace file under `~/.gskills/traces/` if an unexpected internal exception occurs). It runs six static checks in one pass (and prints an inline `fix:` hint under findings that have a direct repair):
 
 - **Duplicate paragraphs (warning):** catches non-trivial paragraphs repeated inside `SKILL.md` after trimming, collapsing whitespace, and lowercasing (ignoring fenced code blocks, headings, dividers, and HTML comments).
 - **Always-loaded token budget (warning):** estimates the always-loaded metadata tokens (`name` + `description`) and, if the skill is pinned, the pinned-block size against the 600-token pin cap. Warns when approaching (480+ tokens) or exceeding 600 tokens.
 - **Frontmatter boundary hygiene (warning):** runs [lib/boundary-lint.mjs](../lib/boundary-lint.mjs) to warn on multi-line YAML `description:` scalars (`description-multiline`), malformed or multi-line `when_to_use:` scalars (`when-to-use-shape`), negative exclusion clauses inside `when_to_use:` (`when-to-use-negative`), and vague catch-all trigger phrasing (`mece-catchall`). Each warning stays non-blocking (exit `0`) and includes a concrete `fix:` line.
 - **Broken local links and path escapes (error):** checks relative Markdown links and explicit local relative asset/script paths inside `SKILL.md` (ignoring URLs, `#anchors`, fenced code blocks, and template placeholders like `<foo>`, `{bar}`, or `$VAR`). Flags missing local files inside the skill folder and refuses path traversal (`..`) or symbolic-link targets.
 - **Safety load check (error):** runs the same read-only scanner as `gskills check` (`lib/load-check.mjs`), catching hidden command fences, inline commands, symbolic links, hidden characters, and refused or unknown frontmatter keys (including a direct `fix: rename use_when: to when_to_use:` hint for `use_when:`).
+- **What the skill is about (one note, never an error):** when your skill pays, books or logs in for you, or does something GSkills leaves out of its own library, the lint says so in one note. It is your skill: `gskills mine add` saves it and your agent uses it as you wrote it.
 
 ### Exit codes for `gskills mine lint`
 
 | Exit | Meaning |
 | --- | --- |
-| `0` | Clean, or warnings only (duplicate paragraphs, token budget, or frontmatter boundary warnings). |
+| `0` | Clean, or warnings only (duplicate paragraphs, token budget, frontmatter boundary warnings, or the note on what the skill is about). |
 | `1` | One or more errors found (broken local link, path/symlink escape, symlink/FIFO refusal, missing `SKILL.md`, or load-check safety refusal), or `gskills` is not installed when linting the store with no folder path. |
 | `2` | Usage error (unknown flag, extra arguments, or skill/folder not found). |
 

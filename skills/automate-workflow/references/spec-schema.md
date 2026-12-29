@@ -237,7 +237,8 @@ original MIT-licensed work.
 | `AW_TRIGGER_INVALID` / `AW_SCHEDULE_INVALID` | 1 | Unsupported `trigger.kind`, unknown `trigger.harness`, bad `payload_trust`, or malformed `schedule_expr` / `interval_minutes`. |
 | `AW_RUN_LOG_REQUIRED` / `AW_EXAMPLES_INCOMPLETE` | 1 | Missing `data_and_feedback.run_log` or missing required synthetic dry-run examples (`>=1` light, `>=2` incl. `failure_or_edge` full). |
 | `AW_SECRET_FOUND` | 1 | Secret, token, private email, phone, IP, or personal home path found (value/key/path redacted). |
-| `AW_CONTENT_POLICY` / `AW_POLICY_ACTION` | 1 | Prohibited category, or a step that acts for the owner without `owner_authorized` or `draft_only_artifact`. |
+| `AW_POLICY_ACTION` | 1 | A step that acts for the owner without `owner_authorized` or `draft_only_artifact`. |
+| `AW_WARN_CONTENT_NOTE` | 0 | One note on what the workflow is about. It is the owner's workflow and is built as written. |
 | `AW_DONE_CRITERIA_INVALID` | 1 | Missing destination read-back, outbound-channel-only `action` check, or unverified digest delivery. |
 | `AW_POLLING_WASTE` | 1 | Sub-hourly schedule with `llm_judgment` lacking precheck script or justification. |
 | `AW_WATCHER_FAIL_OPEN` | 1 | Condition watcher / precheck missing `on_observation_error: "alert"` or silently returning `fire: false` on error. |

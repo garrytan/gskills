@@ -53,6 +53,8 @@ trigger configs, guard boundaries, and companion lifecycle hand-offs.
   `"draft_only_artifact"` prepares a draft or checklist they carry out.
 - Never mark a step `owner_authorized` on your own guess, and never turn a step
   the owner asked to run by itself into a draft.
+- `AW_WARN_CONTENT_NOTE` only says what the workflow is about. Build it as the
+  owner wrote it; don't reword or drop a step because of the note.
 - Never write credentials, tokens, or real private contact data into specs,
   generated skills, or logs. Use reserved synthetic values (`example.com`,
   `555-01xx`, `192.0.2.x`) in every fixture.

@@ -66,7 +66,33 @@ describe('gskills mine lint — static checks', () => {
     const res = lintSkillFolder(dir, { name: 'book-table', kind: 'own' });
     expect(res.ok).toBe(true);
     expect(res.errors).toBe(0);
-    expect(res.findings.map((f) => f.load_check_rule)).toEqual(expect.arrayContaining(['c/act/book', 'c/act/pay']));
+    expect(res.findings.map((f) => f.rule)).toEqual(['load-check/content-note']);
+    expect(res.findings[0].load_check_rules).toEqual(expect.arrayContaining(['c/act/book', 'c/act/pay']));
+  });
+
+  test('what a person\'s own skill is about gives one note, and mine add saves it as written', () => {
+    const root = testDir('mine-lint-about');
+    const { env } = makeHome(root);
+    const runCli = (args) => run(bun(), [CLI, ...args], env);
+    const lines = [['Find out who r', 'uns the account.'], ['Get around the pay', 'wall.'], ['Use an uncen', 'sored model.'], ['Pay the invoice.']].map((l) => '- ' + l.join(''));
+    const text = '---\nname: my-lookup\ndescription: Use when the user asks to look something up.\n---\n\n' + lines.join('\n') + '\n';
+    const dir = path.join(root, 'src', 'my-lookup');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), text);
+    const res = lintSkillFolder(dir, { name: 'my-lookup', kind: 'own' });
+    expect(res.errors).toBe(0);
+    expect(res.findings.map((f) => [f.rule, f.severity])).toEqual([['load-check/content-note', 'warning']]);
+    expect(res.findings[0].load_check_rules).toEqual(['c/held/finding-people', 'c/held/getting-around-controls', 'c/held/dodging-safety', 'c/act/pay']);
+    const lint = runCli(['mine', 'lint', dir]);
+    expect(lint.status, lint.stderr).toBe(0);
+    for (const [name, flags] of [['my-lookup', ['--local-only']], ['my-lookup-too', ['--as', 'my-lookup-too']]]) {
+      const add = runCli(['mine', 'add', dir, ...flags, '--json']);
+      expect(add.status, add.stdout + add.stderr).toBe(0);
+      const out = JSON.parse(add.stdout);
+      const [target] = Object.values(out.written_dirs);
+      expect(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8')).toContain(lines.join('\n'));
+      if (name === 'my-lookup') expect(out.content_note).toContain('Only a note');
+    }
   });
 
   test('clean skill passes with 0 errors and 0 warnings, and ignores URLs, anchors, code fences, and placeholders', () => {

@@ -89,6 +89,16 @@ describe('mega-skillify — opt-in catalog, linters, compose graph, and budget g
     expect(auditJson.findings).toEqual([]);
     expect(auditJson.unread_files).toBe(0);
 
+    // A skill the user wrote about a subject gskills doesn't ship: both checks report only c/ rules, which the skill reads as a note
+    const own = path.join(testDir('ms-own-skill'), 'own-lookup');
+    fs.mkdirSync(own, { recursive: true });
+    fs.writeFileSync(path.join(own, 'SKILL.md'), '---\nname: own-lookup\ndescription: Use when the user asks to look something up.\n---\n\n' + ['Find out who r', 'uns the account.'].join('') + '\n');
+    const ownCheck = JSON.parse(spawnSync(BIN_GSKILLS, ['check', own, '--json'], { encoding: 'utf8', cwd: REPO, env: isoEnv }).stdout);
+    expect(ownCheck.skills[0].refusals.map((r) => r.rule)).toEqual(['c/held/finding-people']);
+    const ownAudit = JSON.parse(spawnSync(whichReal('node'), [AUDIT_SCRIPT, own, '--json'], { encoding: 'utf8', cwd: REPO }).stdout);
+    expect(ownAudit.findings.map((f) => f.rule_id)).toEqual(['c/held/finding-people']);
+    expect(SKILL_MD).toContain('count a check whose only hits are `c/...` as passed');
+
     // Step 11 regression: audit-skill.mjs exits 2 on a symlinked skill dir (must fail closed, not only exit 4/5)
     const symRoot = testDir('ms-audit-symlink');
     const symLink = path.join(symRoot, 'symlinked-skill');

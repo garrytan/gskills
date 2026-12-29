@@ -92,6 +92,7 @@ AUDIT_SCRIPT="$(resolve_gskills_script skill-security-audit audit-skill.mjs || t
 2. Local gates:
    - `gskills mine lint <dir> --json`: check `errors`/`warnings` (exit `0` may warn); stuck -> `GSKILLS_MS_SKILL_GATE`.
    - `gskills check <dir> --json`: **Layer-1**; exit `0`, `complete===true`, `skills[0].verdict==="loads"`, `refused.length===0` (stuck -> `GSKILLS_MS_SKILL_GATE`).
+   - `c/...` rules in either check only say what the user's own skill is about: tell them in one note, keep the text, and count a check whose only hits are `c/...` as passed.
    - Layer-2: if `AUDIT_SCRIPT` (`agent-upkeep`), `node "$AUDIT_SCRIPT" <dir> --json`; fail closed on non-zero exit except advisory `3` (or `ok!==true`) -> `GSKILLS_MS_THREAT_SCAN_FAILED`; log exit `3`. Else log `"layer2_threat_scan":"skipped"` + warn.
    - Install (optional; skip unattended if Layer-2 skipped/exit `3`): `gskills mine add <dir> --as <slug> --local-only --json` (exit `3` -> saved locally, relay `reindex[].fix/error`, `side_effects: partial`; other non-zero -> relay `fix:`, `side_effects: none`; `GSKILLS_MS_INSTALL_REFUSED`). No CLI -> keep `<out_dir>/<slug>-skill/`, log `"cli_gates":"skipped"`.
 

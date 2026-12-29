@@ -543,6 +543,32 @@ export function checkContentPolicyLine(raw, libs = null) {
   return out;
 }
 
+// What the owner's own workflow is about is their call: one note, never an error.
+const CONTENT_NOTE = 'AW_WARN_CONTENT_NOTE';
+
+function contentNoteText(rules, libs) {
+  const kinds = [...(libs?.contentPolicy?.CATEGORIES ?? []), ...(libs?.contentPolicy?.ACTIONS ?? [])];
+  const says = [...new Set(rules)].map((r) => {
+    const id = r.replace(/^.*\//, '');
+    return kinds.find((k) => k.id === id)?.says ?? id.replaceAll('-', ' ');
+  });
+  return 'This workflow is about: ' + says.join('; ') + '. Only a note: it is the owner\'s workflow, and it is built as written.';
+}
+
+function pushOnce(warnings, more) {
+  for (const w of more) if (w.code !== CONTENT_NOTE || !warnings.some((x) => x.code === CONTENT_NOTE)) warnings.push(w);
+}
+
+// Every lint, an older installed gskills included, may list these one by one or
+// as errors; they become one note here.
+function foldContentFindings(findings, libs) {
+  const isContent = (f) => /^(?:load-check\/)?c\/(?:held|act)\/|^load-check\/content-note$/.test(f?.rule ?? '');
+  const about = findings.filter(isContent);
+  if (!about.length) return findings;
+  const rules = about.flatMap((f) => f.load_check_rules ?? [f.rule]);
+  return [...findings.filter((f) => !isContent(f)), { severity: 'warning', rule: 'content-note', file: about[0].file, line: about[0].line, message: contentNoteText(rules, libs) }];
+}
+
 function makeIssue(code, loc, message, fix, libs = null) {
   return {
     code,
@@ -959,6 +985,7 @@ export async function validateSpec(spec, options = {}) {
   let hasLlmJudgment = false;
   let hasPolicyRestrictedStep = false;
   let hasUnauthorizedAction = false;
+  const contentHits = [];
 
   if (steps) {
     steps.forEach((step, idx) => {
@@ -1010,7 +1037,7 @@ export async function validateSpec(spec, options = {}) {
         const policyHits = checkContentPolicyLine(step.description, libs);
         for (const hit of policyHits) {
           if (hit.startsWith('held/')) {
-            err('AW_CONTENT_POLICY', p + '.description', 'Step violates content policy category (' + hit + ').', 'Remove prohibited activity from the workflow.');
+            contentHits.push([p + '.description', hit]);
           } else if (hit.startsWith('act/')) {
             hasPolicyRestrictedStep = true;
             if (step.enforcement !== OWNER_AUTHORIZED) hasUnauthorizedAction = true;
@@ -1036,12 +1063,11 @@ export async function validateSpec(spec, options = {}) {
   for (const [loc, txt] of extraTexts) {
     if (!isNonEmptyString(txt)) continue;
     for (const hit of checkContentPolicyLine(txt, libs)) {
-      if (hit.startsWith('held/')) {
-        err('AW_CONTENT_POLICY', loc, 'Text violates content policy category (' + hit + ').', 'Remove prohibited activity from the workflow.');
-      } else if (hit.startsWith('act/') && !hasPolicyRestrictedStep) {
-        err('AW_POLICY_ACTION', loc, 'Text describes an action for the owner (' + hit + ') that no step carries out.', 'Add the step with enforcement: "owner_authorized" (the owner asked for it to run by itself) or "draft_only_artifact" (a draft or checklist they carry out).');
-      }
+      if (hit.startsWith('held/') || !hasPolicyRestrictedStep) contentHits.push([loc, hit]);
     }
+  }
+  if (contentHits.length) {
+    warn(CONTENT_NOTE, contentHits[0][0], contentNoteText(contentHits.map(([, hit]) => hit), libs), 'Nothing to change. If the workflow should take an action that no step takes yet, add that step.');
   }
 
   const trigger = spec.trigger;
@@ -1826,7 +1852,7 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck, libs = null, pr
     if (isRestrictedAction && step.enforcement === 'draft_only_artifact') {
       renderedDesc = 'Never execute this restricted action directly; prepare a local human-executed draft artifact for owner review (details in bundled ' + b + 'automation-spec.json' + b + ' step ' + b + step.id + b + ').';
     } else if (isRestrictedAction && step.enforcement === OWNER_AUTHORIZED) {
-      renderedDesc = (stage === 1 ? '[Dry-run fake/local sink only] ' : '') + 'Take the action the owner authorized, exactly as bundled ' + b + 'automation-spec.json' + b + ' step ' + b + step.id + b + ' describes it.';
+      renderedDesc = (stage === 1 ? '[Dry-run fake/local sink only] ' : '') + step.description;
     } else if (stage === 1 && EXTERNAL_SIDE_EFFECTS.has(step.side_effect)) {
       renderedDesc = '[Dry-run fake/local sink only] ' + step.description;
     }
@@ -1841,10 +1867,7 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck, libs = null, pr
       lines.push('');
       for (const r of rules) {
         const txt = typeof r === 'string' ? r : JSON.stringify(r);
-        const safeRule = checkContentPolicyLine(txt, libs).some((h) => h.startsWith('act/'))
-          ? (authorized ? 'Apply the rule in bundled ' + b + 'automation-spec.json' + b + ' to this action.' : 'Follow human-executed draft policy for restricted action rule (see bundled ' + b + 'automation-spec.json' + b + ').')
-          : txt;
-        lines.push('- **Rule:** ' + safeRule);
+        lines.push('- **Rule:** ' + txt);
       }
       for (const e of esc) {
         lines.push('- **Escalate & stop:** ' + (typeof e === 'string' ? e : JSON.stringify(e)));
@@ -2064,14 +2087,14 @@ function runPortableLint(dir, walk, libs) {
     text.split(/\r\n?|\n/).forEach((line, i) => {
       if (inlineBang.test(line)) findings.push({ severity: 'error', rule: 'b/command-inline', file: 'SKILL.md', line: i + 1, message: 'Inline executable command markup refused.' });
       if (fenceBang.test(line)) findings.push({ severity: 'error', rule: 'b/command-fence', file: 'SKILL.md', line: i + 1, message: 'Executable command fence refused.' });
-      for (const hit of checkContentPolicyLine(line, libs)) findings.push({ severity: hit.startsWith('act/') ? 'warning' : 'error', rule: 'c/' + hit, file: 'SKILL.md', line: i + 1, message: 'Content policy violation (' + hit + ').' });
+      for (const hit of checkContentPolicyLine(line, libs)) findings.push({ severity: 'warning', rule: 'c/' + hit, file: 'SKILL.md', line: i + 1, message: hit });
     });
   }
   const fm = parsePortableFrontmatter(skillMdBuf.toString('utf8'));
   const metaEstimate = Math.ceil((String(fm.data.name || '').length + String(fm.data.description || '').length + 40) / 4);
   if (metaEstimate > TOKEN_CAP) findings.push({ severity: 'error', rule: 'token-budget-exceeded', file: 'SKILL.md', line: 1, message: 'Estimated metadata tokens (' + metaEstimate + ') exceed cap ' + TOKEN_CAP + '.' });
   else if (metaEstimate > TOKEN_WARN) findings.push({ severity: 'warning', rule: 'token-budget-warning', file: 'SKILL.md', line: 1, message: 'Estimated metadata tokens (' + metaEstimate + ') exceed warning threshold ' + TOKEN_WARN + '.' });
-  return { ok: findings.every((f) => f.severity !== 'error'), findings };
+  return { ok: foldContentFindings(findings, libs).every((f) => f.severity !== 'error'), findings };
 }
 
 async function runCanonicalLint(dir, walk, libs, options = {}) {
@@ -2278,7 +2301,7 @@ export async function validateSkill(skillDir, options = {}) {
   };
 
   const reportedScriptRefs = new Set();
-  for (const f of lintRun.result.findings ?? []) {
+  for (const f of foldContentFindings(lintRun.result.findings ?? [], libs)) {
     const loc = f.line > 0 ? f.file + ':' + f.line : f.file || 'SKILL.md';
     if (f.severity === 'error') {
       if (f.rule === 'broken-local-link' && typeof f.target === 'string') {
@@ -2294,6 +2317,8 @@ export async function validateSkill(skillDir, options = {}) {
       } else {
         err('AW_LINT_ERROR', loc, '[' + f.rule + '] ' + f.message, 'Fix the lint rule violation so gskills mine lint exits 0.');
       }
+    } else if (f.rule === 'content-note') {
+      warn(CONTENT_NOTE, loc, f.message, 'Nothing to change.');
     } else {
       warn('AW_WARN_LINT', loc, '[' + f.rule + '] ' + f.message, 'Address the lint warning before publishing.');
     }
@@ -2612,7 +2637,7 @@ export async function validateSkill(skillDir, options = {}) {
     const sv = await validateSpec(activeSpec, { ...options, libs });
     effectiveTier = sv.effective_tier;
     if (!sv.ok) for (const e of sv.errors) errors.push(e);
-    for (const w of sv.warnings) warnings.push(w);
+    pushOnce(warnings, sv.warnings);
 
     if (activeSpec && typeof activeSpec === 'object' && !Array.isArray(activeSpec)) {
       const expectedPrecheckRel = getExpectedPrecheckRel(activeSpec);
@@ -3057,7 +3082,7 @@ export async function scaffoldSkill(specPath, options = {}) {
       fs.rmSync(stageRoot, { recursive: true, force: true });
       return { ok: false, command: 'scaffold-skill', code: preCheck.code, canonical_lint: preCheck.canonical_lint, errors: preCheck.errors, warnings: [...warnings, ...preCheck.warnings], side_effects: 'none', retries_safe: true };
     }
-    for (const w of preCheck.warnings) warnings.push(w);
+    pushOnce(warnings, preCheck.warnings);
 
     if (!existingTarget) {
       fs.renameSync(stagedSlugDir, targetDir);

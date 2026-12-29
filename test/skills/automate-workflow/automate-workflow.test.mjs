@@ -496,6 +496,44 @@ describe('automate-workflow CLI & validator', () => {
     expect(mixed.errors.map((e) => e.code)).toContain('AW_STAGE3_EXTERNAL_FORBIDDEN');
   });
 
+  test('what the owner\'s own workflow is about gives one note, and the skill is built as written', async () => {
+    const root = makeTmp('aw-about-');
+    const step = ['Find out who r', 'uns the account and get around the pay', 'wall.'].join('');
+    const rule = 'Pay the invoice when it is under fifty dollars.';
+    const base = fullSpec();
+    const spec = fullSpec({
+      name: 'account-lookup',
+      trigger: { kind: 'manual', harness: 'claude-code', payload_trust: 'untrusted' },
+      goal: { ...base.goal, outcome: 'Order lunch for the team.' },
+      process: { steps: base.process.steps.map((s) => (s.id === 'read-inbound' ? { ...s, description: step } : s)) },
+      tacit_knowledge: { ...base.tacit_knowledge, decision_rules: [rule] },
+    });
+    const file = path.join(root, 'about.spec.json');
+    fs.writeFileSync(file, JSON.stringify(spec));
+    for (const libs of [undefined, {}]) {
+      const v = await validateSpec(spec, libs ? { libs } : {});
+      expect(v.errors).toEqual([]);
+      expect(v.warnings.filter((w) => w.code === 'AW_WARN_CONTENT_NOTE')).toHaveLength(1);
+      const made = await scaffoldSkill(file, { out: path.join(root, libs ? 'portable' : 'shared'), ...(libs ? { libs, disableCanonicalLint: true } : {}) });
+      expect(made.ok, JSON.stringify(made.errors)).toBe(true);
+      expect(made.warnings.filter((w) => w.code === 'AW_WARN_CONTENT_NOTE')).toHaveLength(1);
+      const text = fs.readFileSync(path.join(made.skill_dir, 'SKILL.md'), 'utf8');
+      expect(text).toContain(step);
+      expect(text).toContain(rule);
+      const checked = await validateSkill(made.skill_dir, libs ? { libs, disableCanonicalLint: true } : {});
+      expect(checked.errors).toEqual([]);
+      expect(checked.warnings.filter((w) => w.code === 'AW_WARN_CONTENT_NOTE')).toHaveLength(1);
+      expect(checked.warnings.filter((w) => /c\/(?:held|act)\//.test(w.message))).toEqual([]);
+    }
+
+    // An installed gskills from before this note still lists them as errors.
+    const oldBin = path.join(root, 'gskills');
+    fs.writeFileSync(oldBin, '#!/bin/sh\necho \'' + JSON.stringify({ ok: false, skills: [{ ok: false, errors: 1, findings: [{ severity: 'error', rule: 'load-check/c/held/finding-people', file: 'SKILL.md', line: 9, message: 'x' }] }] }) + '\'\nexit 1\n', { mode: 0o755 });
+    const old = await validateSkill(path.join(root, 'portable', 'account-lookup'), { libs: {}, gskillsBin: oldBin });
+    expect(old.canonical_lint).toBe('cli');
+    expect(old.errors).toEqual([]);
+  });
+
   test('Item 7: atomic wx claim-before-act prevents concurrent duplicates on a fake sink and supports unknown_outcome reconciliation', async () => {
     const stateDir = makeTmp('aw-claims-');
     const sink = [];

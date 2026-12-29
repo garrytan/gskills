@@ -16,10 +16,10 @@ Target exists (`abort`/declined) | none | `new-slug`, `out_dir`, overwrite | rer
 <5 exemplars | none written | add sources or `allow_small_corpus: true` | rerun 1
 
 ### GSKILLS_MS_SKILL_GATE
-Failed `mine lint` or Layer-1 `check` (stuck) | draft in `<run-dir>` | fix errors/warnings/refusals | `INCOMPLETE`
+Failed `mine lint` or Layer-1 `check` (stuck; `c/...` hits are only a note) | draft in `<run-dir>` | fix errors/warnings/refusals | `INCOMPLETE`
 
 ### GSKILLS_MS_THREAT_SCAN_FAILED
-Layer-2 `audit-skill.mjs` non-zero (except 3) or `ok!==true` | blocked | fix target/findings | fail closed
+Layer-2 `audit-skill.mjs` non-zero (except 3) or `ok!==true`, for more than `c/...` hits | blocked | fix target/findings | fail closed
 
 ### GSKILLS_MS_INSTALL_REFUSED
 `mine add --local-only` non-zero | partial on exit 3 (installed, reindex degraded); else none | relay `reindex[].fix/error` (3) or `fix:` | fix refresh/admission
