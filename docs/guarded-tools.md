@@ -2,7 +2,7 @@
 
 Generated from [guard.json](../guard.json) by `node tools/guard/build.mjs`. Do not edit by hand.
 
-gskills locks none of these tools by itself. Releases up to 1.7.0 did, and an update takes those locks out. The list is what asks first for a person who ran `gskills guard on`; [gskills never blocks your tools](guard.md) explains both. Table version 1, refreshed 2026-11-30.
+gskills locks none of these tools by itself. Releases up to 1.7.0 did, and an update takes those locks out. The list is what asks first in Claude Code and in Codex 0.172.0 or newer for a person who ran `gskills guard on`; [gskills never blocks your tools](guard.md) explains both. Table version 1, refreshed 2026-11-30.
 
 ## Send
 

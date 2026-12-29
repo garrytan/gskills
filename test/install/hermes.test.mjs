@@ -1074,6 +1074,8 @@ describe('Hermes Agent native Tier 1 installer', () => {
     const src = makeHermesSource(root, 'skills-v1');
     expect(install(src, ['--harness', 'claude-code,codex,hermes', '--level', '2', '--yes'], env).status).toBe(0);
 
+    expect(gskills(['guard', 'on'], env).status).toBe(0);
+
     // Replace codex config.toml with a symlink so guard removal refuses -> partial codex uninstall defers & keeps pending_detach
     const realToml = path.join(root, 'real-codex.toml');
     fs.renameSync(path.join(codexDir, 'config.toml'), realToml);

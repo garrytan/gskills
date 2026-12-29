@@ -600,6 +600,9 @@ test('standalone hardening: Anthropic endpoint hold, missing plugin dep warning,
     const { env: baseEnv, paths } = machine('ov-guard-race');
     const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332' };
     expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
+    const state = readJson(paths.state);
+    writeJson(paths.state, { ...state, guard: { ...state.guard, mode: 'on' } });
+    expect(syncGuard(paths, { tableDir: REPO, env }).harnesses['claude-code'].result).toBe('committed');
     const out = syncGuard(paths, {
       tableDir: REPO,
       versions: { 'claude-code': '2.1.332' },

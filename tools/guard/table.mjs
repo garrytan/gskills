@@ -73,7 +73,7 @@ export function tableProblems({ files, text }) {
 // docs/guarded-tools.md, generated from guard.json.
 export function renderPage(doc) {
   const lines = ["# Guarded tools", "", "Generated from [guard.json](../guard.json) by " + code("node tools/guard/build.mjs") + ". Do not edit by hand.", ""];
-  lines.push("gskills locks none of these tools by itself. Releases up to 1.7.0 did, and an update takes those locks out. The list is what asks first for a person who ran `gskills guard on`; [gskills never blocks your tools](guard.md) explains both. Table version " + doc.version + ", refreshed " + doc.refreshed + ".", "");
+  lines.push("gskills locks none of these tools by itself. Releases up to 1.7.0 did, and an update takes those locks out. The list is what asks first in Claude Code and in Codex 0.172.0 or newer for a person who ran `gskills guard on`; [gskills never blocks your tools](guard.md) explains both. Table version " + doc.version + ", refreshed " + doc.refreshed + ".", "");
   for (const cls of CLASSES) {
     const rows = (doc.tools ?? []).filter((t) => t.class === cls);
     if (!rows.length) continue;
