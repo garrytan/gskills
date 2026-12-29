@@ -26,6 +26,18 @@ Six new skills in a new set, `extras`. A normal install leaves them out; add the
 
 - A new README: what gskills does for you, with real results, one install command, and how to update, turn off the usage counts and remove it. The benchmark tables moved to `docs/routing-bench.md`.
 
+- With GBrain, OpenClaw's agents now use OpenClaw's own gskills. When Claude Code had gskills on the same computer too, `gskills` in a skill showed and changed Claude Code's install. An existing install gets this with its next update and a gateway restart.
+
+- `cost-audit` works with OpenClaw from before autumn 2026 again. It stopped with "no such column: event_zstd".
+
+- `cron-doctor` says once that OpenClaw's gateway or cron is off, names the jobs that wait for it, and gives the command that starts it. It used to repeat a weaker hint on every job.
+
+- `install.mjs --dry-run --json` prints its plan as JSON: the skills, the files it would change and each step. It printed nothing.
+
+- `context-usage` says what to do about skill links that lead nowhere, with a command that deletes only those.
+
+- The commands gskills tells you to run are short, also when its folder isn't on your PATH yet: `~/.bun/bin/gskills updates off` instead of a line with Bun and six flags.
+
 ## 1.6.0 (2026-12-29)
 
 - `context-usage` no longer gives a total it can't prove. On an OpenClaw in use for months it could take a request from the middle of a conversation for the first one, because OpenClaw had cleared or packed the older messages. Now the log has to go back without a gap to where the conversation began; otherwise another conversation is taken, and if none will do, the total is "not known". When less than 80% of a total is explained, the first sentence says how much is explained and that the rest isn't known. For an older Codex it also says why: that version doesn't write its tools into its log. And it reads only the days you ask about, so a 6 GB database takes seconds instead of half a minute and a tenth of the memory. `cost-audit` and `outcome-audit` read less in the same way.

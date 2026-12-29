@@ -280,7 +280,13 @@ test('with --json an install prints only JSON on standard output, and what a per
   const objects = (r) => r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const dry = install(src, [...args, '--dry-run'], env);
   expect(dry.status, dry.out).toBe(0);
-  expect(objects(dry)).toEqual([]);
+  const [{ dry_run: plan }, ...more] = objects(dry);
+  expect(more).toEqual([]);
+  expect(plan.harnesses).toEqual(['claude-code', 'codex']);
+  expect(plan.skills.new).toContain('fixture-plain-helper');
+  expect(plan.would_change).toContain(path.join(home(env), 'skills'));
+  expect(plan.would.join('\n')).toContain('install receipt');
+  expect(fs.existsSync(home(env))).toBe(false);
   expect(dry.stderr).toContain('Dry run finished: nothing was changed.');
   const first = install(src, args, env);
   expect(first.status, first.out).toBe(0);

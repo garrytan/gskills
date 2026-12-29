@@ -92,7 +92,7 @@ export function readCrontabs({ now, running = cronRunning() }) {
   const own = ask('crontab', ['-l']);
   if (own.ok) sources.push({ label: 'crontab', entries: parseCrontab(own.out) });
   let shipped = 0;
-  const files = ['/etc/crontab', ...(() => { try { return fs.readdirSync('/etc/cron.d').filter((name) => /^[\w-]+$/.test(name)).map((name) => `/etc/cron.d/${name}`); } catch { return []; } })()];
+  const files = ['/etc/crontab', ...(() => { try { return fs.readdirSync('/etc/cron.d').filter((name) => /^[\w-]+$/.test(name)).sort().map((name) => `/etc/cron.d/${name}`); } catch { return []; } })()];
   for (const file of files) {
     let text;
     try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
@@ -230,7 +230,7 @@ function removedOn(name) {
 
 export function readRunLogs({ dir, readRuns, jobs, now }) {
   let names = [];
-  try { names = fs.readdirSync(dir).filter((name) => fs.existsSync(path.join(dir, name, 'runs.jsonl'))); } catch { return []; }
+  try { names = fs.readdirSync(dir).filter((name) => fs.existsSync(path.join(dir, name, 'runs.jsonl'))).sort(); } catch { return []; }
   const rest = [];
   for (const name of names) {
     const runs = (readRuns(path.join(dir, name, 'runs.jsonl')) ?? []).map((run) => {

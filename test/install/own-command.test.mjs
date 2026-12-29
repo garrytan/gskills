@@ -20,6 +20,20 @@ function setup(label, home = null) {
   return { root, src, env, cli, home: gskillsHome, command: path.join(env.HOME, '.bun', 'bin', 'gskills'), install: () => install(src, ARGS, env) };
 }
 
+test('commands that a person is told to run are short, also while the command folder is not on PATH', () => {
+  for (const home of [null, 'second-home']) {
+    const m = setup('short-commands', home);
+    const r = m.install();
+    expect(r.status, r.out).toBe(0);
+    const short = '    Install them by itself: ' + m.command + ' updates auto    Neither: ' + m.command + ' updates off';
+    expect(r.out).toContain(short);
+    const said = m.cli(['updates', 'notify']);
+    expect(said.out).toContain(short);
+    expect(r.out + said.out).not.toMatch(/--no-env-file.* updates /);
+    expect(run('/bin/sh', ['-c', said.out.match(/Neither: (.+)/)[1]], { PATH: '/usr/bin:/bin', HOME: m.env.HOME }).stdout).toContain('Updates: off');
+  }
+});
+
 const keptCopy = (r, m) => r.out.split('\n').find((l) => l.startsWith(m.command + ' differs'))?.match(/a copy is in (.+)\.$/)?.[1];
 
 describe('a gskills command the user wrote', () => {
