@@ -10,6 +10,7 @@ triggers:
   - "recover my agent on a clean machine from its recovery kit"
   - "my agent's host is dead, rebuild the agent from its encrypted backup"
   - "the server running my agent was wiped"
+  - "my VPS is gone, bring my agent back on this box"
   - "new machine, I need my old agent back from backup"
 anti_triggers:
   - "rehearse"
