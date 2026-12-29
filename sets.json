@@ -1,11 +1,23 @@
 {
   "schema_version": 1,
-  "about": "Which skills a plain install puts in place (the default set) and which a user adds on purpose (optional sets). Every folder under skills/ is in exactly one set. Add a set with: install.mjs --set <name>, or gskills add <name>.",
+  "about": "Which skills a plain install puts in place (the default set) and which a user adds on purpose (optional sets). Every folder under skills/ is in exactly one set. A set's without_gbrain names skills that belong to that set instead of their own when there is no GBrain. Add a set with: install.mjs --set <name>, or gskills add <name>.",
   "sets": {
     "default": {
       "description": "The skills every install gets.",
+      "without_gbrain": [
+        "code-pr",
+        "code-security-audit",
+        "diagram-design",
+        "govuk-style",
+        "make-doc",
+        "recall",
+        "redline-diff",
+        "refactor",
+        "render-pdf",
+        "slide-deck",
+        "spreadsheet-author"
+      ],
       "skills": [
-        "academic-verify",
         "article-enrichment",
         "ask-user",
         "atom-keep-delete",
@@ -15,19 +27,15 @@
         "book-to-skills",
         "brain-enrichment-pipeline",
         "brain-export",
-        "brain-image-embed",
         "brain-librarian",
         "brain-pdf",
         "brain-plan",
         "brain-storage",
-        "brainstorm-lsd",
         "briefing",
         "bulk-ingestion",
         "catch-up",
         "citation-gate",
-        "citation-graph-ingest",
         "cold-start",
-        "company-brainify",
         "content-atom-extractor",
         "context-now",
         "context-usage",
@@ -36,38 +44,29 @@
         "cron-doctor",
         "daily-task-manager",
         "daily-task-prep",
-        "essay-review",
         "exa",
         "fact-check",
         "file-archive-ingestion",
         "firecrawl",
-        "idea-miner",
-        "idea-registry",
         "interview-prep",
         "live-state-check",
         "meeting-feedback-loop",
         "meeting-ingestion",
         "meeting-signal-pass",
         "message-enrichment",
-        "newsletter-crawler",
+        "more-skills",
         "outcome-audit",
         "page-layout",
         "perplexity-research",
-        "personalized-travel-atlas",
-        "post-ingestion-enrichment",
-        "quote-card",
         "report-quality-gate",
         "research-compendium",
         "skill-library-cleanup",
         "task-hygiene",
         "task-keeper",
-        "techmeme",
         "tool-loop-breaker",
-        "two-tier-extraction",
         "voice-note-ingest",
         "web-archive",
-        "web-screenshot",
-        "webhook-transforms"
+        "web-screenshot"
       ]
     },
     "comms": {
@@ -81,6 +80,22 @@
       "description": "A quality audit for meeting pages against their transcripts.",
       "skills": [
         "meeting-gold-standard"
+      ]
+    },
+    "brain-extras": {
+      "description": "For people who build a large brain in GBrain: checking research papers, citation graphs, bulk passes over many saved pages, pictures on brain pages, idea lists, brainstorming, a team brain made from a personal one, and incoming webhooks.",
+      "holds_gbrain_copies": true,
+      "skills": [
+        "academic-verify",
+        "brain-image-embed",
+        "brainstorm-lsd",
+        "citation-graph-ingest",
+        "company-brainify",
+        "idea-miner",
+        "idea-registry",
+        "post-ingestion-enrichment",
+        "two-tier-extraction",
+        "webhook-transforms"
       ]
     },
     "work-habits": {
@@ -131,7 +146,6 @@
     },
     "documents": {
       "description": "Make finished files from your notes: PDFs, designed print pages, Word documents, Excel workbooks, PowerPoint and HTML slide decks, native Google Slides, Tufte slide and chart rules, single-page HTML, SVG and whiteboard diagrams, README lints and QR codes.",
-      "without_gbrain": ["page-layout"],
       "skills": [
         "diagram-design",
         "excalidraw",
@@ -139,6 +153,7 @@
         "make-doc",
         "make-html",
         "qr-code",
+        "quote-card",
         "readme-craft",
         "render-pdf",
         "slide-craft-tufte",
@@ -148,10 +163,15 @@
     },
     "writing": {
       "description": "For people who write memos, reports, explainers, updates and launch copy: plain English, findings first, labelled links and checks before publishing.",
+      "without_gbrain": [
+        "atom-keep-delete",
+        "content-atom-extractor"
+      ],
       "skills": [
         "back-catalog-check",
         "declarative-document-voice",
         "eli5-compendium",
+        "essay-review",
         "govuk-style",
         "launch-positioning-coach",
         "leadership-confidence-update",
@@ -177,6 +197,9 @@
     },
     "media": {
       "description": "Work with your own recordings, PDFs, videos and images: transcribe, pull out what matters, keep people pages clean.",
+      "without_gbrain": [
+        "book-to-skills"
+      ],
       "skills": [
         "audio-archive-to-clips",
         "media-enrichment",
@@ -231,6 +254,7 @@
         "audience-track-planning",
         "festival-guide",
         "hackathon-eval",
+        "personalized-travel-atlas",
         "stage-interview-prep"
       ]
     },
@@ -261,9 +285,16 @@
       ]
     },
     "social-intel": {
-      "description": "Recent 30-day public community pulse across official zero-key public APIs and optional keyed Exa, X, YouTube, and Perplexity feeds with URL deduplication and normalized scoring.",
+      "description": "News and public talk: today's technology headlines, the articles behind a newsletter, and what people said about a topic in the last 30 days on public sites, with optional Exa, X, YouTube and Perplexity feeds.",
+      "without_gbrain": [
+        "exa",
+        "firecrawl",
+        "web-archive"
+      ],
       "skills": [
-        "last30days-pulse"
+        "last30days-pulse",
+        "newsletter-crawler",
+        "techmeme"
       ]
     },
     "hardware": {

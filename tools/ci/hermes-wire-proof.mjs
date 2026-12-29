@@ -86,12 +86,13 @@ function computeExpectedCounts() {
       .flatMap((v) => v.skills ?? []),
   );
   const inDefault = allSkills.filter((n) => !nonDefault.has(n));
-  const nonOptInAll = allSkills.filter((n) => !optInOnly.has(n));
+  const elsewhereWithoutGbrain = new Map(Object.entries(sets).flatMap(([name, v]) => (v?.without_gbrain ?? []).map((n) => [n, name])));
   const standaloneAll = allSkills.filter((n) => modes[n]?.brain_mode !== 'required' && !optInOnly.has(n));
-  const standaloneDefault = inDefault.filter((n) => modes[n]?.brain_mode !== 'required');
+  const standaloneDefault = allSkills.filter((n) => modes[n]?.brain_mode !== 'required' && (elsewhereWithoutGbrain.get(n) ?? (nonDefault.has(n) ? null : 'default')) === 'default');
+  const linkedLater = new Set([...inDefault, ...standaloneDefault]);
   return {
     total: allSkills.length,
-    nonOptInTotal: nonOptInAll.length,
+    linkedLater: linkedLater.size,
     defaultGbrain: inDefault.length,
     standaloneAll: standaloneAll.length,
     standaloneDefault: standaloneDefault.length,
@@ -411,9 +412,12 @@ async function main() {
     const discStandalone = discoverHermesSkills(hermesPy, env1, path.join(env1.GSKILLS_HOME, 'skills'));
     assert.equal(
       discStandalone.from_gskills_count,
-      expected.standaloneAll,
-      'Expected exact standalone skill count ' + expected.standaloneAll + ', got ' + discStandalone.from_gskills_count,
+      expected.standaloneDefault,
+      'Expected exact default skill count without GBrain ' + expected.standaloneDefault + ', got ' + discStandalone.from_gskills_count,
     );
+
+    const add1 = runSync(path.join(env1.HOME, '.bun', 'bin', 'gskills'), ['add', 'qr-code', '--yes'], { env: env1 });
+    assert.equal(add1.status, 0, 'gskills add qr-code failed: ' + add1.out);
 
     const skillsListOut = runSync(hermesBin, ['skills', 'list'], { env: env1, timeout: 60_000 });
     assert.equal(skillsListOut.status, 0, 'hermes skills list failed: ' + skillsListOut.out);
@@ -495,6 +499,8 @@ async function main() {
 
     const inst1b = runSync(bunBin, [path.join(REPO, 'install.mjs'), '--harness', 'hermes', '--resolver-only', '--level', '2', '--yes'], { env: env1b });
     assert.equal(inst1b.status, 0, 'standalone --resolver-only install failed: ' + inst1b.out);
+    const add1b = runSync(path.join(env1b.HOME, '.bun', 'bin', 'gskills'), ['add', 'qr-code', '--yes'], { env: env1b });
+    assert.equal(add1b.status, 0, 'gskills add qr-code failed in resolver-only mode: ' + add1b.out);
     const cfg1bAfter = fs.readFileSync(cfg1b, 'utf8');
     assert.ok(cfg1bAfter.includes('external_dirs: [] # keep empty'), '--resolver-only modified external_dirs: []');
     assert.ok(!cfg1bAfter.includes(path.join(env1b.GSKILLS_HOME, 'skills')), '--resolver-only registered skills.external_dirs');
@@ -588,7 +594,7 @@ async function main() {
     assert.ok(cfgB.includes('# gbrain:turn-rule:begin'), 'Order B missing gbrain markers after link-brain');
     assert.ok(!cfgB.includes('gskills-hook.mjs'), 'Order B failed to lift standalone gskills hooks before gbrain setup');
     const discB = discoverHermesSkills(hermesPy, envBStandalone, path.join(envBStandalone.GSKILLS_HOME, 'skills'));
-    assert.equal(discB.from_gskills_count, expected.nonOptInTotal, 'Order B expected ' + expected.nonOptInTotal + ' skills after link-brain, got ' + discB.from_gskills_count);
+    assert.equal(discB.from_gskills_count, expected.linkedLater, 'Order B expected ' + expected.linkedLater + ' skills after link-brain, got ' + discB.from_gskills_count);
     receipt.checks.gbrain_order_B_link_brain = { status: 'pass', discovered_skills: discB.from_gskills_count };
 
     // Ordering C: Clean machine with configured GBrain -> default install -> exact defaultGbrain (54) skills

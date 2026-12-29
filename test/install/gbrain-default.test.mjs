@@ -34,11 +34,17 @@ describe('a skill that joins the default set for installs with GBrain', () => {
     return { env, v2 };
   }
 
-  test('page-layout is in the default set with GBrain and in documents without it', () => {
+  test('the default set differs with and without GBrain where without_gbrain says so', () => {
     const repo = path.join(import.meta.dir, '..', '..');
-    expect(setOf(loadSets(repo, 'gbrain'), 'page-layout')).toBe('default');
-    expect(setOf(loadSets(repo, 'remote'), 'page-layout')).toBe('default');
-    expect(setOf(loadSets(repo, 'standalone'), 'page-layout')).toBe('documents');
+    const where = (skill) => ['gbrain', 'remote', 'standalone'].map((profile) => setOf(loadSets(repo, profile), skill));
+    expect(where('page-layout')).toEqual(['default', 'default', 'default']);
+    expect(where('exa')).toEqual(['default', 'default', 'social-intel']);
+    expect(where('code-pr')).toEqual(['coding', 'coding', 'default']);
+    for (const profile of ['gbrain', 'standalone']) {
+      const all = Object.values(loadSets(repo, profile)).flatMap((s) => s.skills);
+      expect(all).toHaveLength(new Set(all).size);
+      expect(all.sort()).toEqual(fs.readdirSync(path.join(repo, 'skills')).filter((n) => fs.existsSync(path.join(repo, 'skills', n, 'SKILL.md'))).sort());
+    }
   });
 
   test('an existing install gets it with the update, and removing its old set keeps it', () => {
@@ -69,7 +75,7 @@ describe('a skill that joins the default set for installs with GBrain', () => {
   });
 
   test('an install without GBrain still gets it only with its old set', () => {
-    for (const [name, first, has] of [['plain', [], true], ['chosen', ['--set', 'default'], false]]) {
+    for (const [name, first, has] of [['with-set', ['--set', 'documents'], true], ['plain', [], false]]) {
       const { env, v2 } = updated('gbrain-default-standalone-' + name, { env: makeEnv, first: ['--standalone', ...first] });
       expect(fs.existsSync(installed(env))).toBe(has);
       if (!has) continue;

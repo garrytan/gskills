@@ -120,7 +120,7 @@ describe('personalized-travel-atlas: clean-checkout portability, v1.4.1 invarian
     }
   });
 
-  test('frontmatter, Placement B default set, brain-modes.json optional/remote-MCP contract, and generated docs agree', () => {
+  test('frontmatter, events set, brain-modes.json optional/remote-MCP contract, and generated docs agree', () => {
     const skillRaw = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8');
     const fm = parseFrontmatter(skillRaw);
     expect(fm.error).toBeUndefined();
@@ -136,9 +136,10 @@ describe('personalized-travel-atlas: clean-checkout portability, v1.4.1 invarian
     // Round-2 Fix #4: omit runtime-dead optional composes: page-layout (~7.7k > 6k default cap)
     expect(fm.data.composes).toBeUndefined();
 
-    // Placement B: Default install day 1 (in sets.default, not opt_in_only)
+    // One command away: in the events set, not in the default list, not opt_in_only
     const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
-    expect(sets.default.skills).toContain(SKILL_NAME);
+    expect(sets.events.skills).toContain(SKILL_NAME);
+    expect(sets.default.skills).not.toContain(SKILL_NAME);
     for (const [setName, def] of Object.entries(sets)) {
       if (def.opt_in_only) expect(def.skills, setName).not.toContain(SKILL_NAME);
     }
@@ -189,7 +190,7 @@ describe('personalized-travel-atlas: clean-checkout portability, v1.4.1 invarian
 
     // Generated docs and issue form include the skill in default set
     const catalogMd = fs.readFileSync(path.join(REPO, 'docs', 'catalog.md'), 'utf8');
-    expect(catalogMd).toMatch(/\[personalized-travel-atlas\]\(\.\.\/skills\/personalized-travel-atlas\/SKILL\.md\)\s*\|\s*default\s*\|/);
+    expect(catalogMd).toMatch(/\[personalized-travel-atlas\]\(\.\.\/skills\/personalized-travel-atlas\/SKILL\.md\)\s*\|\s*events\s*\|/);
     const jobsMd = fs.readFileSync(path.join(REPO, 'docs', 'jobs.md'), 'utf8');
     expect(jobsMd).toContain('[personalized-travel-atlas](../skills/personalized-travel-atlas/SKILL.md)');
     const issueForm = fs.readFileSync(path.join(REPO, '.github', 'ISSUE_TEMPLATE', 'wrong-skill.yml'), 'utf8');

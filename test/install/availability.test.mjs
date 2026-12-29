@@ -37,9 +37,10 @@ function computeCatalogCounts() {
     .filter((e) => e.isDirectory() && fs.existsSync(path.join(REPO, 'skills', e.name, 'SKILL.md')))
     .map((e) => e.name);
   const setOfSkill = (slug) => Object.entries(setsDoc).find(([, v]) => Array.isArray(v.skills) && v.skills.includes(slug))?.[0] ?? 'default';
-  const nonOptIn = allNames.filter((s) => !setsDoc[setOfSkill(s)]?.opt_in_only);
-  const standaloneFresh = nonOptIn.filter((s) => modesDoc[s]?.brain_mode !== 'required').length;
-  const afterLink = nonOptIn.length;
+  const withoutGbrain = Object.fromEntries(Object.entries(setsDoc).flatMap(([name, v]) => (v.without_gbrain ?? []).map((s) => [s, name])));
+  const shortList = allNames.filter((s) => modesDoc[s]?.brain_mode !== 'required' && (withoutGbrain[s] ?? setOfSkill(s)) === 'default');
+  const standaloneFresh = shortList.length;
+  const afterLink = new Set([...shortList, ...allNames.filter((s) => setOfSkill(s) === 'default')]).size;
   const linkedFresh = allNames.filter((s) => setOfSkill(s) === 'default').length;
   return { total: allNames.length, standaloneFresh, afterLink, linkedFresh };
 }
@@ -160,7 +161,7 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     expect(badCatErr.context.valid_catalogs).not.toContain('half-built-cat');
     fs.rmSync(incompleteCat, { recursive: true, force: true });
 
-    for (const query of [['qr-code'], ['--text', 'make a QR code', '--explain-target', 'qr-code']]) {
+    for (const query of [['render-pdf'], ['--text', 'turn this into a PDF', '--explain-target', 'render-pdf']]) {
       fs.unlinkSync(file);
       const args = ['skills', 'resolve', ...query, '--catalog', 'codex-user', '--json'];
       const bad = gskills(args, env);
@@ -280,7 +281,7 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     expect(afterLinkSets.profile).toBe('gbrain');
     expect(afterLinkSets.installed_skills).toBe(counts.afterLink);
     expect(gskills(['skills', 'resolve', 'brain-pdf', '--json'], linkEnv).status).toBe(0);
-    expect(gskills(['skills', 'resolve', 'qr-code', '--json'], linkEnv).status).toBe(0);
+    expect(gskills(['skills', 'resolve', 'render-pdf', '--json'], linkEnv).status).toBe(0);
 
     const hwPreview = runPrintedGskillsCommand(kicadErr.context.availability.preview_commands[0], linkEnv);
     expect(hwPreview.status, hwPreview.out).toBe(0);

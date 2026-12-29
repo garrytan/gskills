@@ -73,7 +73,7 @@ export function renderCatalog({ files, text }) {
     "",
     "## Sets",
     "",
-    "These set descriptions apply to linked installations. Standalone installs select only skills that do not require GBrain.",
+    "This table is for installs with GBrain. Without GBrain, the skills that need GBrain are left out, and the `without_gbrain` lists in `sets.json` say which skills change place: some join the default set and some move to an optional one. `gskills more` lists what your install could still add.",
     "",
     "| Set | Skills | What it is for |",
     "|---|---|---|",

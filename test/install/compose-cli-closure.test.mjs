@@ -149,45 +149,40 @@ function parseJsonLines(stdout) {
 }
 
 describe('sets.mjs opt_in_only & transitive composes closure', () => {
-  test('chooseSets skips opt_in_only sets on fresh standalone install unless explicitly selected or --all', () => {
+  test('chooseSets gives a fresh install the default set and what it asks for, with and without GBrain, and --all gives everything', () => {
     const sets = {
       default: { description: 'Default.', skills: ['a'] },
       standard: { description: 'Standard.', skills: ['b'] },
       'drafting-reference': { description: 'Opt-in.', opt_in_only: true, skills: ['c'] },
     };
-    const fresh = chooseSets(sets, null, { profile: 'standalone' });
-    expect(fresh.names).toEqual(['default', 'standard']);
+    const fresh = chooseSets(sets, null);
+    expect(fresh.names).toEqual(['default']);
     expect(fresh.all).toBe(false);
 
-    const explicit = chooseSets(sets, null, { profile: 'standalone', sets: ['drafting-reference'] });
+    const explicit = chooseSets(sets, null, { sets: ['drafting-reference'] });
     expect(explicit.names).toEqual(['default', 'drafting-reference']);
 
-    const all = chooseSets(sets, null, { profile: 'standalone', all: true });
+    const all = chooseSets(sets, null, { all: true });
     expect(all.names).toEqual(['default', 'standard', 'drafting-reference']);
     expect(all.all).toBe(true);
 
-    // Without opt_in_only, fresh standalone keeps all: true for backward compatibility.
-    const legacySets = {
-      default: { description: 'Default.', skills: ['a'] },
-      extra: { description: 'Extra.', skills: ['b'] },
-    };
-    expect(chooseSets(legacySets, null, { profile: 'standalone' })).toEqual({ names: ['default', 'extra'], all: true });
+    // An install without GBrain from 1.7.0 or earlier has its sets by name and keeps them.
+    expect(chooseSets(sets, { all_sets: false, sets: ['default', 'standard'] })).toEqual({ names: ['default', 'standard'], all: false });
 
     // Upgrade of a prior all_sets: true standalone install keeps new opt_in_only sets unselected,
     // while preserving all: true so a subsequent upgrade still picks up newly added regular sets.
-    const upgradePriorAll = chooseSets(sets, { all_sets: true, sets: ['default', 'standard'] }, { profile: 'standalone' });
+    const upgradePriorAll = chooseSets(sets, { all_sets: true, sets: ['default', 'standard'] });
     expect(upgradePriorAll.names).toEqual(['default', 'standard']);
     expect(upgradePriorAll.all).toBe(true);
 
     const secondUpgrade = chooseSets(
       { ...sets, fresh: { description: 'New regular set.', skills: ['z'] } },
       { all_sets: upgradePriorAll.all, sets: upgradePriorAll.names },
-      { profile: 'standalone' },
     );
     expect(secondUpgrade.names).toEqual(['default', 'standard', 'fresh']);
     expect(secondUpgrade.names).not.toContain('drafting-reference');
 
-    const upgradeKeptOptIn = chooseSets(sets, { all_sets: true, sets: ['default', 'drafting-reference'] }, { profile: 'standalone' });
+    const upgradeKeptOptIn = chooseSets(sets, { all_sets: true, sets: ['default', 'drafting-reference'] });
     expect(upgradeKeptOptIn.names).toEqual(['default', 'standard', 'drafting-reference']);
   });
 

@@ -1250,6 +1250,9 @@
     "model-bakeoff": {
       "brain_mode": "none"
     },
+    "more-skills": {
+      "brain_mode": "none"
+    },
     "nda-triage": {
       "brain_mode": "none"
     },

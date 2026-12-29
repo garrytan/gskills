@@ -28,7 +28,7 @@ describe('bench against a real GBrain', () => {
     for (const s of res.setups) {
       expect(s.parity.checked).toBe(10);
       expect(s.parity.mismatches).toEqual([]);
-      expect(s.present.gskills).toBe(26);
+      expect(s.present.gskills).toBe(21);
       expect(s.present.gbrain).toBe(kept.length);
       expect(s.heldout.skill.n + s.dev.skill.n).toBe(30);
     }

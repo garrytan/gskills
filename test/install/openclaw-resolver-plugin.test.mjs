@@ -17,7 +17,7 @@ import { folderInventoryDigest } from '../../lib/install/folder-host.mjs';
 import { installNoticePlugin, NOTICE_PLUGIN_ID, noticePluginDir, removeNoticePlugin } from '../../lib/install/openclaw-notice.mjs';
 import { ensureResolverBundle, pruneResolverBundles } from '../../lib/install/resolver.mjs';
 import { gskillsPaths, readJson, sha256, shellQuote, writeJson } from '../../lib/install/util.mjs';
-import { bun, install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
+import { bun, installEverySet as install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
 const CLI = path.join(REPO, 'lib', 'install', 'cli.mjs');
 
 setDefaultTimeout(120_000);
