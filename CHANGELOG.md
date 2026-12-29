@@ -4,6 +4,8 @@
 
 - GSkills no longer refuses a skill of your own because of what it is about. `gskills mine lint`, `gskills mine add --local-only`, `automate-workflow`, `mega-skillify` and `book-to-skills` used to stop at some subjects, such as finding out who runs an account. Now you get one note, and your skill is saved, used and built as you wrote it. What GSkills ships itself, and skills you follow from other people, are checked as before.
 
+- `gbrain setup claude-code --gskills` brings GSkills back after you uninstalled it. It used to say that GSkills was here before, and did nothing. Your earlier answer about usage counts stays.
+
 ## 1.8.0 (2026-12-29)
 
 A new install starts with a shorter list of skills: 49 with GBrain instead of 63, and 27 without GBrain instead of 118. **An install you already have keeps every skill**, also the ones you never used, and a skill you switched off stays off. A short list costs less of your agent's context, and Claude Code no longer has to cut the descriptions your agent chooses by.

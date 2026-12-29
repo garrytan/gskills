@@ -333,6 +333,17 @@ describe('somebody who had gskills before', () => {
     expect(snapshot(p.env.HOME)).toEqual(before);
   });
 
+  test('comes back after an uninstall when somebody asks for it, with their answer about the counts', async () => {
+    const p = person('fg-asked-again');
+    expect((await p.call()).doc.usage_counts.state).toBe('on');
+    expect((await p.gskills(['uninstall', '--yes'], p.env)).status).toBe(0);
+    const choice = p.choice();
+    const { code, doc } = await p.call(['--from-gbrain', 'upgrade', '--harness', 'claude-code', '--usage-counts', 'off']);
+    expect([code, doc.status, doc.usage_counts.text]).toEqual([0, 'installed', null]);
+    expect(readJson(p.paths.state).level).toBe(0);
+    expect(p.choice()).toEqual(choice);
+  });
+
   test('is left alone after an uninstall that followed a stopped install', async () => {
     const p = person('fg-stopped-uninstalled');
     expect((await p.call(NEW, { ...p.env, FAKE_GBRAIN_FAIL: 'setup' })).code).toBe(1);
