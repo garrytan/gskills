@@ -13,9 +13,10 @@
  * `queryTerms` layers high-precision, zero-network conversational intent
  * expansions at a reduced weight on top of the direct query terms.
  *
- * Leaf module: no imports beyond the CJK ranges.
+ * Leaf module: imports only the CJK ranges and the intent cues.
  */
 import { CJK_SLUG_CHARS } from '../util/cjk.js';
+import { intentCues } from './intent-cues.js';
 
 export const TOKENIZER_ID = 'gbrain-skill-lex-v2';
 
@@ -139,9 +140,11 @@ export function lexTerms(text: string): string[] {
   return lexWithWhole(text);
 }
 
-export interface QueryTerm { term: string; weight: number; direct: boolean; passive?: boolean; expandedFrom?: readonly string[] }
+export interface QueryTerm { term: string; weight: number; direct: boolean; passive?: boolean; expandedFrom?: readonly string[]; cue?: { group: number; name: boolean } }
 
 export const EXPANSION_WEIGHT = 0.55;
+/** An intent cue's word in a skill's name, as a share of the most one query word can weigh. */
+export const CUE_NAME_WEIGHT = 0.8;
 export const PASSIVE_CONTEXT_WEIGHT = 0.05;
 
 const NEGATION_FAST_RE = /\b(?:do\s+not|don['’]t|never|avoid|without|no\s+need\s+to|leave|keep|skip|rather\s+than|instead\s+of)\b|(?:[,;—–][ \t]*(?![ \t])(?:(?:and|or|nor)[ \t]+(?![ \t]))?not\b|\([ \t]*(?![ \t])not\b)/i;
@@ -466,6 +469,24 @@ export function queryTermsWithIntent(text: string): { terms: QueryTerm[]; intent
   }
   for (const [a, set] of expFrom) byTerm.get(a)!.expandedFrom = [...set];
   return { terms: [...byTerm.values()], intentText };
+}
+
+/** A message's terms plus the words its intent cues add, or null when it has no cue. */
+export function withIntentCues(query: { terms: QueryTerm[]; intentText: string }): { terms: QueryTerm[]; intentText: string } | null {
+  const byTerm = new Map(query.terms.map(t => [t.term, t]));
+  let added = false;
+  intentCues(query.intentText).forEach((cue, group) => {
+    const add = (word: string, name: boolean) => {
+      const term = stem(word);
+      const prev = byTerm.get(term);
+      if (prev && !prev.passive) return;
+      byTerm.set(term, { term, weight: name ? CUE_NAME_WEIGHT : EXPANSION_WEIGHT, direct: false, cue: { group, name } });
+      added = true;
+    };
+    for (const w of cue.names) add(w, true);
+    for (const w of cue.words) add(w, false);
+  });
+  return added ? { terms: [...byTerm.values()], intentText: query.intentText } : null;
 }
 
 /** Unique query terms in first-occurrence order: direct terms at weight 1, intent expansions (matched on whole direct tokens only) at EXPANSION_WEIGHT, and passive workspace-context/path terms at PASSIVE_CONTEXT_WEIGHT. */
