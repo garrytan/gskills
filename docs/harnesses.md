@@ -129,7 +129,7 @@ Muse Code enforces a **32 KB `skills_catalog` metadata budget** across all loade
 - To keep your highest-priority skills uncompacted in Muse Code, narrow the installed sets on standalone install or afterward:
 
 ```bash
-~/gskills/install.mjs --yes --harness muse --set documents
+~/gskills/install.mjs --yes --release stable --harness muse --set documents
 # or after install:
 gskills sets
 gskills remove <set>
@@ -237,7 +237,7 @@ Then verify in chat: `Try: make a QR code for https://example.com`.
 
 ## Related docs
 
-- [Use gskills with any agent](../README.md#use-gskills-with-any-agent) — quick setup for [OpenClaw](install.md#openclaw), [QM](install.md#qm), [any other Agent Skills harness](install.md#any-other-agent), and [`@gskills/core`](../packages/core/README.md)
+- [Which programs it works with](../README.md#which-programs-it-works-with) — quick setup for [OpenClaw](install.md#openclaw), [QM](install.md#qm), [any other Agent Skills harness](install.md#any-other-agent), and [`@gskills/core`](../packages/core/README.md)
 - [Hermes Agent](hermes.md) — native Hermes installer, profile targeting, GBrain split ownership, and managed `--config-plan`
 - [Install and upgrade](install.md) — per-harness install details, upgrades, and conflict checks
 - [Levels](levels.md) — Level 0 vs. Levels 1–3 behavior

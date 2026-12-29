@@ -47,7 +47,7 @@ When GBrain is linked (either before installing gskills or later via `gskills li
 ## Low-idle `--resolver-only` mode (standalone)
 
 ```bash
-~/gskills/install.mjs --harness hermes --resolver-only --yes
+~/gskills/install.mjs --harness hermes --resolver-only --yes --release stable
 ```
 
 By default, Hermes reads every skill folder in `skills.external_dirs` into its startup system prompt (truncating descriptions at 60 chars). In controlled 80-trial tests on Hermes `v0.21.5` (`2026.9.24`) with Claude Opus 5.5 against catalog commit `5e3b3a593f59` (see [7-harness idle-token and recall proof](harnesses.md#7-harness-idle-token-and-resolver-recall-proof)), registering 65 standalone skills added `+2,561` cold-start tokens, whereas the pre-ship path-routed prototype arm (now shipped natively as `--resolver-only`):

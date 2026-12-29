@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1134" width="800" height="1134" role="img" aria-labelledby="fig-title">
+<title id="fig-title">Flow of eight steps for a sourdough loaf: feed the starter, mix flour and water, add starter and salt, bulk ferment with folds, shape, cold proof, score, and bake.</title>
+<style>svg{--paper:#fbfaf7;--surface:#ffffff;--ink:#1b1a17;--ink-soft:#57544c;--rule:#d8d4ca;--line:#6b675e;--accent:#b4381b;--accent-soft:#f7e9e3}@media (prefers-color-scheme: dark){svg{--paper:#161513;--surface:#201f1c;--ink:#f1eee7;--ink-soft:#b9b4a8;--rule:#3b3934;--line:#a29d91;--accent:#ff9166;--accent-soft:#3b2318}}.bg{fill:var(--paper)}.node{fill:var(--surface);stroke:var(--ink);stroke-width:1.25}.node-em{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5}.band{fill:var(--surface);stroke:var(--rule);stroke-width:1.25}.chip{fill:var(--paper);stroke:var(--rule);stroke-width:1}.halo{fill:var(--paper)}.edge{fill:none;stroke:var(--line);stroke-width:1.5}.edge-dashed{stroke-dasharray:5 4}.head{fill:var(--line)}.rule{stroke:var(--rule);stroke-width:1}.axis{stroke:var(--ink);stroke-width:1.5}.dot{fill:var(--accent);stroke:var(--paper);stroke-width:2}.t-kicker{font-family:ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;font-size:13px;font-weight:600;letter-spacing:1.2px;fill:var(--accent)}.t-title{font-family:"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, ui-serif, serif;font-size:26px;font-weight:600;fill:var(--ink)}.t-label{font-family:ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;font-size:15.5px;font-weight:600;fill:var(--ink)}.t-head{font-family:ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;font-size:17px;font-weight:600;fill:var(--ink)}.t-detail{font-family:ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;font-size:13px;font-weight:400;fill:var(--ink-soft)}.t-point{font-family:ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;font-size:13px;font-weight:400;fill:var(--ink)}.t-dash{font-family:ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;font-size:13px;font-weight:400;fill:var(--accent)}.t-num{font-family:ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;font-size:13px;font-weight:600;fill:var(--accent)}.t-edge{font-family:ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;font-size:13px;font-weight:500;fill:var(--ink-soft)}.t-chip{font-family:ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;font-size:13px;font-weight:500;fill:var(--ink)}.t-caption{font-family:"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, ui-serif, serif;font-size:13px;font-weight:400;font-style:italic;fill:var(--ink-soft)}</style>
+<defs><marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto"><path class="head" d="M0 0.8L8 4.5L0 8.2z"/></marker></defs>
+<rect class="bg" x="0" y="0" width="800" height="1134"/>
+<text class="t-kicker" x="40" y="50.66">SOURDOUGH</text>
+<text class="t-title" x="40" y="86.02">From starter to oven</text>
+<rect class="node" x="180" y="121.3" width="440" height="86.45" rx="3"/>
+<text class="t-num" x="196" y="145.96">01</text>
+<text class="t-label" x="196" y="170.11">Feed the starter</text>
+<text class="t-detail" x="196" y="190.11">4–8 h, until doubled and bubbly</text>
+<path class="edge" d="M400 210.75V234.75" marker-end="url(#arrow)"/>
+<rect class="node" x="180" y="237.75" width="440" height="86.45" rx="3"/>
+<text class="t-num" x="196" y="262.41">02</text>
+<text class="t-label" x="196" y="286.56">Mix flour and water</text>
+<text class="t-detail" x="196" y="306.56">Rest 30–60 min (autolyse)</text>
+<path class="edge" d="M400 327.2V351.2" marker-end="url(#arrow)"/>
+<rect class="node" x="180" y="354.2" width="440" height="86.45" rx="3"/>
+<text class="t-num" x="196" y="378.86">03</text>
+<text class="t-label" x="196" y="403.01">Add starter and salt</text>
+<text class="t-detail" x="196" y="423.01">Work in until no dry bits remain</text>
+<path class="edge" d="M400 443.65V467.65" marker-end="url(#arrow)"/>
+<rect class="node-em" x="180" y="470.65" width="440" height="104.91" rx="3"/>
+<text class="t-num" x="196" y="495.31">04</text>
+<text class="t-label" x="196" y="519.46">Bulk ferment</text>
+<text class="t-detail" x="196" y="539.46">4–6 h; stretch and fold 3–4 times early on. Ready when airy and</text>
+<text class="t-detail" x="196" y="557.92">up by about half</text>
+<path class="edge" d="M400 578.56V602.56" marker-end="url(#arrow)"/>
+<rect class="node" x="180" y="605.56" width="440" height="86.45" rx="3"/>
+<text class="t-num" x="196" y="630.22">05</text>
+<text class="t-label" x="196" y="654.37">Shape</text>
+<text class="t-detail" x="196" y="674.37">Pre-shape, rest 20–30 min, then shape tightly</text>
+<path class="edge" d="M400 695.01V719.01" marker-end="url(#arrow)"/>
+<rect class="node" x="180" y="722.01" width="440" height="86.45" rx="3"/>
+<text class="t-num" x="196" y="746.67">06</text>
+<text class="t-label" x="196" y="770.82">Cold proof</text>
+<text class="t-detail" x="196" y="790.82">8–16 h in the fridge, in a floured basket</text>
+<path class="edge" d="M400 811.46V835.46" marker-end="url(#arrow)"/>
+<rect class="node" x="180" y="838.46" width="440" height="86.45" rx="3"/>
+<text class="t-num" x="196" y="863.12">07</text>
+<text class="t-label" x="196" y="887.27">Score</text>
+<text class="t-detail" x="196" y="907.27">Turn out cold and slash the top</text>
+<path class="edge" d="M400 927.91V951.91" marker-end="url(#arrow)"/>
+<rect class="node" x="180" y="954.91" width="440" height="86.45" rx="3"/>
+<text class="t-num" x="196" y="979.57">08</text>
+<text class="t-label" x="196" y="1003.72">Bake</text>
+<text class="t-detail" x="196" y="1023.72">In a hot Dutch oven at 245 °C: 20 min lid on, 20–25 min lid off</text>
+<line class="rule" x1="40" y1="1067.36" x2="760" y2="1067.36"/>
+<text class="t-caption" x="40" y="1090.02">Times assume a kitchen near 24 °C. Warmer dough moves faster, so go by the dough, not the clock.</text>
+</svg>
