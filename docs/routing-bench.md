@@ -4,9 +4,9 @@ The [README](../README.md#honest-limits) quotes two numbers from this page. It h
 
 ## What the routing bench measured
 
-The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 117-skill default standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none, below our target bars of at least 70% and at most 20% (upper 95% bound).
+The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 118-skill default standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none, below our target bars of at least 70% and at most 20% (upper 95% bound).
 
-**Historical measurement boundary:** measured with the [resolver bench](../bench/README.md) on **linked GBrain 0.60.769.0** (up to 5 skills per message, gate 0.6) at pre-export commit `c3b76aa` (54 gskills default skills beside 50 GBrain skills; 664 held-out skill requests and 456 held-out no-skill requests). The live catalog now holds 193 skills across all sets (148 standalone, 117 default standalone). Archived files stay in [bench/results/](../bench/results/) (`pub-7` and `pub-7-all-sets`), and `bun bench/recount.ts` reproduces every number below directly.
+**Historical measurement boundary:** measured with the [resolver bench](../bench/README.md) on **linked GBrain 0.60.769.0** (up to 5 skills per message, gate 0.6) at pre-export commit `c3b76aa` (54 gskills default skills beside 50 GBrain skills; 664 held-out skill requests and 456 held-out no-skill requests). The live catalog now holds 194 skills across all sets (149 standalone, 118 default standalone). Archived files stay in [bench/results/](../bench/results/) (`pub-7` and `pub-7-all-sets`), and `bun bench/recount.ts` reproduces every number below directly.
 
 | Setup | Right skill shown | A skill shown when none was needed |
 |---|---|---|

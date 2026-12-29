@@ -30,6 +30,7 @@ Pick the job you want done. Each one says whether it works standalone (without G
 - [See what your agents' scheduled jobs cost](#see-what-your-agents-scheduled-jobs-cost) — standalone
 - [See what fills your agent's context](#see-what-fills-your-agents-context) — standalone
 - [Check what your agent really finished](#check-what-your-agent-really-finished) — standalone
+- [Clean up a large skill library](#clean-up-a-large-skill-library) — standalone
 - [Get an interactive page instead of a wall of text](#get-an-interactive-page-instead-of-a-wall-of-text) — standalone (opt-in)
 - [Answer several decisions on one page](#answer-several-decisions-on-one-page) — standalone (opt-in)
 - [Have your app walked through the way its users do](#have-your-app-walked-through-the-way-its-users-do) — standalone (opt-in)
@@ -57,7 +58,7 @@ Each job says whether and when it saves. Skills that save as they work tell you 
 
 ## Install
 
-Without a configured GBrain, a plain `install.mjs --yes` installs all 117 standalone skills across the default-enabled sets, including every job marked **standalone** below (jobs marked **standalone (opt-in)** are excluded unless you pass `--set <set>` or run `gskills add <set>`). Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of 117. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.
+Without a configured GBrain, a plain `install.mjs --yes` installs all 118 standalone skills across the default-enabled sets, including every job marked **standalone** below (jobs marked **standalone (opt-in)** are excluded unless you pass `--set <set>` or run `gskills add <set>`). Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of 118. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.
 
 Each job shows the command for a new install. It installs for every harness it finds (Claude Code, Codex or both); add `--harness claude-code` or `--harness codex` to pick one. [Install and upgrade](install.md) says what it changes.
 
@@ -80,14 +81,14 @@ Flagship workflows you can try right away.
 Say something like: "Turn my weekly client-intake routine into a verified, reusable automation skill."
 
 - **Skill:** [automate-workflow](../skills/automate-workflow/SKILL.md), in the scheduled-jobs set. Turn a repeated work or personal workflow into a structured automation spec and verified event-driven agent skill (with optional deterministic precheck and claim helper scripts,...
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** Your goal and a plain-English walkthrough of how you do the task today (plus Node.js 20.11+ to run the spec and skill validator). Works standalone on Claude Code and Codex; on OpenClaw, install via linked GBrain or copy into your workspace skills folder.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use automate-workflow".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add scheduled-jobs`.
 
 ```bash
-# Full standalone install (all 117 standalone skills, includes automate-workflow):
+# Full standalone install (all 118 standalone skills, includes automate-workflow):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 # Or narrower standalone first install (only default + scheduled-jobs standalone skills):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set scheduled-jobs
@@ -114,7 +115,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Turn ~/Books/example-handbook.epub into verified atoms, or run the zero-cost book-to-skills demo first."
 
 - **Skill:** [book-to-skills](../skills/book-to-skills/SKILL.md), in the default set. Convert an EPUB or PDF book into checked notes with their chapter as the source and, if you like, a personal skill.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** A DRM-free EPUB, PDF, Markdown, or text book on this machine (plus optional poppler and tesseract for scanned-PDF OCR; run gskills doctor to check). Works standalone across Claude Code, Codex, Hermes, Grok Build, Muse Code, and OpenClaw (--openclaw-workspace), or links to GBrain automatically when present; Stage-4 skill distillation is opt-in and installs locally via gskills mine add --local-only.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
 - **If the agent doesn't pick it:** say "use book-to-skills".
@@ -147,7 +148,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Prep me for my 3pm call with the founders of Example Robotics."
 
 - **Skill:** [interview-prep](../skills/interview-prep/SKILL.md), in the default set. Prepare a crux-first guest or attendee prep brief from the user's brain notes and public sources before an upcoming podcast interview, conference panel, customer, investor, or...
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** Who you are meeting. What your brain already holds about them makes the brief better; on a new brain, paste the invite or the agenda.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
 - **If the agent doesn't pick it:** say "use interview-prep".
@@ -213,7 +214,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Here's this week's issue of Example Weekly. Pull out what matters to me."
 
 - **Skill:** [newsletter-crawler](../skills/newsletter-crawler/SKILL.md), in the default set. Read the articles linked in a newsletter issue, without the ads, and get short summaries ranked by relevance to you.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** The newsletter: a forwarded email (an .eml file), its HTML or the link to its web version.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
 - **Runs on its own:** on a matching input, any level.
@@ -229,14 +230,14 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Read ~/Downloads/example-report.pdf into my notes."
 
 - **Skill:** [pdf-ingest](../skills/pdf-ingest/SKILL.md), in the media set. Read a PDF the user has (a book, report, paper, deck or long document) into the brain: full text with page numbers, figures, a synthesis page, and new facts added to the pages...
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** The PDF on this machine, and poppler (pdfinfo, pdftotext, pdfimages) installed.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
 - **If the agent doesn't pick it:** say "use pdf-ingest".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add media`.
 
 ```bash
-# Full standalone install (all 117 standalone skills, includes pdf-ingest):
+# Full standalone install (all 118 standalone skills, includes pdf-ingest):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 # Or narrower standalone first install (only default + media standalone skills):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set media
@@ -263,7 +264,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Is the Example Museum open on Monday afternoon?"
 
 - **Skill:** [business-hours-lookup](../skills/business-hours-lookup/SKILL.md), in the work-habits set. Verify live venue, museum, store, or attraction operating schedules directly from the operator's official website or reservation page rather than search snippets or directories,...
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** The place's name and town, and Chrome, Chromium or Edge on this machine. It reads the hours from the place's own website.
 - **Saves to your brain:** no.
 - **Runs on its own:** on a matching input, any level.
@@ -271,7 +272,7 @@ Say something like: "Is the Example Museum open on Monday afternoon?"
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add work-habits`.
 
 ```bash
-# Full standalone install (all 117 standalone skills, includes business-hours-lookup):
+# Full standalone install (all 118 standalone skills, includes business-hours-lookup):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 # Or narrower standalone first install (only default + work-habits standalone skills):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set work-habits
@@ -282,7 +283,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Save a copy of this page before it changes: https://example.com/pricing"
 
 - **Skill:** [web-archive](../skills/web-archive/SKILL.md), in the default set. Save a lasting copy of a web page before it changes or disappears: one self-contained HTML file, a screenshot, and proof of when it was saved.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** The page's address, monolith, and Chrome, Chromium or Edge on this machine.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
 - **If the agent doesn't pick it:** say "use web-archive".
@@ -297,7 +298,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Build a personalized illustrated travel guide for our four days in Lisbon with verified hours, menus, maps, and a phone-friendly PDF."
 
 - **Skill:** [personalized-travel-atlas](../skills/personalized-travel-atlas/SKILL.md), in the default set. An illustrated guide to a city or destination you're visiting, as a phone-friendly PDF: ranked experiences, restaurants, neighborhood maps and checked opening hours.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** Your destination, dates or fluid trip window, party size, interests, mobility or dietary constraints, and any confirmed bookings or vetoes. Works standalone (reading and writing private files locally) or enriches and saves trip pages when linked to GBrain; PDF rendering and phone-hitbox checks use local Chrome, Poppler, and optional qpdf if installed.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
 - **If the agent doesn't pick it:** say "use personalized-travel-atlas".
@@ -312,14 +313,14 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "I'm at the Example Film Festival from Friday to Sunday. What should I see?"
 
 - **Skill:** [festival-guide](../skills/festival-guide/SKILL.md), in the events set. Build a decision-grade guide to a film, music or arts festival for the dates the user is there: every screening or set they can actually get to, each work's identity and credits...
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** The festival, the dates you are there and what you like.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use festival-guide".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add events`.
 
 ```bash
-# Full standalone install (all 117 standalone skills, includes festival-guide):
+# Full standalone install (all 118 standalone skills, includes festival-guide):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 # Or narrower standalone first install (only default + events standalone skills):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set events
@@ -330,14 +331,14 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Crossfire this onboarding plan against what the team asked for."
 
 - **Skill:** [cross-modal-eval](../skills/cross-modal-eval/SKILL.md), in the publishing-checks set. Crossfire (cross-modal-eval): have models from several AI labs independently score a substantial piece of work (a report, a plan, an agent skill, a document, a set of...
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** The file or files to evaluate, the task brief they should satisfy, and API keys for models from at least two AI labs (or run scripts/eval.mjs --plan offline first to preview the panel and digests).
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use cross-modal-eval".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add publishing-checks`.
 
 ```bash
-# Full standalone install (all 117 standalone skills, includes cross-modal-eval):
+# Full standalone install (all 118 standalone skills, includes cross-modal-eval):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 # Or narrower standalone first install (only default + publishing-checks standalone skills):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set publishing-checks
@@ -348,7 +349,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Study 8 landmark municipal water reports to extract writing laws, build a reusable domain skill, and draft a source-cited annual brief."
 
 - **Skill:** [mega-skillify](../skills/mega-skillify/SKILL.md), in the research-workflows set. Study 5-10 full-text landmark exemplars (local files or open web) to extract testable writing laws, distill a lint-checked reusable domain skill, and produce a source-cited...
-- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set research-workflows` or `gskills add research-workflows`).
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 118-skill standalone install — add with `--set research-workflows` or `gskills add research-workflows`).
 - **It needs:** 5-10 full-text local or open-access exemplars and your deliverable brief (opt-in set research-workflows; uses $0 external judge API spend in Research-Only mode, or optional Crossfire multi-lab evaluation when publishing-checks and 2+ lab API keys are configured).
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use mega-skillify".
@@ -366,14 +367,14 @@ gskills add research-workflows
 Say something like: "Turn today's PRs, CI reruns, telemetry, and customer feedback into a product brief separating NOW, DAILY, and Friday Pacific WEEKLY triage."
 
 - **Skill:** [product-brief](../skills/product-brief/SKILL.md), in the writing set. Distill activity streams into concise, deeply human product-first briefs: separate work priority from notification timing, surface real user outcomes, regressions, discoveries,...
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** Your engineering activity stream (PRs, CI runs, releases, QA checks, telemetry, or customer feedback). Works standalone with zero GBrain, credentials, daemons, or external dependencies; reads optional GStack landing-report receipts when available.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use product-brief".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add writing`.
 
 ```bash
-# Full standalone install (all 117 standalone skills, includes product-brief):
+# Full standalone install (all 118 standalone skills, includes product-brief):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 # Or narrower standalone first install (only default + writing standalone skills):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set writing
@@ -384,14 +385,14 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Run an OSS radar for my repo at ~/code/example-repo, or show me the offline demo first."
 
 - **Skill:** [oss-radar-compendium](../skills/oss-radar-compendium/SKILL.md), in the coding set. Audit public GitHub repositories for ideas worth reusing in your own codebase: a weekly two-lane open-source radar (trending repositories plus small 20-200 star repositories with...
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** A local git checkout of your project, Node.js 20.11+ or Bun 1.4+, git, and the GitHub CLI signed in (gh auth login) for live audits; the offline demo needs no sign-in. A single-repo audit takes minutes; a full weekly sweep of 12-20 repositories takes roughly 10-25 minutes. It reads outside code as text only, never running it, and writes reports to a folder you choose. Works standalone on Claude Code and Codex; on OpenClaw, install via linked GBrain or copy into your workspace skills folder.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use oss-radar-compendium".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add coding`.
 
 ```bash
-# Full standalone install (all 117 standalone skills, includes oss-radar-compendium):
+# Full standalone install (all 118 standalone skills, includes oss-radar-compendium):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 # Or narrower standalone first install (only default + coding standalone skills):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set coding
@@ -402,14 +403,14 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Search Aside memory for how we export reconciliation CSVs on ledger-portal.example.test, verify the live UI before acting, and confirm the result."
 
 - **Skill:** [aside-memory](../skills/aside-memory/SKILL.md), in the coding set. Query, verify against the current UI, and save site workflows through Aside memory_search or CLI.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** Optional local Aside MCP (memory_search, memory_read, exec) or aside CLI; degrades cleanly to direct live-page inspection without auto-installing or changing settings when Aside is unavailable. Works standalone with zero GBrain or extra credentials.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use aside-memory".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add coding`.
 
 ```bash
-# Full standalone install (all 117 standalone skills, includes aside-memory):
+# Full standalone install (all 118 standalone skills, includes aside-memory):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 # Or narrower standalone first install (only default + coding standalone skills):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set coding
@@ -420,14 +421,14 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Back up our self-hosted agent brain into encrypted restic via archive-data and run the cold-restore verification drill onto a fresh host without touching live cutover."
 
 - **Skill:** [brain-backup](../skills/brain-backup/SKILL.md), in the self-host set. Back up an entire self-hosted AI agent brain into encrypted off-host storage, build its recovery kit, and rehearse a cold restore.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** restic, Node.js 20.11+, Git, and Python 3 (stdlib) for the offline synthetic cold-restore drill, plus your own RESTIC_REPOSITORY and RESTIC_PASSWORD_FILE for live backups. Works standalone with zero GBrain required.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use brain-backup".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add self-host`.
 
 ```bash
-# Full standalone install (all 117 standalone skills, includes brain-backup):
+# Full standalone install (all 118 standalone skills, includes brain-backup):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 # Or narrower standalone first install (only default + self-host standalone skills):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set self-host
@@ -438,7 +439,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Keep a written method for this task so I can do it again later."
 
 - **Skill:** [task-keeper](../skills/task-keeper/SKILL.md), in the default set. Keep how a task was done and the files it made, find how an earlier one was done to repeat it, and clear old task files once their copies are checked.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** Node.js 20.11+. Copies stay on this computer unless TASK_KEEPER_COPIES names a folder on another disk. Deletion is off until you turn it on.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use task-keeper".
@@ -453,14 +454,14 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Restore my agent"
 
 - **Skill:** [brain-restore](../skills/brain-restore/SKILL.md), in the self-host set. Restore an entire AI agent on a fresh machine after its original host died, was wiped, or was lost.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** Your off-host recovery kit (the RESTIC_REPOSITORY locator and manifest.jsonl), the restic password from your vault, and restic, Node.js 20.11+, Git, and Python 3 on the new machine. No files from the lost machine are needed. It checks the recovered copy and stops before anything goes live.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use brain-restore".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add self-host`.
 
 ```bash
-# Full standalone install (all 117 standalone skills, includes brain-restore):
+# Full standalone install (all 118 standalone skills, includes brain-restore):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 # Or narrower standalone first install (only default + self-host standalone skills):
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set self-host
@@ -471,7 +472,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "What do my scheduled jobs cost, and which runs did nothing?"
 
 - **Skill:** [cost-audit](../skills/cost-audit/SKILL.md), in the default set. What your agents' scheduled jobs (cron, automations, /loop, claude -p) cost in dollars, which runs did nothing, and what to change.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** Node.js 22.15+ and the logs OpenClaw or Claude Code already keep on the machine that runs the jobs. No account, no key, nothing is sent anywhere.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use cost-audit".
@@ -486,7 +487,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "What is filling up your context, and what of it do I never use?"
 
 - **Skill:** [context-usage](../skills/context-usage/SKILL.md), in the default set. Measured token counts of what fills up your context before I type, and which unused skills, servers and files can go.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** Node.js 22.13+ and the logs Claude Code, Codex or OpenClaw already keep. No account, no key, nothing is sent anywhere.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use context-usage".
@@ -501,10 +502,25 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Did my agent really finish what it said it finished?"
 
 - **Skill:** [outcome-audit](../skills/outcome-audit/SKILL.md), in the default set. Checks what your agent called done against what is really there now, and finds the step where a job went wrong, from its logs of earlier sessions.
-- **Works:** standalone (no GBrain needed; included in a default 117-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
 - **It needs:** Node.js 22.13+ and the logs Claude Code, Codex or OpenClaw already keep, or a report you name. For GitHub, the GitHub CLI signed in (gh auth login), or public repositories without it. It only looks, and sends nothing else.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use outcome-audit".
+- **Already installed:** upgrade; it is in every install.
+
+```bash
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
+```
+
+### Clean up a large skill library
+
+Say something like: "I have too many skills and half of them overlap. Clean up my skill library."
+
+- **Skill:** [skill-library-cleanup](../skills/skill-library-cleanup/SKILL.md), in the default set. Thin out a large set of skills without losing what they do.
+- **Works:** standalone (no GBrain needed; included in a default 118-skill standalone install).
+- **It needs:** Your skills in a git repository, and Node.js 20+. Finding overlaps and removing exact copies is free. Testing a merge takes more than 100 model calls: you hear the number and the rough cost first, and nothing starts or goes without your yes.
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use skill-library-cleanup".
 - **Already installed:** upgrade; it is in every install.
 
 ```bash
@@ -516,7 +532,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 Say something like: "Make me an interactive planner for our kitchen budget that I can use on my phone."
 
 - **Skill:** [web-artifact](../skills/web-artifact/SKILL.md), in the extras set. Build an interactive calculator, planner or what-if tool as one self-contained HTML page that loads nothing from other sites, tried in a real browser on small and large screens...
-- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 118-skill standalone install — add with `--set extras` or `gskills add extras`).
 - **It needs:** What the page should help you decide or do, and the numbers or text for it. Needs Node.js; checking it in a browser needs Chrome or Chromium.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use web-artifact".
@@ -534,7 +550,7 @@ gskills add extras
 Say something like: "Put these seven decisions on one page where I can pick an answer for each."
 
 - **Skill:** [choice-page](../skills/choice-page/SKILL.md), in the extras set. Put several real decisions, or one with trade-offs worth seeing side by side, on a single phone-friendly page the user taps through, then turn their pasted answers into work with...
-- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 118-skill standalone install — add with `--set extras` or `gskills add extras`).
 - **It needs:** The decisions, the options for each and what you recommend. Needs Node.js; checking the page needs Chrome or Chromium.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use choice-page".
@@ -552,7 +568,7 @@ gskills add extras
 Say something like: "Walk through my app at http://localhost:3000 as a first-time user and fix what is confusing."
 
 - **Skill:** [user-test-and-polish](../skills/user-test-and-polish/SKILL.md), in the extras set. Use a finished app or site the way strangers would, on twelve screen shapes from small phone to large monitor, then sort out what stops, trips or cheapens it and test again until...
-- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 118-skill standalone install — add with `--set extras` or `gskills add extras`).
 - **It needs:** A running app or web page and, for a sign-in, a test account. Needs Node.js and Chrome or Chromium; a phone app needs its own simulator.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use user-test-and-polish".
@@ -570,7 +586,7 @@ gskills add extras
 Say something like: "Help me name my new note-taking app."
 
 - **Skill:** [product-naming](../skills/product-naming/SKILL.md), in the extras set. Suggest names for an app, product or open source project, and check each one against the app stores, the web and public repositories, with trademark listings for the finalists,...
-- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 118-skill standalone install — add with `--set extras` or `gskills add extras`).
 - **It needs:** What the product does, who it is for and names you already like or hate. It needs web search to see who already uses a name; it does not replace a trademark lawyer.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use product-naming".
@@ -588,7 +604,7 @@ gskills add extras
 Say something like: "Cut this proposal to two pages without losing a commitment."
 
 - **Skill:** [page-limit-trim](../skills/page-limit-trim/SKILL.md), in the extras set. Make a document fit a page limit with the fewest cuts: repeats go first, real content last, the pages are counted after every change, and the user gets a list of exactly what was...
-- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 118-skill standalone install — add with `--set extras` or `gskills add extras`).
 - **It needs:** The document in a form that can be edited, and the page limit. It keeps your original.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use page-limit-trim".
@@ -606,7 +622,7 @@ gskills add extras
 Say something like: "Make me a travel skill that knows what kinds of places I like."
 
 - **Skill:** [build-travel-taste-skill](../skills/build-travel-taste-skill/SKILL.md), in the extras set. Build a small private skill that knows what particular people enjoy away from home, as a couple, family, group or solo traveler, so planning starts from what they like and...
-- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 118-skill standalone install — add with `--set extras` or `gskills add extras`).
 - **It needs:** Places you loved and places you did not, with a reason for each if you have one. It stays on your machine.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use build-travel-taste-skill".

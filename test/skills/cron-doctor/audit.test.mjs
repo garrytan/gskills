@@ -152,8 +152,26 @@ describe('OpenClaw', () => {
     openclaw([{ name: 'a', state: { nextRunAtMs: Date.now() - 20 * MIN }, runs: [good] }, { name: 'b', state: { nextRunAtMs: Date.now() - 30 * MIN }, runs: [good] }]);
     for (const job of json().jobs) {
       expect(job.saw).toContain('its gateway seems to be off');
-      expect(job.nextStep).toBe('Check the gateway with `openclaw gateway status`.');
+      expect(job.nextStep).toStartWith('Start it with `openclaw gateway start`');
     }
+  });
+
+  test('a scheduler that is off is said once for all its jobs, with how to start it', () => {
+    const due = (ago) => ({ nextRunAtMs: Date.now() - ago });
+    const late = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => ({ name, state: due(2 * HOUR), runs: [{ ago: 5 * HOUR }] }));
+    openclaw([...late, { name: 'g', state: due(3 * HOUR), runs: [{ ago: 6 * HOUR, status: 'error' }] }, { name: 'later', runs: [{ ago: 4 * HOUR }] }]);
+    for (const args of [[], ['--all'], ['--broken'], ['--no-names']]) {
+      const { stdout } = cli(...args);
+      expect(stdout.match(/gateway start/g)).toHaveLength(1);
+      expect(stdout.match(/seems to be off/g)).toHaveLength(1);
+      expect(stdout).not.toContain('It should have run');
+    }
+    const { stdout } = cli();
+    expect(stdout).toStartWith("**OpenClaw's gateway, which starts its jobs, seems to be off. 7 jobs wait for it, the first for 3 h: a, b, c, d, e and 2 more.** Start it with `openclaw gateway start`");
+    expect(stdout).toContain('Not right even before that: g.');
+    expect(stdout).toContain('**The one other scheduled job works, and nothing needs attention.**');
+    expect(cli('--all').stdout).toContain(': a, b, c, d, e, f and g.**');
+    expect(cli('--no-names').stdout).toContain('OpenClaw 1, OpenClaw 2');
   });
 
   test('a history it cannot read is named, and never counted as fine', () => {

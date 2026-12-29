@@ -194,6 +194,7 @@ export const LISTS: Record<string, string[]> = {
     "shigley-structural-fea",
     "single-page-html",
     "skill-author",
+    "skill-library-cleanup",
     "skill-promise-audit",
     "skill-security-audit",
     "slack-scan",

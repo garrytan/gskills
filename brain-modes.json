@@ -1549,6 +1549,9 @@
     "skill-author": {
       "brain_mode": "none"
     },
+    "skill-library-cleanup": {
+      "brain_mode": "none"
+    },
     "skill-promise-audit": {
       "brain_mode": "none"
     },

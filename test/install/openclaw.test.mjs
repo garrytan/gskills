@@ -178,6 +178,9 @@ describe('--harness openclaw', () => {
     expect(ran.slice(set + 3).sort()).toEqual(asks);
     expect(h.extra()).toEqual([skills]);
     expect(fs.existsSync(h.env.GBRAIN_HOME)).toBe(false);
+    const own = path.join(h.env.GSKILLS_HOME, 'bin', 'gskills');
+    expect(r.stdout).toContain(own + ' updates off');
+    expect(run(own, ['status'], { ...h.env, GSKILLS_HOME: path.join(h.root, 'another-home') }).stdout).toContain('openclaw: skills in ' + skills);
     expect(r.stdout).toContain('Set GSKILLS_HOME=' + h.env.GSKILLS_HOME + ' in the OpenClaw gateway\'s environment');
   });
 
@@ -392,7 +395,7 @@ describe('--harness openclaw', () => {
     fs.writeFileSync(path.join(h.root, 'agents.json'), 'gateway is restarting');
     const e = jsonError(gskills(['uninstall', '--yes', '--json'], h.env));
     expect(e.code).toBe('GSKILLS_OPENCLAW_NOT_FOUND');
-    expect(e.fix).toContain(path.join(h.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs') + ' uninstall again');
+    expect(e.fix).toContain(path.join(h.env.GSKILLS_HOME, 'bin', 'gskills') + ' uninstall again');
     expect(fs.existsSync(path.join(h.env.GSKILLS_HOME, 'skills', 'fixture-recall-first'))).toBe(true);
   });
 
@@ -433,7 +436,7 @@ describe('--harness openclaw', () => {
     }
     fs.writeFileSync(ownCli, real);
     const uninstall = jsonError(run(process.execPath, [ownCli, 'uninstall', '--json'], b.env));
-    expect(uninstall.fix).toMatch(new RegExp('^GSKILLS_HOME=' + b.env.GSKILLS_HOME + ' \\S+ --no-env-file --config=/dev/null --tsconfig-override=/dev/null --env-file=/dev/null ' + path.join(b.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs') + ' uninstall --yes$'));
+    expect(uninstall.fix).toBe(path.join(b.env.GSKILLS_HOME, 'bin', 'gskills') + ' uninstall --yes');
   });
 
   test('a set change through another home\'s command runs that home\'s own copy of gskills', () => {
@@ -1368,7 +1371,7 @@ describe('an OpenClaw registration whose write was never recorded as landed', ()
     expect(e.message).toContain('was stopped by SIGKILL part way');
     expect(e.message).not.toContain('Nothing was changed');
     expect(e.side_effects).toBe('unknown');
-    expect(e.fix).toContain(path.join(b.env.GSKILLS_HOME, 'app', 'lib', 'install', 'cli.mjs') + ' status');
+    expect(e.fix).toContain(path.join(b.env.GSKILLS_HOME, 'bin', 'gskills') + ' status');
   });
 
   test('an uninstall takes its folder out of the list even when the list already named it before the install', () => {
@@ -1971,15 +1974,15 @@ describe('levels above 0 on OpenClaw', () => {
     expect(install(h.src, ['--harness', 'openclaw', '--level', '1', '--rule', 'host'], h.env).status).toBe(0);
     const e = jsonError(gskills(['level', '1', '--rule', 'default', '--json'], h.env));
     expect(e.code).toBe('GSKILLS_OPENCLAW_NO_PIN_AGENT');
-    expect(e.fix).toMatch(/then .*cli\.mjs level 1 --rule default\n/);
-    expect(e.fix).toMatch(/the ask-first line: .*cli\.mjs level 1 --rule host$/);
+    expect(e.fix).toMatch(/then .*bin\/gskills level 1 --rule default\n/);
+    expect(e.fix).toMatch(/the ask-first line: .*bin\/gskills level 1 --rule host$/);
     const i = jsonError(install(h.src, ['--harness', 'openclaw', '--level', '1', '--rule', 'default', '--json'], h.env));
     expect(i.code).toBe('GSKILLS_OPENCLAW_NO_PIN_AGENT');
     expect(i.fix).toContain('then install.mjs --harness openclaw --level 1 --rule default');
     expect(i.fix).toContain('the ask-first line: install.mjs --harness openclaw --level 1 --rule host');
     fs.writeFileSync(path.join(h.root, 'config-values', 'session.dmScope.json'), JSON.stringify('main'));
     const host = jsonError(gskills(['level', '1', '--rule', 'host', '--json'], h.env));
-    expect(host.fix).toMatch(/then .*cli\.mjs level 1 --rule host$/);
+    expect(host.fix).toMatch(/then .*bin\/gskills level 1 --rule host$/);
   });
 
   test('a GBrain error while a refusal takes pins out keeps the refusal\'s list of missing steps', () => {

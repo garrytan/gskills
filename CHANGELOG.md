@@ -6,6 +6,8 @@
 
 - Installing or updating GSkills no longer switches GBrain's own hooks back on. If you connected GBrain with `--no-hooks`, the installer turned those hooks on. If that happened to you, `gbrain setup claude-code --no-hooks` takes them away again, and now they stay away.
 
+- New `skill-library-cleanup` skill, in the default set: every new install gets it, with or without GBrain. Say "I have too many skills" and it finds exact copies and skills that overlap, and gives you one list: keep, merge, retire. Nothing goes without your yes. Before a merge it saves the old skill byte for byte, then tests old against new with questions the merging agent never sees; if the merged one does worse, you keep both. You hear how many model calls a test takes and roughly what it costs before it starts. One command brings a skill back. Skills that gskills installed are left alone; `gskills skills off <name>` turns those off.
+
 - "My computer got stolen, how do I get my agent back" now suggests `brain-restore`, and "set up a nightly backup so I can restore my agent" suggests `brain-backup` first. "I deleted my agent by accident" still suggests nothing: ask to "restore my agent".
 
 Six new skills in a new set, `extras`. A normal install leaves them out; add them with `gskills add extras`.
@@ -29,6 +31,18 @@ Six new skills in a new set, `extras`. A normal install leaves them out; add the
 - A job that couldn't do its work now says so. From level 2 up, Claude Code and Codex refuse a call that sends, spends, deletes or publishes when nobody is there to approve it, as in `claude -p` or `codex exec`, and the job still ended as a success. Now the job's answer begins with what was refused and the command that allows it, such as `gskills guard allow send_email`, and your next session tells you once. What is refused hasn't changed. `check-run.mjs` also knows the words Codex 0.180.0 uses for a refusal.
 
 - A new README: what gskills does for you, with real results, one install command, and how to update, turn off the usage counts and remove it. The benchmark tables moved to `docs/routing-bench.md`.
+
+- With GBrain, OpenClaw's agents now use OpenClaw's own gskills. When Claude Code had gskills on the same computer too, `gskills` in a skill showed and changed Claude Code's install. An existing install gets this with its next update and a gateway restart.
+
+- `cost-audit` works with OpenClaw from before autumn 2026 again. It stopped with "no such column: event_zstd".
+
+- `cron-doctor` says once that OpenClaw's gateway or cron is off, names the jobs that wait for it, and gives the command that starts it. It used to repeat a weaker hint on every job.
+
+- `install.mjs --dry-run --json` prints its plan as JSON: the skills, the files it would change and each step. It printed nothing.
+
+- `context-usage` says what to do about skill links that lead nowhere, with a command that deletes only those.
+
+- The commands gskills tells you to run are short, also when its folder isn't on your PATH yet: `~/.bun/bin/gskills updates off` instead of a line with Bun and six flags.
 
 ## 1.6.0 (2026-12-29)
 

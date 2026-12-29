@@ -1,0 +1,13 @@
+// Routing eval fixtures for skills/skill-library-cleanup. The last two rows should load no skill; four rows belong to neighboring skills.
+{"intent":"clean up my skill library, it's gotten out of hand","expected_skill":"skill-library-cleanup"}
+{"intent":"I have too many skills and half of them overlap","expected_skill":"skill-library-cleanup"}
+{"intent":"find duplicate skills in my agent folder","expected_skill":"skill-library-cleanup"}
+{"intent":"merge overlapping skills without losing anything they do","expected_skill":"skill-library-cleanup"}
+{"intent":"which skills can I retire?","expected_skill":"skill-library-cleanup"}
+{"intent":"two of my skills do the same thing, combine them","expected_skill":"skill-library-cleanup"}
+{"intent":"split this skill into base standard and workflow","expected_skill":"skill-author"}
+{"intent":"are my skills' docs out of date compared to the scripts?","expected_skill":"skill-promise-audit"}
+{"intent":"find duplicate code in this repo","expected_skill":"refactor"}
+{"intent":"gskills upgrade kept my edited skill","expected_skill":"upstream-skill-sync"}
+{"intent":"how many tablespoons are in a cup","expected_skill":null}
+{"intent":"clean up my photo library","expected_skill":null}
