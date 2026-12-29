@@ -65,6 +65,8 @@ function person(label, { edit } = {}) {
   return p;
 }
 const settings = (p, doc) => { const f = path.join(p.paths.gbrainDir, 'telemetry', 'settings.json'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(doc)); };
+// PGlite dates the files of a new brain in seconds where milliseconds belong.
+const made = (p, ms) => { const f = path.join(p.paths.gbrainDir, 'brain.pglite', 'PG_VERSION'); fs.mkdirSync(path.dirname(f)); fs.writeFileSync(f, '17'); fs.utimesSync(f, ms / 1e6, ms / 1e6); };
 const age = (file, days = 2) => fs.utimesSync(file, new Date(Date.now() - days * DAY), new Date(Date.now() - days * DAY));
 async function offForGood(p) {
   expect(p.choice()).toMatchObject({ choice: 'off', by: 'install' });
@@ -77,6 +79,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test
 describe('a first install', () => {
   test('puts the skills there at level 0 without a question, and starts the counts for somebody new', async () => {
     const p = person('fg-new');
+    made(p, Date.now());
     const { code, doc } = await p.call();
     expect({ code, status: doc.status, reason: doc.reason, error: doc.error }).toEqual({ code: 0, status: 'installed', reason: null, error: null });
     expect(doc).toMatchObject({ schema_version: 1, product: 'gskills', version: '1.0.0', commit: p.commit, programs: ['claude-code'], usage_counts: { state: 'on' } });
@@ -149,6 +152,10 @@ describe('the counts stay off, and off is saved', () => {
   for (const [who, prepare, extra] of [
     ['when GBrain says new but its folder has older files', (p) => age(p.paths.gbrainConfig)],
     ['when GBrain says new but its folder is older', (p) => age(p.paths.gbrainDir)],
+    ['when its brain was made before today', (p) => made(p, Date.now() - 2 * DAY)],
+    ['when this is a second brain, in another folder', (p) => { fs.mkdirSync(path.join(p.env.HOME, '.gbrain')); age(path.join(p.env.HOME, '.gbrain')); }],
+    ['when GBrain\'s folder is a link to an older one', (p) => { const to = path.join(p.root, 'moved'); fs.renameSync(p.paths.gbrainDir, to); fs.symlinkSync(to, p.paths.gbrainDir); age(path.join(to, 'config.json')); }],
+    ['when the clock was set back', (p) => age(p.paths.gbrainConfig, -2)],
     ['when GBrain\'s own counts are off', (p) => settings(p, { tier: 'off', default_on_at: null })],
     ['when somebody turned GBrain\'s counts on long ago', (p) => settings(p, { tier: 'anonymous', default_on_at: new Date(Date.now() - 2 * DAY).toISOString() })],
     ['when GBrain\'s counts were turned on by hand', (p) => settings(p, { tier: 'community' })],
@@ -183,6 +190,30 @@ describe('the counts stay off, and off is saved', () => {
       expect(doc.usage_counts.agent).toContain('Only if they say yes');
       await offForGood(p);
     }
+  });
+
+  test('when another call or another install came first while this one waited for the network', async () => {
+    const user = '{"schema":1,"choice":"off","by":"user","chosen_at":"2020-01-01T00:00:00.000Z"}';
+    for (const [meanwhile, by] of [
+      [() => 'mkdir -p "$HOME/.gskills/telemetry"; echo ' + shellQuote(user) + ' > "$HOME/.gskills/telemetry/choice.json"', 'user'],
+      [(p) => [process.execPath, path.join(p.src, 'install.mjs'), ...UPGRADE].map(shellQuote).join(' ') + ' > /dev/null', 'install'],
+    ]) {
+      const p = person('fg-two');
+      const git = path.join(p.env.PATH.split(':')[1], 'git');
+      const slow = shimBin(path.join(p.root, 'slow'), { git: 'if [ -n "$MEANWHILE" ]; then do=$MEANWHILE; unset MEANWHILE; eval "$do"; fi; exec ' + shellQuote(git) + ' "$@"' });
+      const { doc } = await p.call(NEW, { ...p.env, PATH: slow + ':' + p.env.PATH, MEANWHILE: meanwhile(p) });
+      expect([doc.status, doc.usage_counts?.state]).toEqual(['installed', 'off']);
+      expect(p.choice()).toMatchObject({ choice: 'off', by });
+    }
+  });
+
+  test('when a call for somebody who updated GBrain comes while one for somebody new still installs', async () => {
+    const p = person('fg-both');
+    const other = 'if [ -n "$FIRST" ]; then env -u GSKILLS_INSTALLING -u FIRST ' + [process.execPath, path.join(p.src, 'install.mjs'), ...UPGRADE].map(shellQuote).join(' ') + ' > ' + shellQuote(path.join(p.root, 'other')) + '; fi';
+    const { doc } = await p.call(NEW, { ...p.env, FIRST: '1', FAKE_SETUP: other });
+    expect(readJson(path.join(p.root, 'other')).status).toBe('failed');
+    expect([doc.status, doc.usage_counts.state]).toEqual(['installed', 'off']);
+    await offForGood(p);
   });
 
   test('when somebody turns them off while it installs', async () => {
