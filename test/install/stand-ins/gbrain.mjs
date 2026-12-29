@@ -55,6 +55,13 @@ else if (args[0] === 'config' && args[1] === 'get') {
   if (process.env.FAKE_GBRAIN_FAIL === 'setup') { process.stderr.write('stand-in: setup failed\n'); process.exit(1); }
   const h = args[1];
   const indexOnly = args.includes('--skills-index-only');
+  if (indexOnly && args[args.indexOf('--skill-loading') + 1] === 'off') {
+    const doc = config();
+    set(doc, 'skills.resolver.harnesses', (get(doc, 'skills.resolver.harnesses') ?? []).filter((x) => x !== h));
+    write(configFile, doc);
+    fs.rmSync(path.join(dir, 'skill-index', catalogOf(h)), { recursive: true, force: true });
+    process.exit(0);
+  }
   if (args.includes('--skill-loading')) {
     const doc = config();
     set(doc, 'skills.resolver.enabled', true);
@@ -86,6 +93,10 @@ else if (args[0] === 'config' && args[1] === 'get') {
     const ip = read(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, '.claude'), 'plugins', 'installed_plugins.json'), { plugins: {} });
     skills = Object.entries(ip.plugins).flatMap(([id, list]) => names(path.join(list[0].installPath, 'skills')).map((s) => ({ ...s, id: id.split('@')[0] + ':' + s.id })));
     source = { kind: 'claude_plugins' };
+  }
+  if (indexOnly && !skills.length && process.env.FAKE_GBRAIN_FAIL === 'no-skills') {
+    process.stderr.write('Error [skill_resolver_setup_incomplete]: The skill resolver was not turned on: no user-level skill directory exists (scanned nothing). Nothing was written.\n');
+    process.exit(1);
   }
   write(path.join(dir, 'skill-index', catalogOf(h), 'receipt.json'), { catalog: { name: catalogOf(h), skill_count: skills.length, source }, skills });
   if (args.includes('--json')) console.log(JSON.stringify({ skill_resolver: { mode: 'on', status: 'ok', catalog: catalogOf(h), skill_count: skills.length } }));
