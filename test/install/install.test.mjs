@@ -167,7 +167,7 @@ for (const h of ['claude-code', 'codex']) {
       expect(brief).toStartWith('<session_start_brief>');
       expect(brief).toContain(ids(h, ['fixture-since-last-time'])[0]);
       expect(brief).not.toContain('fixture-follow-up-chaser');
-      expect(brief).toContain('Ask the user before you send, spend, delete or publish anything.');
+      expect(brief).toContain('Ask the user before an action that cannot be undone (sending, spending, deleting, publishing), unless they asked for it or set up the job that does it.');
       expect(fireStart(h, env, 'resume').stdout).toBe('');
     });
 

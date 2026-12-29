@@ -12,7 +12,7 @@ Short pages for someone using gskills with Claude Code, Codex, Hermes Agent, Gro
 - [Automatic sync and OS scheduling](sync.md): `gskills sync`, origin precedence, recurring `launchd`/`systemd`/`cron` scheduling, resolving clashes with `--context`, and local skill discovery
 - [What a release holds: the release manifest](release-manifest.md)
 - [Levels: how much the agent does on its own](levels.md)
-- [The guard: tools that ask before they send, spend, delete or publish](guard.md), and the [list of guarded tools](guarded-tools.md)
+- [gskills never blocks your tools](guard.md): what the reminder says, how to let a job use a tool, and [which tools](guarded-tools.md) earlier releases locked
 - [Sets: adding and removing skills](sets.md)
 - [The skill catalog](catalog.md): every skill, its set and when it acts on its own
 - [Credentials and skill frontmatter](credentials.md): readiness-first `credentials:` metadata, `mutating:`, `brain-modes.json`, and `gskills status`

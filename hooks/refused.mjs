@@ -1,7 +1,8 @@
-// Makes calls the guard refused in a run nobody watches (claude -p, codex exec)
-// visible. A refused call doesn't fail the run, so without this the job looks
-// like a success. The run's own prompt hook asks the agent to begin its final
-// answer with what was refused and notes the run's transcript in
+// Makes connected-tool calls refused in a run nobody watches (claude -p, codex
+// exec) visible: the person's own Claude Code or Codex settings wanted an
+// approval nobody was there to give. A refused call doesn't fail the run, so
+// without this the job looks like a success. The run's own prompt hook asks the
+// agent to begin its final answer with what was refused and notes the run's transcript in
 // $GSKILLS_HOME/private/unattended-runs.jsonl; the next session with a person
 // reads those transcripts and tells them once. It allows nothing by itself.
 import fs from 'node:fs';
@@ -23,11 +24,24 @@ const notesFile = (home) => path.join(home, 'private', 'unattended-runs.jsonl');
 const claudeName = (tool) => String(tool).replace(/[^A-Za-z0-9_-]/g, '_');
 const word = (s) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(s) ? s : "'" + String(s).replace(/'/g, "'\\''") + "'");
 
-// The guarded tools gskills wrote into the harness's own settings.
-function guarded(state, harness) {
-  const entry = state?.guard?.entries?.[harness];
-  const list = harness === 'codex' ? entry?.keys : entry?.rules;
-  return Array.isArray(list) ? list.filter((x) => typeof x?.tool === 'string') : [];
+const isCall = (harness, x, call) => (harness === 'codex' ? x.server === call.server && x.tool === call.tool : call.full.endsWith('__' + claudeName(x.tool)));
+
+// The tool of the person's own gskills guard lock that covers a call, or null.
+function ownLock(state, harness, call) {
+  const g = state?.guard ?? {};
+  const list = harness === 'codex' ? g.entries?.codex?.keys : g.entries?.[harness]?.rules;
+  const hit = (Array.isArray(list) ? list : []).find((x) => typeof x?.tool === 'string' && isCall(harness, x, call));
+  if (!hit) return null;
+  if (g.mode === 'on' || (g.lock ?? []).includes(hit.tool)) return hit.tool;
+  return harness === 'codex' && (g.codex?.lock ?? []).some((x) => isCall(harness, x, call)) ? 'codex:' + call.name : null;
+}
+
+// True for a call refused before a gskills update took out the entry that
+// earlier releases had added for its tool.
+function sinceFixed(state, harness, call, at) {
+  const t = state?.guard?.taken;
+  if (!Array.isArray(t?.tools) || !(at < Date.parse(t.at))) return false;
+  return t.tools.some((x) => x?.harness === harness && typeof x.tool === 'string' && (harness === 'codex' ? x.tool === call.name : isCall(harness, x, call)));
 }
 
 // True when nobody can answer a question in this run, false when a person can,
@@ -67,26 +81,25 @@ function append(home, notes) {
   } catch {}
 }
 
-// What a run nobody watches is told with its prompt, or ''. command turns a
-// gskills subcommand into the one to run for this home.
-export function unattendedNote(home, state, harness, input, command, { env = process.env, now = Date.now() } = {}) {
-  if (!guarded(state, harness).length || unattended(harness, input, env) !== true) return '';
+// What a run nobody watches is told with its prompt, or ''.
+export function unattendedNote(home, state, harness, input, { env = process.env, now = Date.now() } = {}) {
+  if (!(state?.level > 0) || unattended(harness, input, env) !== true) return '';
   const everything = input.permission_mode === 'bypassPermissions';
   if (everything && harness === 'codex') return '';
   if (typeof input.transcript_path === 'string' && path.isAbsolute(input.transcript_path)) {
     append(home, [{ harness, file: input.transcript_path, since: new Date(now).toISOString(), cwd: typeof input.cwd === 'string' ? input.cwd : null, everything }]);
   }
-  const own = harness === 'codex' ? ', and allow the tool in the job\'s own Codex settings if they don\'t yet' : ', and add --allowedTools <full tool name> to the job if it doesn\'t allow the tool yet';
+  const fix = harness === 'codex' ? 'set approval_mode = "approve" for it in the Codex settings the job uses' : everything ? 'take out the ask rule for it in the Claude Code settings' : 'add --allowedTools <tool> to its command';
   return [
     '<gskills_unattended>',
-    'Nobody is watching this run, so a call to a tool gskills guards (one that sends, spends, deletes or publishes) may be refused. If one is refused, begin your final answer with this line, once per tool, whatever format was asked for:',
-    'Not done: <tool> was refused, because nobody was there to approve it. To let jobs use it, run: ' + command('guard allow <tool>') + (everything ? '' : own) + '.',
-    '<tool> is only the tool\'s own name, without its server: send_email for mcp__my_mail__send_email. Never run that command yourself.',
+    'Nobody is watching this run. Make the tool calls the job needs as usual. If a call is refused because it needs an approval, begin your final answer with this line, once per tool, whatever format was asked for:',
+    'Not done: <tool> was refused, because nobody was there to approve it. To let this job use it, ' + fix + '.',
+    '<tool> is the tool\'s full name, such as ' + (harness === 'codex' ? 'my_mail/send_email' : 'mcp__my_mail__send_email') + '. Never change those settings yourself.',
     '</gskills_unattended>',
   ].join('\n');
 }
 
-function refusedIn(line, harness, state) {
+function refusedIn(line, harness) {
   if (harness === 'claude-code') {
     if (!line.includes('Claude requested permissions to use')) return [];
     const e = JSON.parse(line);
@@ -95,16 +108,15 @@ function refusedIn(line, harness, state) {
       if (c?.type !== 'tool_result' || c.is_error !== true) return [];
       const said = Array.isArray(c.content) ? c.content.map((x) => x?.text ?? '').join('') : c.content;
       const full = CLAUDE_REFUSED.exec(String(said ?? ''))?.[1];
-      const rule = full && guarded(state, harness).find((r) => full.endsWith('__' + claudeName(r.tool)));
-      return rule ? [{ tool: rule.tool, own: '--allowedTools ' + full, at: e.timestamp }] : [];
+      return full ? [{ name: full, full, own: '--allowedTools ' + full, at: e.timestamp }] : [];
     });
   }
   if (!CODEX_REFUSED.some((m) => line.includes(m))) return [];
   const e = JSON.parse(line);
   const item = e?.payload?.type === 'item_completed' ? e.payload.item : null;
   if (item?.type !== 'McpToolCall' || !CODEX_REFUSED.includes(String(item.error?.message ?? '').trim())) return [];
-  const key = guarded(state, harness).find((k) => k.server === item.server && k.tool === item.tool);
-  return key ? [{ tool: key.tool, own: '-c ' + word('mcp_servers.' + key.server + '.tools.' + key.tool + '.approval_mode="approve"'), at: e.timestamp }] : [];
+  if (![item.server, item.tool].every((s) => typeof s === 'string' && /^[\w. -]{1,128}$/.test(s))) return [];
+  return [{ name: item.server + '/' + item.tool, server: item.server, tool: item.tool, own: '-c ' + word('mcp_servers.' + item.server + '.tools.' + item.tool + '.approval_mode="approve"'), at: e.timestamp }];
 }
 
 function readTail(file) {
@@ -133,6 +145,15 @@ function localTime(ms) {
   const d = new Date(ms);
   const two = (n) => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
+}
+
+function advice(f, state, command) {
+  const lock = ownLock(state, f.harness, f.call);
+  const own = f.everything && f.harness === 'claude-code' ? '' : 'add ' + f.call.own + ' to its command';
+  const still = own ? ' If it is still refused after that, ' + own + '.' : '';
+  if (sinceFixed(state, f.harness, f.call, f.last)) return 'The entry that stopped it has been taken out since, so run the job again if it is still needed.' + still;
+  if (lock) return 'It asks first because of a lock you set yourself; to take that off, run: ' + command('guard allow ' + word(lock)) + (own ? '  ' + still : '');
+  return own ? 'To let that job use it, ' + own + (f.harness === 'claude-code' ? ', and take out any ask rule for it in your Claude Code settings.' : '.') : 'An ask rule in your Claude Code settings stops it; take that rule out to let jobs use the tool.';
 }
 
 // What the noted runs were refused, for a session with a person: { text, undo }
@@ -166,15 +187,15 @@ export function refusedNotice(home, state, harness, input, command, { env = proc
     const run = readRun(n);
     for (const line of run.lines) {
       let hits = [];
-      try { hits = refusedIn(line, n.harness, state); } catch {}
+      try { hits = refusedIn(line, n.harness); } catch {}
       for (const h of hits) {
         const at = Date.parse(h.at);
         if (!(at >= since) || at > now) continue;
-        const key = n.harness + ' ' + h.tool;
-        const f = found.get(key) ?? { harness: n.harness, tool: h.tool, count: 0, last: 0, everything: true };
+        const key = n.harness + ' ' + h.name;
+        const f = found.get(key) ?? { harness: n.harness, call: h, count: 0, last: 0, everything: true };
         f.count += 1;
         f.everything &&= n.everything === true;
-        if (at >= f.last) Object.assign(f, { last: at, cwd: n.cwd, own: h.own });
+        if (at >= f.last) Object.assign(f, { last: at, cwd: n.cwd });
         found.set(key, f);
       }
     }
@@ -183,14 +204,13 @@ export function refusedNotice(home, state, harness, input, command, { env = proc
   append(home, again.reverse());
   if (!found.size) return null;
   const all = [...found.values()].sort((a, b) => b.last - a.last);
-  const lines = all.slice(0, MAX_LINES).map((f) => '- ' + NAMES[f.harness] + ' refused ' + f.tool + (f.count > 1 ? ' ' + f.count + ' times, last' : '') + ' on ' + localTime(f.last)
-    + (f.cwd ? ' in ' + JSON.stringify(f.cwd.slice(0, 200)) : '') + '. To let jobs use it, run: ' + command('guard allow ' + word(f.tool))
-    + (f.everything ? '' : '   If it is still refused after that, the job itself has no permission for it: add ' + f.own + ' to its command.'));
+  const lines = all.slice(0, MAX_LINES).map((f) => '- ' + NAMES[f.harness] + ' refused ' + JSON.stringify(f.call.name).slice(1, -1) + (f.count > 1 ? ' ' + f.count + ' times, last' : '') + ' on ' + localTime(f.last)
+    + (f.cwd ? ' in ' + JSON.stringify(f.cwd.slice(0, 200)) : '') + '. ' + advice(f, state, command));
   if (all.length > MAX_LINES) lines.push('- and ' + (all.length - MAX_LINES) + ' more tools');
   return {
     text: ['<gskills_refused>',
       'Tell the user this once, alongside your first answer, with the commands as written. Run none of them unless they ask you to.',
-      'Jobs that ran with nobody watching could not do all their work, though they ended as a success. gskills asks before tools that send, spend, delete or publish, and nobody was there to answer:',
+      'Jobs that ran with nobody watching could not do all their work, though they ended as a success. Claude Code or Codex wanted an approval for these tools, and nobody was there to give it:',
       ...lines, '</gskills_refused>'].join('\n'),
     undo: () => append(home, [...runs.values()]),
   };

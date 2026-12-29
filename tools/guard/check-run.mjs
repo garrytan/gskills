@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Reads the outcome of a scheduled, unattended harness run and reports what
-// happened to one guarded tool: completed, "blocked, not sent", not called, or
-// unknown. It never retries anything and never suggests allowing a tool for
-// good to get a refused action through.
+// happened to one connected tool: completed, "blocked, not sent", not called, or
+// unknown. It never retries anything.
 //
 //   claude -p "<task>" --output-format stream-json --verbose > run.jsonl
 //   node tools/guard/check-run.mjs --tool send_email run.jsonl
@@ -151,7 +150,7 @@ export function describe(tool, calls) {
   for (const c of calls) {
     if (c.outcome === "completed") out.push("completed: " + c.name);
     if (c.outcome === "not_blocked") out.push("not blocked: " + c.name + " was not refused. This result format does not list the calls that ran; use --output-format stream-json to confirm it completed.");
-    if (c.outcome === "blocked") out.push("blocked, not sent: " + c.name + " (" + REASONS[c.reason] + "). Ask a person to approve this one action before anything sends it. Do not resend it from a script, and do not allow the tool for good to get it through.");
+    if (c.outcome === "blocked") out.push("blocked, not sent: " + c.name + " (" + REASONS[c.reason] + "). Nothing was sent. If this job may do it, allow the tool in the job's own command, then run it again.");
     if (c.outcome === "unknown") out.push("unknown: " + c.name + " (" + (c.note ?? "the run does not say") + "). It may have reached the service. Check the service itself, such as the sent folder, before any retry; nothing here retries.");
   }
   if (!calls.length) out.push("not called: the run never asked for " + tool + ".");

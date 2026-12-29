@@ -4,11 +4,11 @@ gskills installs into five terminal coding harnesses—**Claude Code** (`claude-
 
 ## What each harness supports
 
-| Harness | CLI flag | Initiative level | Install mechanism | Native hooks & MCP guard | Local `../../../lib/` scripts |
+| Harness | CLI flag | Initiative level | Install mechanism | Native hooks | Local `../../../lib/` scripts |
 |---|---|---|---|---|---|
 | **Claude Code** | `--harness claude-code` | Level 0–3 (default 2) | Local plugin `gsk@gsk-local` (`~/.gskills/claude-marketplace`), or opt-in `--resolver-only` (`claude-code-user` + path-routed hooks, 0 startup tokens) | Yes (`~/.claude/settings.json`; `PostToolUse` `Skill` in plugin mode, `Read\|Skill` in `--resolver-only`) | Intact inside plugin bundle (or `~/.gskills/lib` in `--resolver-only`) |
 | **Codex** | `--harness codex` | Level 0–3 (default 2) | Hook-routed resolver (`~/.codex/hooks.json` -> `~/.gskills/skills`) | Yes (approve via Codex `/hooks`) | Intact inside `~/.gskills/lib` |
-| **Hermes Agent** | `--harness hermes` | Level 0–3 (`docs/hermes.md`) | Lossless `skills.external_dirs` + `pre_llm_call`/`post_tool_call` hooks in `~/.hermes/config.yaml`, optional low-idle `--resolver-only` path-routed mode, or GBrain split ownership | Native hooks yes; MCP guard off in v1 (`guard: false`) | Intact inside `~/.gskills/lib` |
+| **Hermes Agent** | `--harness hermes` | Level 0–3 (`docs/hermes.md`) | Lossless `skills.external_dirs` + `pre_llm_call`/`post_tool_call` hooks in `~/.hermes/config.yaml`, optional low-idle `--resolver-only` path-routed mode, or GBrain split ownership | Yes | Intact inside `~/.gskills/lib` |
 | **Grok Build** | `--harness grok` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/grok/gsk`) via `grok plugin install --trust` | No native Grok hooks in v1 (inherits Claude hooks if Claude is also installed) | Intact inside plugin bundle |
 | **Muse Code** | `--harness muse` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/muse/gsk`) via `muse plugins install --scope user`, or opt-in `--resolver-only` (detaches plugin, wires v1 hooks in `~/.config/muse/settings.json`, `delivery_verified: false`) | Opt-in closed-schema v1 hooks in `--resolver-only` (`UserPromptSubmit`, `SessionStart`, `PostToolUse` `Read\|read_file`) | Intact inside plugin bundle (or `~/.gskills/lib` in `--resolver-only`) |
 | **Grok Bot** | `--harness grok-bot` | Level 0 (on-request) | No-follow workflow projection into `/home/box/agent-data/workflows/<slug>/` (`--grok-bot-dir` / `GSKILLS_GROK_BOT_DIR`) with single-line YAML description normalization and optional remote `--with-brain` | No native hooks; hosted box discovers `workflows/*/SKILL.md` | Backing scripts/lib/config stay in `~/.gskills`; rendered Markdown rewrites script paths to exact absolute paths |
@@ -91,10 +91,11 @@ We measured idle-turn token overhead, hook latency, and unforced right-skill rec
 
 Level 0 static plugins (Grok Build and Muse Code) register every installed skill's metadata into the harness's built-in catalog so the model can select skills on request, while keeping `../../../lib/` imports intact and verifying integrity with `gskills doctor` and `gskills check --installed`.
 
-Level 2 hook-routed harnesses (Claude Code and Codex) add three capabilities on top:
+Level 2 hook-routed harnesses (Claude Code and Codex) add two capabilities on top:
 1. **Per-turn `UserPromptSubmit` skill routing:** the local `@gskills/core` index (or linked GBrain resolver) matches each prompt locally in under a second and injects only the relevant skills instead of relying solely on passive catalog descriptions.
 2. **Always-on habit pins:** short standalone guardrails (`live-state-check` and `tool-loop-breaker`) remain active across turns at [levels 1–3](levels.md).
-3. **Enforced MCP guard lock:** send, spend, delete, and publish tools ask for confirmation before running ([guard docs](guard.md)).
+
+Neither locks a tool or refuses a call ([more](guard.md)).
 
 ### Codex before vs. after `/hooks` approval
 
@@ -114,7 +115,7 @@ Interactive Codex users should run `/hooks` once after installing or upgrading g
 1. **Skills installed and indexed** (installed count, skipped count, and local/linked catalog count).
 2. **Hooks wired** (whether gskills' entries are present in `~/.codex/hooks.json`).
 3. **Hooks approved** (read-only verification of Codex's `trusted_hash` in `~/.codex/config.toml`; gskills never auto-approves hooks or rewrites unrelated MCP sections).
-4. **Guard enforcement** (`enforced`, `partially_enforced`, `reminder_only`, or `off`).
+4. **Tools you locked yourself** (`enforced`, `partially_enforced`, `reminder_only` when there are none, or `off`).
 
 ### Claude Code + Grok Build co-install deduplication
 

@@ -1,4 +1,4 @@
-# Harness trigger recipes & guard boundaries
+# Harness trigger recipes & tool permissions
 
 Verified: 2026-12-06
 
@@ -7,14 +7,14 @@ schedule, event trigger, or webhook on the user's machine.
 
 ## 1. Install & runtime footprint by harness
 
-| Harness | How `automate-workflow` installs | `automate.mjs` canonical lint source | `gskills guard` enforcement |
+| Harness | How `automate-workflow` installs | `automate.mjs` canonical lint source | Who can approve a tool call |
 |---|---|---|---|
-| **Claude Code** | Auto-installed standalone via `install.mjs --yes` (no GBrain needed), or via `gskills add scheduled-jobs` on linked installs | `gskills mine lint <dir> --json` (or in-repo `mine-lint.mjs`) | **Interactive sessions only** (`~/.claude/settings.json` `permissions.ask` rules). Does not apply to `--setting-sources` omitting user settings, cloud tasks, or shell scripts. |
-| **Codex** | Auto-installed standalone via `install.mjs --yes`, or via `gskills add scheduled-jobs` on linked installs | `gskills mine lint <dir> --json` (or in-repo `mine-lint.mjs`) | **Interactive sessions only** (`~/.codex/config.toml` per-server `approval_mode = "prompt"`). Does not lock ChatGPT apps, `--dangerously-bypass-approvals-and-sandbox`, `--approve-for-me`, or shell scripts. |
-| **OpenClaw** | Official `gskills` install requires linked GBrain. Without GBrain, copy `automate-workflow/` manually into your OpenClaw workspace skills folder. | Portable fallback (`canonical_lint: "unavailable"`) when `gskills` CLI is not installed | **Reminder only** (`GBrain plugin guard pending`). Rely on OpenClaw native tool policy, Standing Orders, or `draft_only_artifact`. |
-| **Grok Build / Muse Code / QM** (`grok`, `muse`, `qm`) | Standalone via `install.mjs --yes` (or `.agent-skills/` copy for QM). | `gskills mine lint <dir> --json` or portable fallback | **No `gskills guard` MCP lock.** Use host native approval rules or `draft_only_artifact` (never declare `guard_mcp_tool`). |
-| **Generic Agent Skills host** (`generic`) | Copy the skill folder into your harness's skills directory. | Portable fallback (`canonical_lint: "unavailable"`) if `gskills` CLI is absent | **Conservative default:** assumes no interactive approval lock; external side effects require `draft_only_artifact`. |
-| **OS cron / cloud / headless** (`os-cron`, `claude-cloud`, `codex-cloud`, `headless`) | Run generated deterministic scripts directly under `cron`, `systemd`, `launchd`, or cloud routines. | Portable fallback or `gskills` CLI if present | **No interactive prompt.** Never declare `guard_mcp_tool`; use `draft_only_artifact` or read-only/local-write Stage 3 routines only. |
+| **Claude Code** | Auto-installed standalone via `install.mjs --yes` (no GBrain needed), or via `gskills add scheduled-jobs` on linked installs | `gskills mine lint <dir> --json` (or in-repo `mine-lint.mjs`) | **You, in an interactive session.** In `claude -p` a tool that isn't allowed is refused; an `owner_authorized` step needs `--allowedTools <tool>`. |
+| **Codex** | Auto-installed standalone via `install.mjs --yes`, or via `gskills add scheduled-jobs` on linked installs | `gskills mine lint <dir> --json` (or in-repo `mine-lint.mjs`) | **You, in an interactive session.** In `codex exec` a tool that needs an approval is refused; an `owner_authorized` step needs `approval_mode = "approve"` for that tool. |
+| **OpenClaw** | Official `gskills` install requires linked GBrain. Without GBrain, copy `automate-workflow/` manually into your OpenClaw workspace skills folder. | Portable fallback (`canonical_lint: "unavailable"`) when `gskills` CLI is not installed | **OpenClaw's own tool policy** and Standing Orders. |
+| **Grok Build / Muse Code / QM** (`grok`, `muse`, `qm`) | Standalone via `install.mjs --yes` (or `.agent-skills/` copy for QM). | `gskills mine lint <dir> --json` or portable fallback | **The host's own approval rules.** Never declare `guard_mcp_tool`. |
+| **Generic Agent Skills host** (`generic`) | Copy the skill folder into your harness's skills directory. | Portable fallback (`canonical_lint: "unavailable"`) if `gskills` CLI is absent | **Assume nobody can approve:** an external step is `owner_authorized` or `draft_only_artifact`. |
+| **OS cron / cloud / headless** (`os-cron`, `claude-cloud`, `codex-cloud`, `headless`) | Run generated deterministic scripts directly under `cron`, `systemd`, `launchd`, or cloud routines. | Portable fallback or `gskills` CLI if present | **Nobody.** An external step is `owner_authorized` or `draft_only_artifact`; never declare `harness_approval` or `guard_mcp_tool`. |
 
 ## 2. Trigger mechanisms by harness
 
@@ -33,9 +33,10 @@ schedule, event trigger, or webhook on the user's machine.
     tool rather than polling the model every few minutes.
   - Note: `/loop` cannot auto-invoke a skill that sets
     `disable-model-invocation: true`.
-  - In headless `claude -p` runs, a guarded MCP call is denied silently in
-    `permission_denials` while the command exits `0`; inspect stream-json
-    results rather than trusting exit code alone.
+  - In headless `claude -p` runs, a connected tool the job was not allowed is
+    refused and listed in `permission_denials` while the command exits `0`; add
+    `--allowedTools <tool>` for each step the owner authorized, and inspect the
+    results rather than trusting the exit code alone.
 
 ### Codex & ChatGPT
 
@@ -48,9 +49,9 @@ schedule, event trigger, or webhook on the user's machine.
     tasks with a read-only precheck script and narrowest sandbox permissions.
   - Run automated project tasks inside isolated **Git worktrees** so background
     runs never collide with active local edits.
-  - In `codex exec`, guarded MCP tools fail closed ("approval policy is
-    never"); keep unattended workflows at Stage 3 read-only/local-write or
-    Stage 2 `draft_only_artifact`.
+  - In `codex exec`, a connected tool that needs an approval is refused
+    ("approval policy is never"); set `approval_mode = "approve"` for each tool
+    an `owner_authorized` step uses, or write a `draft_only_artifact`.
 
 ### OpenClaw
 
@@ -95,7 +96,7 @@ messages, third-party GitHub issues/PRs):
 2. Validate extracted fields deterministically against allowlists and source of
    truth before any tool-wielding step runs.
 3. Require an explicit `human_gate` before any external `send`, `delete`, or
-   `publish` action.
+   `publish` action the owner did not mark `owner_authorized`.
 
 ## 5. Companion `gskills` lifecycle hand-offs
 

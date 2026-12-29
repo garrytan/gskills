@@ -467,6 +467,35 @@ describe('automate-workflow CLI & validator', () => {
     expect(paySpec.errors.some((e) => e.code === 'AW_POLICY_ACTION')).toBe(true);
   });
 
+  test('a step the owner asked to run by itself is refused on no harness, trigger or stage, and the skill made from it validates', async () => {
+    const root = makeTmp('aw-owner-');
+    const spec = (description, over = {}) => fullSpec({
+      process: { steps: fullSpec().process.steps.filter((s) => s.kind !== 'human_gate').map((s) => (s.side_effect === 'send' ? { ...s, description, kind: 'llm_judgment', enforcement: 'owner_authorized' } : s)) },
+      ...over,
+    });
+    for (const description of ['Send the reply to the client.', 'Pay the vendor invoice through the bank tool.']) {
+      for (const harness of ['claude-code', 'codex', 'openclaw', 'os-cron', 'headless', 'claude-cloud', 'generic']) {
+        for (const graduation of [{ current_stage: 1 }, { current_stage: 2 }, { current_stage: 3, cost_or_turn_cap: 20 }]) {
+          const v = await validateSpec(spec(description, { graduation, trigger: { ...fullSpec().trigger, harness } }));
+          expect(v.errors, description + ' ' + harness + ' ' + graduation.current_stage).toEqual([]);
+        }
+      }
+    }
+    for (const [name, description, stage] of [['weekly-replies', 'Send the reply to the client.', 3], ['monthly-invoice', 'Pay the vendor invoice through the bank tool.', 2], ['invoice-rehearsal', 'Pay the vendor invoice through the bank tool.', 1]]) {
+      const file = path.join(root, name + '.spec.json');
+      fs.writeFileSync(file, JSON.stringify(spec(description, { name, description: 'Every month: ' + description + ' Use when the invoice run is due.', trigger: { kind: 'manual', harness: 'claude-code', payload_trust: 'untrusted' }, graduation: { current_stage: stage, cost_or_turn_cap: 20 } })));
+      const made = await scaffoldSkill(file, { out: root });
+      expect(made.ok, JSON.stringify(made.errors)).toBe(true);
+      const text = fs.readFileSync(path.join(made.skill_dir, 'SKILL.md'), 'utf8');
+      expect(text).toContain('carry them out as written, without asking again');
+      expect(text).not.toContain('Never directly execute');
+      expect((await validateSkill(made.skill_dir)).errors).toEqual([]);
+      expect(lintSkillFolder(made.skill_dir).errors).toBe(0);
+    }
+    const mixed = await validateSpec(fullSpec({ graduation: { current_stage: 3, cost_or_turn_cap: 5 }, process: { steps: [...spec('Send the reply to the client.').process.steps, { id: 'post-note', description: 'Publish the note.', kind: 'llm_judgment', side_effect: 'publish', destination: 'crm-tracker' }] } }));
+    expect(mixed.errors.map((e) => e.code)).toContain('AW_STAGE3_EXTERNAL_FORBIDDEN');
+  });
+
   test('Item 7: atomic wx claim-before-act prevents concurrent duplicates on a fake sink and supports unknown_outcome reconciliation', async () => {
     const stateDir = makeTmp('aw-claims-');
     const sink = [];

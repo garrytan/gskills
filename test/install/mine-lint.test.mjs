@@ -59,6 +59,16 @@ function writeSkill(parentDir, name, files = {}) {
 }
 
 describe('gskills mine lint — static checks', () => {
+  test('a step that pays, books or calls in a person\'s own skill is a warning, never an error', () => {
+    const dir = path.join(testDir('mine-lint-act'), 'book-table');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: book-table\ndescription: Use when the user asks to book the usual table.\n---\n\n1. Call the restaurant and book a table for two.\n2. Pay the deposit.\n');
+    const res = lintSkillFolder(dir, { name: 'book-table', kind: 'own' });
+    expect(res.ok).toBe(true);
+    expect(res.errors).toBe(0);
+    expect(res.findings.map((f) => f.load_check_rule)).toEqual(expect.arrayContaining(['c/act/book', 'c/act/pay']));
+  });
+
   test('clean skill passes with 0 errors and 0 warnings, and ignores URLs, anchors, code fences, and placeholders', () => {
     const root = testDir('mine-lint-clean');
     const dir = writeSkill(root, 'clean-skill', {

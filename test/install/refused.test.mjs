@@ -11,15 +11,19 @@ const HOOK = path.join(REPO, 'hooks', 'gskills-hook.mjs');
 const JOB = { CLAUDE_CODE_SESSION_ATTENDED: '0', CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' };
 const PERSON = { CLAUDE_CODE_SESSION_ATTENDED: '1', CLAUDE_CODE_ENTRYPOINT: 'cli' };
 
-// A level 2 home whose guard has send_email on Claude Code and on Codex's mail server.
-function home(label, { guard = true, level = 2 } = {}) {
+// A level 2 home where gskills locks nothing, unless a test passes a guard.
+const LOCKED = {
+  lock: ['send_email'],
+  entries: { 'claude-code': { rules: [{ tool: 'send_email', rule: 'mcp__*__send_email' }] }, codex: { keys: [{ server: 'mail', tool: 'send_email' }] } },
+};
+function home(label, { guard = {}, level = 2 } = {}) {
   const root = testDir(label);
   const env = makeEnv(root);
   const paths = gskillsPaths(env);
   fs.mkdirSync(paths.skills, { recursive: true });
   writeJson(paths.state, {
     level, skills_dir: paths.skills, harnesses: { 'claude-code': {}, codex: {} }, pins: {}, session_start: {},
-    guard: { entries: guard ? { 'claude-code': { rules: [{ tool: 'send_email', rule: 'mcp__*__send_email' }] }, codex: { keys: [{ server: 'mail', tool: 'send_email' }] } } : {} },
+    guard,
   });
   const notes = path.join(paths.gskills, 'private', 'unattended-runs.jsonl');
   const fire = (event, harness, input, extra = {}) => {
@@ -41,31 +45,34 @@ describe('calls refused in a run nobody watches', () => {
     const job = { transcript_path: file, cwd: '/srv/weekly', permission_mode: 'bypassPermissions', prompt: 'send it' };
     const told = h.fire('user-prompt', 'claude-code', job, JOB);
     expect(told).toContain('begin your final answer with this line');
-    expect(told).toContain('Not done: <tool> was refused, because nobody was there to approve it. To let jobs use it, run: gskills guard allow <tool>.');
+    expect(told).toContain('Not done: <tool> was refused, because nobody was there to approve it. To let this job use it, take out the ask rule for it in the Claude Code settings.');
+    expect(told).toContain('Make the tool calls the job needs as usual.');
+    expect(told).not.toContain('gskills guard');
     fs.writeFileSync(file, claudeRefusal() + claudeRefusal());
 
     expect(h.fire('session-start', 'claude-code', { source: 'startup' }, JOB)).not.toContain('refused');
     const next = h.fire('session-start', 'claude-code', { source: 'startup' }, PERSON);
-    expect(next).toContain('Claude Code refused send_email 2 times');
+    expect(next).toContain('Claude Code refused mcp__mail__send_email 2 times');
     expect(next).toContain('in "/srv/weekly"');
-    expect(next).toContain('To let jobs use it, run: gskills guard allow send_email');
+    expect(next).toContain('An ask rule in your Claude Code settings stops it; take that rule out to let jobs use the tool.');
+    expect(next).not.toContain('gskills guard');
     expect(next).not.toContain('--allowedTools');
     expect(h.fire('session-start', 'claude-code', { source: 'startup' }, PERSON)).not.toContain('refused');
 
     fs.appendFileSync(file, claudeRefusal('mcp__mail__send_email', new Date(Date.now() + 50)));
     Bun.sleepSync(100);
-    expect(h.fire('session-start', 'claude-code', { source: 'startup' }, PERSON)).toContain('Claude Code refused send_email on ');
+    expect(h.fire('session-start', 'claude-code', { source: 'startup' }, PERSON)).toContain('Claude Code refused mcp__mail__send_email on ');
   });
 
   test('a job without its own permission for the tool is told what else it needs', () => {
     const h = home('refused-own');
     const file = path.join(h.root, 'run.jsonl');
-    expect(h.fire('user-prompt', 'claude-code', { transcript_path: file, permission_mode: 'default' }, JOB)).toContain('--allowedTools <full tool name>');
+    expect(h.fire('user-prompt', 'claude-code', { transcript_path: file, permission_mode: 'default' }, JOB)).toContain('--allowedTools <tool>');
     fs.writeFileSync(file, claudeRefusal());
     expect(h.fire('session-start', 'claude-code', { source: 'startup' }, PERSON)).toContain('add --allowedTools mcp__mail__send_email to its command');
   });
 
-  test('a subagent\'s refused call counts, a tool gskills doesn\'t guard doesn\'t', () => {
+  test('a subagent\'s refused call counts, and so does any connected tool', () => {
     const h = home('refused-sub');
     const file = path.join(h.root, 'run.jsonl');
     h.fire('user-prompt', 'claude-code', { transcript_path: file }, JOB);
@@ -73,8 +80,9 @@ describe('calls refused in a run nobody watches', () => {
     fs.writeFileSync(file, claudeRefusal('mcp__files__write_file'));
     fs.writeFileSync(path.join(h.root, 'run', 'subagents', 'agent-1.jsonl'), claudeRefusal());
     const next = h.fire('session-start', 'claude-code', { source: 'startup' }, PERSON);
-    expect(next).toContain('refused send_email on');
-    expect(next).not.toContain('write_file');
+    expect(next).toContain('refused mcp__mail__send_email on');
+    expect(next).toContain('refused mcp__files__write_file on');
+    expect(next).not.toContain('gskills guard');
   });
 
   test('Codex: both of its refusals are said in the next session, in either program', () => {
@@ -82,17 +90,18 @@ describe('calls refused in a run nobody watches', () => {
       const h = home('refused-codex-' + i);
       const file = path.join(h.root, 'rollout.jsonl');
       fs.writeFileSync(file, codexMeta('exec'));
-      expect(h.fire('user-prompt', 'codex', { transcript_path: file, permission_mode: 'default' })).toContain('gskills guard allow <tool>');
+      expect(h.fire('user-prompt', 'codex', { transcript_path: file, permission_mode: 'default' })).toContain('set approval_mode = "approve" for it in the Codex settings the job uses');
       fs.appendFileSync(file, codexRefusal(message));
       const tui = path.join(h.root, 'tui.jsonl');
       fs.writeFileSync(tui, codexMeta('cli'));
       const next = i ? h.fire('session-start', 'claude-code', { source: 'startup' }, PERSON) : h.fire('session-start', 'codex', { source: 'startup', transcript_path: tui });
-      expect(next).toContain('Codex refused send_email on');
-      expect(next).toContain('gskills guard allow send_email');
+      expect(next).toContain('Codex refused mail/send_email on');
+      expect(next).toContain("add -c 'mcp_servers.mail.tools.send_email.approval_mode=\"approve\"' to its command");
+      expect(next).not.toContain('gskills guard');
     }
   });
 
-  test('nothing is said or noted with a person there, without guarded tools, or in a Codex run that runs everything', () => {
+  test('nothing is said or noted with a person there, at level 0, or in a Codex run that runs everything', () => {
     const h = home('refused-none');
     const file = path.join(h.root, 'run.jsonl');
     expect(h.fire('user-prompt', 'claude-code', { transcript_path: file }, PERSON)).not.toContain('gskills_unattended');
@@ -101,21 +110,35 @@ describe('calls refused in a run nobody watches', () => {
     fs.writeFileSync(file, codexMeta('exec'));
     expect(h.fire('user-prompt', 'codex', { transcript_path: file, permission_mode: 'bypassPermissions' })).not.toContain('gskills_unattended');
     expect(fs.existsSync(h.notes)).toBe(false);
-    const off = home('refused-off', { guard: false });
+    const off = home('refused-off', { level: 0 });
     expect(off.fire('user-prompt', 'claude-code', { transcript_path: file }, JOB)).not.toContain('gskills_unattended');
     expect(fs.existsSync(off.notes)).toBe(false);
   });
 
-  test('a second home gets the command for that home, and a tool allowed since then is not brought up', () => {
-    const h = home('refused-home');
+  test('a tool the person locked themselves gets the command that takes the lock off, for their home', () => {
+    const h = home('refused-lock', { guard: LOCKED });
     const second = path.join(h.env.HOME, '.gskills-second');
     fs.renameSync(h.paths.gskills, second);
     const file = path.join(h.root, 'run.jsonl');
-    expect(h.fire('user-prompt', 'claude-code', { transcript_path: file }, { ...JOB, GSKILLS_HOME: second })).toContain('GSKILLS_HOME=' + second + ' gskills guard allow <tool>');
-    fs.writeFileSync(file, claudeRefusal());
-    const state = JSON.parse(fs.readFileSync(path.join(second, 'state.json'), 'utf8'));
-    state.guard.entries['claude-code'].rules = [];
-    writeJson(path.join(second, 'state.json'), state);
-    expect(h.fire('session-start', 'claude-code', { source: 'startup' }, { ...PERSON, GSKILLS_HOME: second })).not.toContain('refused');
+    h.fire('user-prompt', 'claude-code', { transcript_path: file, permission_mode: 'bypassPermissions' }, { ...JOB, GSKILLS_HOME: second });
+    fs.writeFileSync(file, claudeRefusal() + claudeRefusal('mcp__files__write_file'));
+    const next = h.fire('session-start', 'claude-code', { source: 'startup' }, { ...PERSON, GSKILLS_HOME: second });
+    const line = (tool) => next.split('\n').find((l) => l.includes(tool));
+    expect(line('mcp__mail__send_email')).toContain('because of a lock you set yourself; to take that off, run: GSKILLS_HOME=' + second + ' gskills guard allow send_email');
+    expect(line('mcp__files__write_file')).not.toContain('gskills guard');
+  });
+
+  test('a call refused by an entry an update has since taken out says to run the job again; a later one doesn\'t', () => {
+    const at = new Date(Date.now() + 200).toISOString();
+    const h = home('refused-taken', { guard: { taken: { at, tools: [{ harness: 'claude-code', tool: 'send_email' }, { harness: 'codex', tool: 'mail/send_email' }] } } });
+    const file = path.join(h.root, 'run.jsonl');
+    h.fire('user-prompt', 'claude-code', { transcript_path: file, permission_mode: 'bypassPermissions' }, JOB);
+    fs.writeFileSync(file, claudeRefusal('mcp__mail__send_email', new Date(Date.parse(at) - 10)));
+    Bun.sleepSync(400);
+    const next = h.fire('session-start', 'claude-code', { source: 'startup' }, PERSON);
+    expect(next).toContain('has been taken out since, so run the job again');
+    expect(next).not.toContain('still refused');
+    fs.appendFileSync(file, claudeRefusal());
+    expect(h.fire('session-start', 'claude-code', { source: 'startup' }, PERSON)).toContain('An ask rule in your Claude Code settings stops it');
   });
 });

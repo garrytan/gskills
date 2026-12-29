@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- GSkills no longer locks your tools. Since version 1.0 it made about 30 kinds of connected tools, such as the ones that send email, ask you first in Claude Code and Codex, and a job with nobody there was refused. That was wrong. A new install writes no such rule, and your next update takes out exactly the ones GSkills had added and says so; your own rules, comments and order stay as they were. Only a lock you set yourself with `gskills guard` stays. The agent still gets one line that reminds it to ask before something that can't be undone, unless you asked for it or set up the job that does it.
+
+- The note about calls refused in a run nobody watched now covers every connected tool and says what to change in the job itself.
+
+- `automate-workflow` no longer refuses a job of yours that sends, deletes, publishes or pays by itself. It asks you once, then builds what you asked for. `gskills mine lint` only notes such a step in your own skill.
+
 ## 1.7.0 (2026-12-29)
 
 - GSkills can now come with GBrain. When a coming GBrain release connects Claude Code or Codex for the first time, it can add GSkills in the same step, without a question. Every skill is there when you ask for it, nothing speaks up by itself, and GBrain works even when this step fails. Whoever has GSkills already, or removed it, is left alone. Connect a second program later, and `gbrain setup codex --gskills` adds GSkills there too. Usage counts start only for somebody new to both, and never for somebody who only updates GBrain. Each release now also has a small install archive with its checksum for this.

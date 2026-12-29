@@ -1,4 +1,4 @@
-// The action table (guard.json): the MCP tools gskills makes ask first, each
+// The action table (guard.json): the MCP tools gskills guard on makes ask first, each
 // from a family whose captured tool list is a fixture under
 // test/guard/fixtures/families. Shared by the guard check and the page it
 // generates (docs/guarded-tools.md).
@@ -73,7 +73,7 @@ export function tableProblems({ files, text }) {
 // docs/guarded-tools.md, generated from guard.json.
 export function renderPage(doc) {
   const lines = ["# Guarded tools", "", "Generated from [guard.json](../guard.json) by " + code("node tools/guard/build.mjs") + ". Do not edit by hand.", ""];
-  lines.push("At level 2 and 3 these MCP tools ask you before they run in Claude Code (on any server) and Codex 0.172.0 or newer (under each MCP server your config defines). [The guard](guard.md) explains how, how to turn one back, and where a harness skips the question. Table version " + doc.version + ", refreshed " + doc.refreshed + ".", "");
+  lines.push("gskills locks none of these tools by itself. Releases up to 1.7.0 did, and an update takes those locks out. The list is what asks first for a person who ran `gskills guard on`; [gskills never blocks your tools](guard.md) explains both. Table version " + doc.version + ", refreshed " + doc.refreshed + ".", "");
   for (const cls of CLASSES) {
     const rows = (doc.tools ?? []).filter((t) => t.class === cls);
     if (!rows.length) continue;

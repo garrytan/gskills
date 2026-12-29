@@ -65,7 +65,7 @@ To return to native `skills.external_dirs` + `skill_view` discovery at any time,
 - **Safe mode:** When `HERMES_SAFE_MODE=1` is set, Hermes disables all shell hooks; `gskills status` and `gskills doctor` surface a warning passively.
 - **First-turn brief isolation:** Owner session-start briefs run only on interactive local CLI sessions (`platform === "cli"` with no parent or background task session). Messaging gateways, cron runs, and subagents never receive personal CLI briefs.
 - **Passive diagnostics:** `gskills status` and `gskills doctor` are strictly read-only and never run `hermes hooks doctor` (which executes every allowlisted shell hook on the machine).
-- **MCP guard:** Native Hermes MCP tool guard (`pre_tool_call`) is not enabled in this release (`guard: false`).
+- **Your tools:** gskills installs nothing that asks, blocks or refuses before a tool runs.
 
 ## Following external skill repos
 
