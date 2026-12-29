@@ -4,7 +4,7 @@ import path from 'node:path';
 import { gskillsPaths, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { resolverRuntime } from '../../lib/install/resolver.mjs';
 import { defaultLeftOut, keptLines, loadSets } from '../../lib/install/sets.mjs';
-import { commitAll, configSnapshot, fireHook, gskills, install, jsonError, makeEnv, makeSource, publish, readJson, REPO, shimBin, testDir, whichReal } from '../install/helpers.mjs';
+import { commitAll, configSnapshot, EVERY_SET, fireHook, gskills, install, jsonError, makeEnv, makeSource, publish, readJson, REPO, shimBin, testDir, whichReal } from '../install/helpers.mjs';
 
 setDefaultTimeout(60_000);
 
@@ -18,8 +18,6 @@ function machine(label) {
   const env = makeEnv(root, { PATH: shim, GSKILLS_STATE_ROOT: path.join(root, 'resolver'), GBRAIN_TEST_SKILL_LANE_DEADLINE_MS: '10000', GBRAIN_TEST_SKILL_LANE_START_MS: '10000' });
   return { root, shim, env, paths: gskillsPaths(env) };
 }
-
-const EVERY_SET = Object.entries(loadSets(REPO, 'standalone')).filter(([, s]) => !s.opt_in_only).flatMap(([name]) => ['--set', name]);
 
 test('a fresh install without GBrain gets the short default list and says how to add the rest', () => {
   const { env, paths } = machine('standalone-short');

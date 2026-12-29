@@ -1624,10 +1624,9 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
           (harness === 'hermes' && opts.hermesMode === 'resolver-only');
         if (isResolverOnlyMode) {
           installArgs.push('--resolver-only');
-        } else if (harness === 'hermes' && opts.hermesMode === 'gbrain') {
-          // Linked installs default to the default set (briefing); include documents so the zero-model qr-code baseline is also installed.
-          installArgs.push('--set', 'documents');
         }
+        // The default set has neither qr-code nor automate-workflow, which the scenarios ask for.
+        installArgs.push('--set', 'documents', '--set', 'scheduled-jobs');
         const installRes = await execInstallOrOffline('install', installScript, installArgs, { timeoutMs: 180_000 });
         checkCancelled();
         fs.writeFileSync(path.join(rawDir, 'logs', `${harness}-install.log`), installRes.stdout + '\n' + installRes.stderr, 'utf8');

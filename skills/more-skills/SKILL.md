@@ -1,7 +1,7 @@
 ---
 name: more-skills
 version: 1.0.0
-description: "Skills you can add: Word, PDF, slides and Excel, quote cards, travel guides, tech news, contracts, data files, video and audio clips, SEO, pricing, diagrams, QR codes and more. Look here when no other skill fits the task."
+description: "The skills GSkills has that aren't installed here yet, over a hundred for all kinds of work, each added with one command. For when no installed skill fits the task."
 triggers:
   - "is there a skill for this"
   - "what other skills can I add"

@@ -5,7 +5,7 @@ import { codexTrustPrefix } from '../../lib/core/hooks.js';
 import { probeGbrain } from '../../lib/install/gbrain.mjs';
 import { install as installApi } from '../../lib/install/main.mjs';
 import { gskillsPaths, sha256, shellQuote, writeJson } from '../../lib/install/util.mjs';
-import { commitAll, git, gskills, install, jsonError, makeEnv, readJson, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
+import { commitAll, EVERY_SET, git, gskills, installEverySet as install, jsonError, makeEnv, readJson, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(180_000);
 
@@ -95,19 +95,19 @@ function parseLastJson(stdout) {
 }
 
 describe('Codex install/upgrade symlink migration and setup status', () => {
-  test('1. exact 63 + 54 fixture: reproduces skips, previews accurately, adopts 54 cleanly, doctor verifies 117 managed & 0 skips, targets untouched', () => {
+  test('1. exact 64 + 54 fixture: reproduces skips, previews accurately, adopts 54 cleanly, doctor verifies 118 managed & 0 skips, targets untouched', () => {
     const { root, env, paths } = makeCodexMachine('mig-60-54');
     const allStandalone = standaloneSkillNames();
-    expect(allStandalone).toHaveLength(117);
+    expect(allStandalone).toHaveLength(118);
     const seeded54 = allStandalone.slice(0, 54);
     const codexSkills = path.join(paths.codex, 'skills');
     const { records } = seedLegacyPackSymlinks(root, codexSkills, seeded54, { variant: 'different' });
 
-    // Before migration: normal installer installs 63 and skips 54 by name.
+    // Before migration: normal installer installs 64 and skips 54 by name.
     const before = install(REPO, ['--yes', '--harness', 'codex', '--standalone'], env);
     expect(before.status, before.out).toBe(0);
     const stBefore = readJson(paths.state);
-    expect(Object.keys(stBefore.skills)).toHaveLength(63);
+    expect(Object.keys(stBefore.skills)).toHaveLength(64);
     expect(stBefore.skipped).toHaveLength(54);
 
     // Preview mode: read-only, exact counts, never guesses locally_modified without known base.
@@ -115,8 +115,8 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(previewRes.status, previewRes.out).toBe(0);
     const preview = parseLastJson(previewRes.stdout).codex_migration;
     expect(preview.counts).toMatchObject({
-      total: 117,
-      already_managed: 63,
+      total: 118,
+      already_managed: 64,
       new: 0,
       identical: 0,
       different: 54,
@@ -128,7 +128,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(preview.plan_token).toMatch(/^cmig_[0-9a-f]{24}$/);
     expect(fs.existsSync(path.join(paths.gskills, 'migrations'))).toBe(false);
 
-    // Explicit apply with plan token: moves 54 Codex-only symlinks into structured backup and adopts all 117.
+    // Explicit apply with plan token: moves 54 Codex-only symlinks into structured backup and adopts all 118.
     const applyRes = install(REPO, ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', preview.plan_token, '--standalone', '--yes', '--json'], env);
     expect(applyRes.status, applyRes.out).toBe(0);
     const applied = parseLastJson(applyRes.stdout).codex_migration;
@@ -148,17 +148,17 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     }
     assertTargetsUntouched(records);
 
-    // Verify doctor reports 117 managed, 0 skips, ok status, and healthy codex index.
+    // Verify doctor reports 118 managed, 0 skips, ok status, and healthy codex index.
     const docRes = gskills(['doctor', '--json'], env);
     expect(docRes.status, docRes.out).toBe(0);
     const doc = parseLastJson(docRes.stdout).doctor;
     expect(doc.status).toBe('ok');
-    expect(doc.counts.ok).toBe(117);
+    expect(doc.counts.ok).toBe(118);
     expect(doc.counts.expected_skip).toBe(0);
-    expect(doc.codex.skills.managed_count).toBe(117);
+    expect(doc.codex.skills.managed_count).toBe(118);
     expect(doc.codex.skills.skipped_count).toBe(0);
     expect(doc.codex.skills.index.healthy).toBe(true);
-    expect(doc.codex.skills.index.indexed_count).toBe(117);
+    expect(doc.codex.skills.index.indexed_count).toBe(118);
   });
 
   test('2. another harness sharing targets: surfaces shared targets, leaves external targets and other harness symlinks untouched', () => {
@@ -349,7 +349,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     // Case 5A: failure mid-loop after moving 5 symlinks.
     const logsA = [];
     const rcA = await installApi(
-      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', token, '--standalone', '--yes'],
+      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', token, '--standalone', '--yes', ...EVERY_SET],
       {
         srcDir: REPO,
         env,
@@ -374,7 +374,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     // Case 5B: failure AFTER all symlinks moved and install step ran (afterInstall).
     const logsB = [];
     const rcB = await installApi(
-      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', token, '--standalone', '--yes'],
+      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', token, '--standalone', '--yes', ...EVERY_SET],
       {
         srcDir: REPO,
         env,
@@ -433,11 +433,11 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(fs.readFileSync(paths.state, 'utf8')).toBe(stateBeforeSecond);
     expect(fs.readFileSync(paths.receipt, 'utf8')).toBe(receiptBeforeSecond);
 
-    // Fresh preview shows 117 already_managed, 0 adoptable; applying that fresh token is also a no-op.
+    // Fresh preview shows 118 already_managed, 0 adoptable; applying that fresh token is also a no-op.
     const prev2 = gskills(['migrate', 'codex', '--preview', '--standalone', '--json'], env);
     expect(prev2.status, prev2.out).toBe(0);
     const plan2 = parseLastJson(prev2.stdout).codex_migration;
-    expect(plan2.counts.already_managed).toBe(117);
+    expect(plan2.counts.already_managed).toBe(118);
     expect(plan2.counts.selected_adopt).toBe(0);
 
     const app3 = gskills(['migrate', 'codex', '--apply', '--confirm', plan2.plan_token, '--standalone', '--yes', '--json'], env);
@@ -573,7 +573,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     const st = readJson(paths.state);
     expect(st.install_profile).toBe('standalone');
     expect(st.standalone_explicit).toBe(true);
-    expect(Object.keys(st.skills)).toHaveLength(117);
+    expect(Object.keys(st.skills)).toHaveLength(118);
 
     // Doctor and status succeed cleanly without GBrain or fake GBRAIN_HOME, and report runtime info.
     const doc = gskills(['doctor', '--json'], baseEnv);
@@ -669,7 +669,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     // Install output distinguishes shell CLI vs app-bundled AND all 4 facets.
     expect(inst.stdout).toContain('0.174.0');
     expect(inst.stdout).toContain('0.168.0');
-    expect(inst.stdout).toContain('codex skills: 117 installed (0 skipped), index ok (117 indexed in codex-user)');
+    expect(inst.stdout).toContain('codex skills: 118 installed (0 skipped), index ok (118 indexed in codex-user)');
     expect(inst.stdout).toContain('codex hooks: wired; hooks approval: unapproved');
 
     // Hard invariant: hooks are NEVER auto-approved!
@@ -691,7 +691,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(cx.binaries.versions_differ).toBe(true);
     expect(cx.binaries.shell_cli.version).toBe('0.174.0');
     expect(cx.binaries.app_bundled.version).toBe('0.168.0');
-    expect(cx.codex_status.skills.managed_count).toBe(117);
+    expect(cx.codex_status.skills.managed_count).toBe(118);
     expect(cx.codex_status.skills.skipped_count).toBe(0);
     expect(cx.codex_status.skills.index.healthy).toBe(true);
     expect(cx.hooks).toBe('wired');
@@ -705,7 +705,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(statusText.status, statusText.out).toBe(0);
     expect(statusText.stdout).toContain('shell CLI 0.174.0');
     expect(statusText.stdout).toContain('app-bundled 0.168.0');
-    expect(statusText.stdout).toContain('codex skills: 117 installed (0 skipped)');
+    expect(statusText.stdout).toContain('codex skills: 118 installed (0 skipped)');
     expect(statusText.stdout).toContain('codex hooks: wired; hooks approval: unapproved');
 
     // gskills doctor (JSON + text) reports the same distinct binaries & facets.
@@ -888,7 +888,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     const recreatedDir = cRecs[0].linkPath;
     const userMarkerFile = path.join(recreatedDir, 'user-created.txt');
     const cRc = await installApi(
-      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', cToken, '--standalone', '--yes', '--json'],
+      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', cToken, '--standalone', '--yes', '--json', ...EVERY_SET],
       {
         srcDir: REPO,
         env: conflictRb.env,
@@ -945,7 +945,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     const unrelatedDir = path.join(unr.paths.gskills, 'custom-user-notes');
     const unrelatedFile = path.join(unrelatedDir, 'keep.txt');
     const uRc = await installApi(
-      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', uToken, '--standalone', '--yes', '--json'],
+      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', uToken, '--standalone', '--yes', '--json', ...EVERY_SET],
       {
         srcDir: REPO,
         env: unr.env,
@@ -1076,7 +1076,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     const dToken = parseLastJson(dPrev.stdout).codex_migration.plan_token;
     const dLogs = [];
     const dRc = await installApi(
-      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', dToken, '--migrate-select', 'identical', '--standalone', '--yes', '--json'],
+      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', dToken, '--migrate-select', 'identical', '--standalone', '--yes', '--json', ...EVERY_SET],
       {
         srcDir: REPO,
         env: drift.env,

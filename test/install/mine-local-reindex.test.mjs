@@ -4,7 +4,7 @@ import path from 'node:path';
 import { gskillsPaths, shellQuote } from '../../lib/install/util.mjs';
 import { takeLock } from '../../lib/install/main.mjs';
 import { reindexStandaloneCatalogs, tryNonBlockingLock } from '../../lib/install/resolver.mjs';
-import { gskills, install, jsonError, makeEnv, readJson, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
+import { gskills, installEverySet as install, jsonError, makeEnv, readJson, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(90_000);
 

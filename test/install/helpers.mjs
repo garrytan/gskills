@@ -113,6 +113,9 @@ export function run(cmd, args, env, opts = {}) {
 
 export const bun = () => process.execPath;
 export const install = (src, args, env, opts) => run(bun(), [path.join(src, 'install.mjs'), ...args], env, opts);
+// Every set but the opt-in ones, for tests that need more skills than the short default list.
+export const EVERY_SET = Object.entries(JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets).filter(([name, s]) => name !== 'default' && !s.opt_in_only).flatMap(([name]) => ['--set', name]);
+export const installEverySet = (src, args, env, opts) => install(src, fs.existsSync(path.join(src, 'sets.json')) ? [...args, ...EVERY_SET] : args, env, opts);
 export const gskills = (args, env) => run(path.join(env.HOME, '.bun', 'bin', 'gskills'), args, env);
 
 export function jsonError(r) {

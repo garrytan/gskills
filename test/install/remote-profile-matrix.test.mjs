@@ -240,13 +240,13 @@ function makeBaseMachine(label, { extraBins = {}, extraEnv = {} } = {}) {
 }
 
 describe('64-skill brain-modes.json remote matrix & capability probe', () => {
-  test('catalog invariants: exact 45 required (18 pass / 17 degraded / 10 host-only; 8 default host-only) and 19 optional (17 pass / 2 degraded / 0 host-only)', () => {
+  test('catalog invariants: exact 45 required (18 pass / 17 degraded / 10 host-only; 6 default host-only) and 19 optional (17 pass / 2 degraded / 0 host-only)', () => {
     expect(REQUIRED_SKILLS).toHaveLength(45);
     expect(OPTIONAL_SKILLS).toHaveLength(19);
     expect(REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'pass')).toHaveLength(18);
     expect(REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'degraded')).toHaveLength(17);
     expect(HOST_ONLY_SKILLS).toHaveLength(10);
-    expect(DEFAULT_HOST_ONLY).toHaveLength(8);
+    expect(DEFAULT_HOST_ONLY).toHaveLength(6);
     expect(BRAIN_MODES['post-ingestion-enrichment'].remote_status).toBe('host-only');
     expect(BRAIN_MODES['post-ingestion-enrichment'].remote_mcp.supported).toBe(false);
     expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'pass')).toHaveLength(17);

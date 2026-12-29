@@ -83,7 +83,7 @@ This table is for installs with GBrain. Without GBrain, the skills that need GBr
 | [meeting-ingestion](../skills/meeting-ingestion/SKILL.md) | default | Ingest meeting transcripts from ANY meeting recorder into brain pages with attendee enrichment, entity propagation, and timeline merge. | no |
 | [meeting-signal-pass](../skills/meeting-signal-pass/SKILL.md) | default | Follow up after a meeting: what you promised, the action items others asked of you, what was decided, and a follow-up draft for each person. | on a matching input, any level |
 | [message-enrichment](../skills/message-enrichment/SKILL.md) | default | Decide what to do with a message someone sent you: who it is, what they want, whether it's worth your time, and a draft reply. | at session start, level 3 (chief of staff) |
-| [more-skills](../skills/more-skills/SKILL.md) | default | Skills you can add: Word, PDF, slides and Excel, quote cards, travel guides, tech news, contracts, data files, video and audio clips, SEO, pricing, diagrams, QR codes and more. | no |
+| [more-skills](../skills/more-skills/SKILL.md) | default | The skills GSkills has that aren't installed here yet, over a hundred for all kinds of work, each added with one command. | no |
 | [outcome-audit](../skills/outcome-audit/SKILL.md) | default | Checks what your agent called done against what is really there now, and finds the step where a job went wrong, from its logs of earlier sessions. | no |
 | [page-layout](../skills/page-layout/SKILL.md) | default | Design a poster, flyer, brochure, menu, programme or other print page, checked for print problems, as a print-ready PDF. | no |
 | [perplexity-research](../skills/perplexity-research/SKILL.md) | default | Brain-augmented web research. | no |

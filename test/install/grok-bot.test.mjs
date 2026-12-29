@@ -91,6 +91,8 @@ function makeMiniSource(root, { extraSkills = {}, removeRemoteMcp = [] } = {}) {
     if (cfg.set && setsDoc.sets[cfg.set]) setsDoc.sets[cfg.set].skills.push(slug);
     else setsDoc.sets.default.skills.push(slug);
   }
+  for (const s of Object.values(setsDoc.sets)) if (Array.isArray(s.skills)) s.skills = s.skills.filter((x) => x !== 'qr-code');
+  setsDoc.sets.default.skills.push('qr-code');
   for (const s of Object.values(setsDoc.sets)) {
     if (Array.isArray(s.skills)) s.skills = s.skills.filter((x) => x in filteredSkills);
   }
@@ -838,7 +840,7 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
       const r = install(src, ['--harness', h, '--yes', '--dry-run'], env);
       expect(r.status, r.out).toBe(0);
       expect(r.out).not.toContain('available with gskills link-brain');
-      expect(r.out).toContain('copy 3 skills into');
+      expect(r.out).toContain('copy 4 skills into');
     }
   });
 
