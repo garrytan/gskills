@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/build-travel-taste-skill. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"Build a skill that knows our travel taste, so you stop suggesting museums to us.","expected_skill":"build-travel-taste-skill"}
+{"intent":"Make a travel taste profile for us from the last three trips.","expected_skill":"build-travel-taste-skill"}
+{"intent":"Make a skill for how we travel together with two small kids.","expected_skill":"build-travel-taste-skill"}
+{"intent":"Learn what we like when we travel and use it for the next trip.","expected_skill":"build-travel-taste-skill"}
+{"intent":"Remember what we like on trips: slow mornings, markets, no tour buses.","expected_skill":"build-travel-taste-skill"}
+{"intent":"Plan four days in Lisbon for us.","expected_skill":null}
+{"intent":"Book the 9 a.m. train to Kyoto.","expected_skill":null}
+{"intent":"Make a skill that formats my invoices.","expected_skill":null}

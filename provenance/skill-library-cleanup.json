@@ -6,9 +6,11 @@
   "do_not_use_when": [
     "Split one skill or share rules between skills (use skill-author instead).",
     "Check that the files and scripts a skill names exist (use skill-promise-audit instead).",
+    "Check whether a skill is safe or would load cleanly (use skill-security-audit instead).",
     "See which skills you never use or what they take in context (use context-usage instead).",
-    "Bring an update into a skill you edited (use upstream-skill-sync instead).",
+    "Bring a skill update or upstream fixes into a skill you edited (use upstream-skill-sync instead).",
     "Tidy ordinary code or find duplicate code (use refactor instead).",
-    "Sort a photo library, music library, media library or component library, or list job skills for a CV."
+    "Sort a photo library, music library, media library or component library, or list job skills for a CV.",
+    "Search the web for mentions of a library or any other software package."
   ]
 }

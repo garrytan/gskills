@@ -247,7 +247,7 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
 
   // Item #4: gskills sets separates catalog, installed, and available-after-link counts.
   const setsJson = JSON.parse(gskills(['sets', '--json'], env).stdout);
-  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 188, installed_skills: 118, available_after_link: 45 });
+  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 194, installed_skills: 118, available_after_link: 45 });
   expect(setsJson.sets.find((s) => s.name === 'drafting-reference')).toMatchObject({ skills: 2, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'hardware')).toMatchObject({ skills: 22, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'research-workflows')).toMatchObject({ skills: 1, selected: false, installed_skills: 0, available_after_link: 0, installed: false });

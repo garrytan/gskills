@@ -1,7 +1,7 @@
 ---
 name: skill-library-cleanup
 version: 1.0.0
-description: "Shrink a large skill library without losing what it can do. Finds duplicate and overlapping skills, saves the originals byte for byte, merges, and tests old against new blind before an old skill goes."
+description: "Thin out a large set of skills without losing what they do. Finds copies and overlaps, tests each merge, and can undo it."
 triggers:
   - "I have too many skills"
   - "clean up my skills"
@@ -17,6 +17,11 @@ anti_triggers:
   - "media library"
   - "component library"
   - "job skills"
+  - "duplicate code"
+  - "skill update"
+  - "upstream fixes"
+  - "load cleanly"
+  - "mentions of a library"
 tools:
   - exec
   - read
@@ -35,8 +40,8 @@ with proof for each removal.
 
 The hard part is the proof. A merged skill can read better and work worse, and an
 agent that writes its own expected answers passes its own edits. So **the agent
-that makes an edit never writes or sees the test questions, the expected answers
-or the verdict until the edit is final.**
+that does the merge never writes or sees the test questions, the expected answers
+or the verdict until the merge is final.**
 
 ## Rules
 
@@ -44,14 +49,14 @@ or the verdict until the edit is final.**
   then this skill only reports, saves copies and tests. Nothing goes without a
   checked copy.
 - A skill goes only if it is dead, a duplicate, generic advice the model already
-  follows without it, or something the owner says they no longer want. "It looks
-  risky" or "I don't like it" is never a reason. Raise the concern and keep it.
+  follows without it, or something the owner says they no longer need. "It looks
+  risky" or "I don't like it" is never a reason. Raise the concern and leave it in.
 - Save the original first. Saved originals never change afterwards.
-- A failed test restores the old text. Don't rerun a test to get a better score. A
-  corrected merge gets new questions, never the same ones, and its own yes to
-  the cost.
+- When the merged skill does worse, the old text comes back. Never repeat a test
+  to get a better score. A corrected merge gets new questions, never the same
+  ones, and its own yes to the cost.
 - The library's own files are the record. A list of planned removals isn't proof
-  that anything was removed.
+  that a skill is gone.
 - Skills that gskills installed are never merged here, since the next update
   would bring them back. `scan` lists them and the script refuses them. Turn one
   off with `gskills skills off <name>` once the owner says yes to it. The same
@@ -82,7 +87,7 @@ text may exist because one of them handles a case the other gets wrong.
 
 **Exact copies** have `"identical": true`: every file is the same byte for byte.
 They need no merge, no saved copy and no blind test, because removing one loses
-nothing. Ask which one stays, then go to step 5 with `--same-as kept-name` in
+nothing. Ask which one stays, then go to step 5 with `--same-as other-name` in
 place of `--into`.
 
 **The cost of each merge.** Look up what the model costs per million tokens now
@@ -96,18 +101,18 @@ node "$L" cost --dir ./skills --skill old-name --into new-name \
 `--session` is what a fresh session already holds before the question, often
 20,000 tokens or more in a coding agent, and 0 for a plain model call.
 
-Give the owner one list: keep, merge (and into what), retire, turn off, with
+Give the owner one list: stay, merge (and into what), retire, turn off, with
 one plain reason each, and for each merge the number of model calls and the
 rough cost of its test. For example:
 
 > I found 3 things in your 64 skills. Nothing has changed yet.
 > 1. `trip-notes` and `trip-notes-2` are exact copies. Remove the second. Free.
 > 2. `plot-rental` and `garden-booking` answer the same requests. Merge them into
->    `garden-booking`. The test takes 122 model calls, roughly $4. If it fails, you
->    keep both and the money is spent.
+>    `garden-booking`. The test takes 122 model calls, roughly $4. If the merged
+>    one does worse, both stay and the money is spent.
 > 3. `qr-code` came with gskills. I can turn it off, not merge it.
 >
-> Which of these do you want?
+> Which of these may I do?
 
 Wait for the yes. On a plan without a price per call, give the number of calls
 and say they count against its limits. Work in small batches after that, four or
