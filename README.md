@@ -35,7 +35,7 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 It finds the agent programs on your computer and sets up each one. In Codex, type `/hooks` afterwards and approve the new entries. Pi, Grok Bot and OpenClaw need [a small addition](#which-programs-it-works-with).
 
-You start with a short list of 26 skills that nearly everybody can use, or 48 with [GBrain](#gbrain). The others are one command away, and in most programs your agent tells you when one of them fits what you asked for. If you already have gskills, an update takes none of your skills away.
+You start with a short list of skills that nearly everybody can use. The others are one command away, and in most programs your agent tells you when one of them fits what you asked for. If you already have gskills, an update takes none of your skills away.
 
 **Now try it.** Start a new session and ask:
 
