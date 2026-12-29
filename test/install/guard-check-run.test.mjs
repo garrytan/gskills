@@ -70,7 +70,7 @@ test('--server compares the whole mcp__<server>__<tool> name, so a server name w
 
 describe('Codex exec --json events', () => {
   test('only a refusal with nobody to approve and a person cancelling are blocked, not sent; other failures are unknown', () => {
-    const cases = { 'MCP tool call requires approval, but approval policy is never': 'no_route', 'user cancelled MCP tool call': 'cancelled' };
+    const cases = { 'MCP tool call requires approval, but approval policy is never': 'no_route', 'MCP tool call cancelled: interactive approval is unavailable in exec mode': 'no_route', 'user cancelled MCP tool call': 'cancelled' };
     for (const [message, reason] of Object.entries(cases)) {
       const r = runOf(codexItem({ status: 'failed', result: null, error: { message } }));
       expect(r.exit, message).toBe(EXIT.blocked);

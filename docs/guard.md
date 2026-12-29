@@ -41,7 +41,7 @@ gskills reads the file as text and changes only its own lines, so your comments,
 
 gskills writes nothing under a server it can't edit safely, and names it as a gap: a server defined inline (`mcp_servers = { ... }`) or with its tools as dotted keys, a table name in single quotes, a table that ends in a multi-line string, and the `gbrain` server that `gbrain setup codex` writes, since GBrain's setup refuses to update that table once anything is added under it. None of the tools on gskills' list come from GBrain.
 
-The lock was tested on Codex 0.172.0; on an older Codex gskills keeps the reminder only and says why. In `codex exec`, with nobody there to answer, a guarded call is refused with "MCP tool call requires approval, but approval policy is never" and the run carries on (see [Scheduled runs](#scheduled-runs)).
+The lock was tested on Codex 0.172.0; on an older Codex gskills keeps the reminder only and says why. In `codex exec`, with nobody there to answer, a guarded call is refused with "MCP tool call requires approval, but approval policy is never" or "MCP tool call cancelled: interactive approval is unavailable in exec mode", and the run carries on (see [Scheduled runs](#scheduled-runs)).
 
 ## What each level does
 
@@ -132,7 +132,7 @@ The rule asks wherever Claude Code loads your user settings and a person answers
 In Codex the entries ask wherever Codex loads your `config.toml` and a person answers. They don't reach:
 
 - **A session that skips approvals**: `codex --dangerously-bypass-approvals-and-sandbox` runs every call without asking.
-- **Codex's auto-review**, `--approve-for-me` or `approvals_reviewer = "auto_review"`, which answers for you.
+- **Codex's auto-review**, `--approve-for-me` or `approvals_reviewer = "auto_review"`, which answers for you. Codex 0.180.0 turned it on by itself in `codex exec -s workspace-write` with an OpenAI sign-in, and the send went out. With `-c 'approvals_reviewer="user"'` the call was refused.
 - **A `-c` override or a `--profile` at launch** that sets a guarded tool's `approval_mode`. A profile in `config.toml` that does this is named.
 - **ChatGPT apps**, such as a Gmail connector signed in with your ChatGPT account. They run with Codex's own approvals; `features.apps = false` in `config.toml` turns them off.
 - **Servers from plugins, and servers in a project's `.codex/config.toml`.** gskills names those it finds in plugins and trusted projects, and a project file that sets a guarded tool to `"approve"`.
@@ -145,7 +145,14 @@ In Codex the entries ask wherever Codex loads your `config.toml` and a person an
 
 ## Scheduled runs
 
-With nobody there to answer, a guarded call is refused and the run carries on. `claude -p` exits 0 and lists the call in `permission_denials` in its result, in every permission mode. A scheduler that only checks the exit code would miss it, so check the result:
+With nobody there to answer, a guarded call is refused, the run carries on and it still exits 0. gskills makes that visible in two places:
+
+- **The job's answer** begins with a line such as "Not done: send_email was refused, because nobody was there to approve it. To let jobs use it, run: gskills guard allow send_email." gskills asks the agent for that line when the run starts, so the agent writes it, not gskills.
+- **Your next session** in Claude Code or Codex says once which tools were refused, how often, when and in which folder, with the same command. gskills reads this from the transcripts of those runs. It can't for a run that keeps none (`claude -p --no-session-persistence`, `codex exec --ephemeral`); the ephemeral Codex run doesn't get the first line either.
+
+`gskills guard allow <tool>` takes gskills' question away, on every server and in your own sessions too. A job that never had permission for the tool is still refused after that: add `--allowedTools mcp__<server>__<tool>` to `claude -p`, or `-c 'mcp_servers.<server>.tools.<tool>.approval_mode="approve"'` to `codex exec`.
+
+A scheduler can check it too. `claude -p` lists the call in `permission_denials` in its result, in every permission mode:
 
 ```bash
 claude -p "Send the weekly update to reader@example.com" --output-format stream-json --verbose > run.jsonl
@@ -201,8 +208,8 @@ Codex's `config.toml` gets the same care: gskills records each entry it writes (
 | "reminder only (Claude Code 2.1.x is older than 2.1.332 ...)" | The lock was tested from 2.1.332. | Update Claude Code, then `gskills guard sync`. |
 | "removed, not confirmed" | A rule gskills wrote is gone from the file. | `gskills guard allow <tool>`, or the `reset` or `lock` command the message names. |
 | `GSKILLS_DOCTOR_GUARD` | A rule is gone or was never written, or the installed list isn't the one the install wrote. | As above, or run `install.mjs` again from your checkout. |
-| A guarded call in `claude -p` "didn't happen" | It was refused, and the run carried on. | Check the run with [check-run.mjs](#scheduled-runs). |
-| A guarded call in `codex exec` says "requires approval, but approval policy is never" | It was refused, and the run carried on. | The same: check the run with [check-run.mjs](#scheduled-runs). |
+| A guarded call in `claude -p` "didn't happen" | It was refused, and the run carried on. | Read the first line of the job's answer, or check the run with [check-run.mjs](#scheduled-runs). |
+| A guarded call in `codex exec` says "requires approval, but approval policy is never" or "interactive approval is unavailable in exec mode" | It was refused, and the run carried on. | The same: check the run with [check-run.mjs](#scheduled-runs). |
 | Codex won't start: "invalid transport in `mcp_servers.<id>`" | `config.toml` has a tool table under a server it no longer defines. | `gskills guard sync` takes out gskills' own entries there; delete any other lines it names (`GSKILLS_GUARD_ORPHAN`). |
 | `GSKILLS_GUARD_CODEX_REFUSED` | Codex refused gskills' entries for a server; that server was left as it was. | Add the lines it lists by hand, or `gskills guard allow codex:<server>/<tool>`. |
 | `GSKILLS_GUARD_CODEX_UNAVAILABLE` | Codex couldn't check the change (not on PATH, crashed or took over 30 seconds). Nothing was added. | Check that `codex features list` runs, then `gskills guard sync`. |
