@@ -4,6 +4,12 @@
 
 A new install starts with a shorter list of skills: 49 with GBrain instead of 63, and 27 without GBrain instead of 118. **An install you already have keeps every skill**, also the ones you never used, and a skill you switched off stays off. A short list costs less of your agent's context, and Claude Code no longer has to cut the descriptions your agent chooses by.
 
+- GSkills no longer locks your tools. Since version 1.0 it made about 30 kinds of connected tools, such as the ones that send email, ask you first in Claude Code and Codex, and a job with nobody there was refused. That was wrong. A new install writes no such rule, and your next update takes out exactly the ones GSkills had added and says so; your own rules, comments and order stay as they were. Only a lock you set yourself with `gskills guard` stays. The agent still gets one line that reminds it to ask before something that can't be undone, unless you asked for it or set up the job that does it.
+
+- The note about calls refused in a run nobody watched now covers every connected tool and says what to change in the job itself.
+
+- `automate-workflow` no longer refuses a job of yours that sends, deletes, publishes or pays by itself. It asks you once, then builds what you asked for. `gskills mine lint` only notes such a step in your own skill.
+
 - New `gskills more` command. It lists every skill you could still add, one line each. `gskills add <skill>` adds one, `gskills add <set>` adds a kind of work, and `./install.mjs --all` gives you everything.
 
 - New `more-skills` skill, on by default. When you ask for something that a skill you don't have would do, your agent tells you once that it exists and gives you the command. In Claude Code, Codex, Gemini CLI, Hermes and Muse Code, the message hook spots the fitting skill by itself, on this computer, and names it at most once per install. On Hermes only the owner gets that note, and at level 0 nobody does.

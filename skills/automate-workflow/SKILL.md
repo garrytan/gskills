@@ -45,14 +45,14 @@ trigger configs, guard boundaries, and companion lifecycle hand-offs.
 - Never execute the live target workflow, register triggers or webhooks, or
   perform external writes until the user confirms the summary restatement and
   explicitly opts in.
-- Never instruct a generated skill to pay invoices, buy items, book
-  reservations, place orders, place phone calls, log into accounts, or submit
-  web forms; render those steps strictly as human-executed draft artifacts
-  (`enforcement: "draft_only_artifact"`).
-- In v1, cap workflows that perform external `send`, `delete`, or `publish`
-  actions at **Stage 1 (Dry-Run)** or **Stage 2 (Draft-First /
-  Human-in-the-Loop)**. **Stage 3** unattended triggers are strictly read-only
-  and local-write only.
+- The owner decides what their workflow may do by itself. When a step sends,
+  deletes, publishes, pays, buys, books, orders, calls, signs in, or submits a
+  form, ask once whether it should run by itself or prepare a draft, unless
+  they already said so. Record the answer: `enforcement: "owner_authorized"` runs
+  it on any trigger and at any stage without asking again;
+  `"draft_only_artifact"` prepares a draft or checklist they carry out.
+- Never mark a step `owner_authorized` on your own guess, and never turn a step
+  the owner asked to run by itself into a draft.
 - Never write credentials, tokens, or real private contact data into specs,
   generated skills, or logs. Use reserved synthetic values (`example.com`,
   `555-01xx`, `192.0.2.x`) in every fixture.
@@ -131,7 +131,8 @@ Ask **one focused question at a time** only for gaps not already answered:
   **isolated read-only reader step/subagent with zero side-effect tools**
   (`kind: "isolated_reader"`, `side_effect: "none"`,
   `zero_side_effect_tools: true`) before any tool-wielding step, plus a
-  `human_gate` before any external side effect.
+  `human_gate` before any external side effect the owner did not authorize in
+  advance (`owner_authorized`).
 - **Audience & sensitivity:** Set `data_sensitivity: "private_owner"` (which
   adds `audience: owner` to frontmatter) whenever the skill reads private mail,
   calendar, contacts, or personal notes; otherwise `"public"`.
@@ -163,18 +164,19 @@ verify the linked official doc before registering any live trigger.
   trigger MUST set `on_observation_error: "alert"`. Observation failures (auth,
   network, parse, missing file) must alert on stderr and exit non-zero—never
   silently return `fire: false`.
-- **Honest `gskills guard` reality:** `gskills guard` locks named MCP tools in
-  interactive Claude Code and Codex sessions only. It does not lock cloud
-  timed jobs, headless runs, shell scripts, OS schedulers, or OpenClaw (where
-  it is reminder-only). Never declare `enforcement: "guard_mcp_tool"` on a
-  non-interactive or OpenClaw harness.
-- **v1 rollout caps:**
+- **Unattended tool permission:** A job nobody watches can't answer a question,
+  so the harness refuses any connected tool the job was not allowed. When the
+  owner authorized the step, put that tool in the job's own command or settings
+  (`--allowedTools <tool>` for `claude -p`, `approval_mode = "approve"` for
+  Codex) and check it in a real run. gskills itself locks none of their tools.
+- **Rollout stages:**
   - **Stage 1 (Dry-Run):** Local/fake sink only; zero live external writes.
-  - **Stage 2 (Draft-First / Human-in-the-Loop):** Highest v1 tier for external
-    `send`/`delete`/`publish`; unattended triggers must write a
-    `draft_only_artifact` or pause at a `human_gate` with `harness_approval`.
-  - **Stage 3 (Verified Unattended):** Read-only and `local_write` workflows
-    only in v1, with a finite positive `graduation.cost_or_turn_cap`.
+  - **Stage 2 (Draft-First / Human-in-the-Loop):** Steps marked
+    `owner_authorized` run; other external steps write a `draft_only_artifact`
+    or pause at a `human_gate` with `harness_approval`.
+  - **Stage 3 (Verified Unattended):** Everything runs by itself, so each
+    external step is `owner_authorized`; needs a finite positive
+    `graduation.cost_or_turn_cap`.
 
 ## Phase 6: Compile, validate, prove & hand off
 
@@ -222,10 +224,7 @@ with zero live external side effects and record a `first_dry_run` entry in
    with `gskills mine add ./automation-staging/<slug>` (or copy and run
    `gskills mine save`). If saving fails, inspect `gskills mine status` and
    retry only the save.
-2. **Lock interactive side-effect tools:** Suggest exact `gskills guard lock
-   <tool>` (or `gskills guard lock codex:<server>/<tool>`) commands for any
-   interactive MCP side-effect tool in Claude Code or Codex.
-3. **Companion lifecycle hand-offs:** See
+2. **Companion lifecycle hand-offs:** See
    [references/harness-triggers.md](references/harness-triggers.md) for the
    post-build hand-offs covering timer slot audits, script-first turn
    reduction, JSONL health logs, feedback replay, fallback promotion, doc-drift
@@ -234,7 +233,7 @@ with zero live external side effects and record a `first_dry_run` entry in
 
 - **Scope & anti-triggers:** Standalone (Node.js 20.11+). Use when designing or scaffolding a reusable event-driven workflow skill; not for auditing existing cron schedules (`cronify`), diagnosing failed cron runs (`cron-doctor`), or adding precheck gates to existing jobs (`cron-script-first`).
 - **Structured tier reporting & schema parity:** `node <this skill's folder>/scripts/automate.mjs` returns `effective_tier` in its JSON output and validates against `references/spec-schema.md` (including tier-upgrade rationale and trigger fields) and `references/harness-triggers.md`.
-- **Safe defaults:** Require explicit user confirmation before activating recurring schedules or external write actions, keep generated scripts deterministic-first before LLM steps, and fail closed on unknown flags or invalid spec schemas.
+- **Safe defaults:** Require explicit user confirmation before activating recurring schedules or external write actions they did not already ask for, keep generated scripts deterministic-first before LLM steps, and fail closed on unknown flags or invalid spec schemas.
 
 ## Composable skills (`composes:` factoring)
 

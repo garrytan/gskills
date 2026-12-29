@@ -43,7 +43,7 @@ You start with a short list of skills that nearly everybody can use. The others 
 
 A minute later you should have an `.svg` file to open in your browser. If your agent draws something without the skill, name it: "use diagram-design". (With [GBrain](#gbrain) installed, run `gskills add documents` first.)
 
-**Good to know:** in Claude Code and Codex, your agent now asks you before it uses a connected tool that sends, spends, deletes or publishes, such as one that sends email. When nobody is there to answer, as in a nightly job, the tool is refused. If you don't want that, run `gskills level 1`. [The four levels](docs/levels.md) · [Which tools ask](docs/guarded-tools.md)
+**Good to know:** gskills never blocks your tools or your jobs. It reminds your agent to ask you before something that can't be undone, unless you asked for it. [The four levels](docs/levels.md) · [When a job needs a tool](docs/guard.md#scheduled-runs)
 
 If your terminal can't find `gskills`, add `~/.bun/bin` to your `PATH`. For anything else, `gskills doctor` checks the install, and [Troubleshooting](docs/troubleshooting.md) has the fixes.
 

@@ -1583,7 +1583,7 @@ describe('levels above 0 on OpenClaw', () => {
     expect(r.stdout).toContain('OpenClaw agent scout: gskills pins fixture-save-learnings on every turn of the owner\'s sessions.');
     expect(r.stdout).toContain('OpenClaw agent ledger gets no gskills pins: GBrain does not know its owner\'s sender id');
     expect(r.stdout).toContain('gbrain setup openclaw --skills-index-only --agent ledger --owner-sender <the owner\'s sender id>');
-    expect(r.stdout).toContain('  gskills\' ask-first line ("Ask the user before you send, spend, delete or publish anything.") is left out there: the host\'s own send policy stands in for it (--rule host).');
+    expect(r.stdout).toContain('  gskills\' ask-first line ("Ask the user before an action that cannot be undone (sending, spending, deleting, publishing), unless they asked for it or set up the job that does it.") is left out there: the host\'s own send policy stands in for it (--rule host).');
     expect(r.stdout).not.toContain('Or let the host\'s own send policy stand in');
     expect(r.stdout).not.toContain('level 1 behaviour');
     expect(snapshot(h.state)).toEqual(before);
@@ -1634,7 +1634,7 @@ describe('levels above 0 on OpenClaw', () => {
 
   test('a level above 0 without --rule host, on an old GBrain, without the resolver or with no agent that qualifies is refused and changes nothing', () => {
     const cases = [
-      ['no-rule', {}, ['--level', '1'], 'GSKILLS_OPENCLAW_NO_PIN_AGENT', "--agent scout --operator-rule 'Ask the user before you send, spend, delete or publish anything.'"],
+      ['no-rule', {}, ['--level', '1'], 'GSKILLS_OPENCLAW_NO_PIN_AGENT', "--agent scout --operator-rule 'Ask the user before an action that cannot be undone (sending, spending, deleting, publishing), unless they asked for it or set up the job that does it.'"],
       ['no-rule-host', {}, ['--level', '1'], 'GSKILLS_OPENCLAW_NO_PIN_AGENT', 'install.mjs --harness openclaw --level 1 --rule host'],
       ['host-rule', { agents: { scout: { operator_rule: 'Check with me before anything leaves this box.' } } }, ['--level', '1'], 'GSKILLS_OPENCLAW_NO_PIN_AGENT', 'scout: GBrain already sends it the host\'s own operator rule'],
       ['host-rule-fix', { agents: { scout: { operator_rule: 'Check with me before anything leaves this box.' } } }, ['--level', '1'], 'GSKILLS_OPENCLAW_NO_PIN_AGENT', 'then install.mjs --harness openclaw --level 1\n                 or, to let the host\'s own send policy stand in for the ask-first line: install.mjs --harness openclaw --level 1 --rule host'],
@@ -2034,7 +2034,7 @@ describe('levels above 0 on OpenClaw', () => {
     for (const id of ['scout', 'ledger']) {
       expect(e.message).toContain(id + ': GBrain does not know its owner\'s sender id');
       expect(e.fix).toContain('gbrain setup openclaw --skills-index-only --agent ' + id + ' --owner-sender <the owner\'s sender id>');
-      expect(e.fix).toContain('gbrain setup openclaw --skills-index-only --agent ' + id + " --operator-rule 'Ask the user before you send, spend, delete or publish anything.'");
+      expect(e.fix).toContain('gbrain setup openclaw --skills-index-only --agent ' + id + " --operator-rule 'Ask the user before an action that cannot be undone (sending, spending, deleting, publishing), unless they asked for it or set up the job that does it.'");
     }
     expect(e.message).toContain('; and its direct messages share one main session (session.dmScope main)');
     expect(e.fix.split('openclaw config set session.dmScope per-channel-peer').length).toBe(2);

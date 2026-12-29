@@ -15,13 +15,14 @@ const SECRET = 'marker-' + 'only-in-the-file-' + 'q7z';
 
 // A gskills home for Codex at level 2 at the tested version, with config.toml
 // written straight to disk and the stand-in codex first on PATH: no install.
+// The person ran gskills guard on there, unless a test says otherwise.
 function home(label, { config, level = 2, guard, harnesses = { codex: { version: TESTED.codex } }, extra = {} } = {}) {
   const root = testDir(label);
   const shim = shimBin(root, { codex: 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(STAND_INS, 'codex.mjs')) + ' "$@"' });
   const env = makeEnv(root, { PATH: shim + ':' + process.env.PATH, ...extra });
   const paths = { ...gskillsPaths(env), claudeManagedSettings: path.join(root, 'no-managed-settings.json') };
   fs.mkdirSync(paths.gskills, { recursive: true });
-  writeJson(paths.state, { schema_version: 1, level, harnesses, skills: {}, ...(guard ? { guard } : {}) });
+  writeJson(paths.state, { schema_version: 1, level, harnesses, skills: {}, guard: { mode: 'on', ...guard } });
   if (config !== undefined) { fs.mkdirSync(paths.codex, { recursive: true }); fs.writeFileSync(paths.codexConfig, config); }
   return { root, env, paths };
 }
@@ -141,9 +142,9 @@ describe('the Codex lock', () => {
   });
 
   test('a bare allow clears the tool on every Codex server, and level 1, level 0, guard off and an older Codex take every entry out', () => {
-    const h = home('cx-levels', { config: TWO });
+    const h = home('cx-levels', { config: TWO, guard: { mode: 'auto', lock: NAMES } });
     sync(h);
-    setState(h, (s) => ({ ...s, guard: { ...s.guard, allow: { send_email: { by: 'command' } } } }));
+    setState(h, (s) => ({ ...s, guard: { ...s.guard, lock: NAMES.filter((n) => n !== 'send_email'), allow: { send_email: { by: 'command' } } } }));
     sync(h);
     expect(modeOf(h, 'gmail', 'send_email')).toBeUndefined();
     expect(modeOf(h, 'team mail.v2', 'send_email')).toBeUndefined();
@@ -604,10 +605,23 @@ const both = ['--yes', '--harness', 'claude-code,codex'];
 const modeIn = (m, s, t) => m.doc().mcp_servers?.[s]?.tools?.[t]?.approval_mode;
 const ours = (m) => m.text().split('\n').filter((l) => l.includes('# gskills guard'));
 
+// An install where the person chose gskills guard on, seen from the next
+// install, which is the one that locks the tools: only the state is changed.
+function lockedInstall(m, args, env = m.env) {
+  const first = install(m.src, args, m.env);
+  if (first.status !== 0) return first;
+  chooseGuardOn(m);
+  return install(m.src, args, env);
+}
+function chooseGuardOn(m) {
+  const state = readJson(m.paths.state);
+  writeJson(m.paths.state, { ...state, guard: { ...state.guard, mode: 'on' } }, 0o600);
+}
+
 describe('install, commands, doctor and uninstall with Codex', () => {
   test('an install for both harnesses guards each Codex server, says so, and uninstall takes out only gskills\' entries', () => {
     const m = machine('cx-install');
-    const r = install(m.src, [...both, '--json'], m.env);
+    const r = lockedInstall(m, [...both, '--json']);
     expect(r.status, r.out).toBe(0);
     const servers = ['gmail', 'outlook'];
     expect(Object.keys(m.doc().mcp_servers).sort()).toEqual(['gbrain', 'gmail', 'outlook']);
@@ -617,7 +631,7 @@ describe('install, commands, doctor and uninstall with Codex', () => {
     expect(r.stderr).toContain('Newly guarded in Codex: these tools now ask you before they run (' + n + ' entries in ' + m.paths.codexConfig + ')');
     expect(r.stderr).toContain('Not guarded in Codex: ChatGPT apps');
     const json = JSON.parse(r.stdout.trim().split('\n').find((l) => l.startsWith('{"guard"')));
-    expect(json.guard.table).toEqual({ from: null, to: 1, added: NAMES, removed: [] });
+    expect(json.guard.table).toEqual({ from: 1, to: 1, added: [], removed: [] });
     expect(json.guard.harnesses.codex.added.length).toBe(n);
     expect(json.guard.harnesses['claude-code'].added).toEqual(NAMES);
     for (const s of ['gmail', 'outlook']) for (const t of NAMES) expect(modeIn(m, s, t)).toBe('prompt');
@@ -645,7 +659,7 @@ describe('install, commands, doctor and uninstall with Codex', () => {
 
   test('codex:<server>/<tool> allow, lock and reset change one Codex server, survive a level change and a reinstall, and bad targets change nothing', () => {
     const m = machine('cx-targets');
-    expect(install(m.src, both, m.env).status).toBe(0);
+    expect(lockedInstall(m, both).status).toBe(0);
     let r = cli(m, ['guard', 'allow', 'codex:gmail/send_email']);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain('no longer asks first in Codex, on that server only');
@@ -676,7 +690,7 @@ describe('install, commands, doctor and uninstall with Codex', () => {
       expect(jsonError(r).code).toBe('GSKILLS_USAGE');
       expect(m.text()).toBe(before);
     }
-    expect(cli(m, ['level', '1']).status).toBe(0);
+    expect(cli(m, ['level', '0']).status).toBe(0);
     expect(ours(m)).toEqual([]);
     expect(cli(m, ['level', '2']).status).toBe(0);
     expect(modeIn(m, 'outlook', 'my_send')).toBe('prompt');
@@ -684,7 +698,7 @@ describe('install, commands, doctor and uninstall with Codex', () => {
 
   test('doctor fails on a gskills table left under a server the file no longer defines, naming its lines, and guard sync takes it out', () => {
     const m = machine('cx-doctor');
-    expect(install(m.src, both, m.env).status).toBe(0);
+    expect(lockedInstall(m, both).status).toBe(0);
     fs.writeFileSync(m.paths.codexConfig, m.text().replace('[mcp_servers.gmail]\ncommand = "npx"\nargs = ["gmail-mcp"]\n', ''));
     const lines = m.text().split('\n');
     const at = lines.findIndex((l) => l.startsWith('[mcp_servers."gmail".tools.')) + 1;
@@ -700,12 +714,12 @@ describe('install, commands, doctor and uninstall with Codex', () => {
 
   test('a Codex-only install guards Codex and leaves Claude Code\'s settings alone; a Codex older than the tested version gets the reminder only, and says so', () => {
     const m = machine('cx-only');
-    const r = install(m.src, ['--yes', '--harness', 'codex'], m.env);
+    const r = lockedInstall(m, ['--yes', '--harness', 'codex']);
     expect(r.status, r.out).toBe(0);
     expect(modeIn(m, 'gmail', 'send_email')).toBe('prompt');
     expect(fs.existsSync(m.paths.claudeSettings)).toBe(false);
     const old = machine('cx-old', { extra: { FAKE_CODEX_VERSION: '0.171.0' } });
-    const o = install(old.src, ['--yes', '--harness', 'codex'], old.env);
+    const o = lockedInstall(old, ['--yes', '--harness', 'codex']);
     expect(o.status, o.out).toBe(0);
     expect(o.out).toContain('Guard in Codex: reminder only (Codex 0.171.0 is older than ' + TESTED.codex);
     expect(old.text()).not.toContain('gskills guard');
@@ -713,7 +727,7 @@ describe('install, commands, doctor and uninstall with Codex', () => {
 
   test('an install whose Codex check cannot answer is applied and reports the guard as partial, with Codex unchanged', () => {
     const m = machine('cx-install-unavailable', { extra: { FAKE_CODEX_MODE: 'garbage' } });
-    const r = install(m.src, [...both, '--json'], m.env);
+    const r = lockedInstall(m, [...both, '--json']);
     expect(r.status, r.out).toBe(3);
     const e = jsonError(r);
     expect(e.code).toBe('GSKILLS_GUARD_PARTIAL');
@@ -725,7 +739,7 @@ describe('install, commands, doctor and uninstall with Codex', () => {
   test('uninstall keeps state.json (0600) and guard backups when Codex cleanup fails, reports indented/single-quoted and pending priors, and succeeds on retry', () => {
     const config = '[mcp_servers.gmail]\ncommand = "npx"\n[mcp_servers.gmail.tools.send_email]\n  approval_mode = \'approve\' # mine\n';
     const m = machine('cx-uninstall-fail', { config });
-    expect(install(m.src, ['--yes', '--harness', 'codex'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'codex']).status).toBe(0);
     expect(fs.statSync(m.paths.state).mode & 0o777).toBe(0o600);
     expect(cli(m, ['guard', 'lock', 'codex:gmail/send_email']).status).toBe(0);
     expect(modeIn(m, 'gmail', 'send_email')).toBe('prompt');
@@ -757,7 +771,7 @@ describe('install, commands, doctor and uninstall with Codex', () => {
 
   test('uninstall defers Codex hook cleanup when config.toml is a non-regular file (FIFO) and finishes cleanly on retry', () => {
     const m = machine('cx-uninstall-fifo');
-    expect(install(m.src, ['--yes', '--harness', 'codex'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'codex']).status).toBe(0);
     fs.mkdirSync(path.join(m.env.HOME, '.agents', 'skills', 'my-notes'), { recursive: true });
     fs.writeFileSync(path.join(m.env.HOME, '.agents', 'skills', 'my-notes', 'SKILL.md'), '---\nname: my-notes\ndescription: Use when the user asks to file a note.\n---\n\nFile the note.\n');
     const saved = m.text();

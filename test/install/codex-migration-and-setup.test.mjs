@@ -698,8 +698,14 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(cx.hooks_approved).toBe(false);
     expect(cx.hooks_approval_status).toBe('unapproved');
     expect(cx.delivery_verified).toBe(false);
-    expect(['enforced', 'partially_enforced']).toContain(cx.guard_enforcement.mode);
-    expect(cx.guard_enforcement.enforced_entries).toBeGreaterThan(0);
+    expect(cx.guard_enforcement.mode).toBe('reminder_only');
+    expect(cx.guard_enforcement.enforced_entries).toBe(0);
+    expect(gskills(['guard', 'on'], env).status).toBe(0);
+    const locked = parseLastJson(gskills(['status', '--json'], env).stdout).harnesses.codex.guard_enforcement;
+    expect(['enforced', 'partially_enforced']).toContain(locked.mode);
+    expect(locked.enforced_entries).toBeGreaterThan(0);
+    expect(gskills(['guard', 'auto'], env).status).toBe(0);
+    expect(fs.readFileSync(paths.codexConfig, 'utf8')).toBe(configAfter);
 
     const statusText = gskills(['status'], env);
     expect(statusText.status, statusText.out).toBe(0);

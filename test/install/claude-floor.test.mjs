@@ -67,44 +67,36 @@ describe('a Claude Code that cannot install the plugin', () => {
   });
 });
 
-describe('the ask rules are named before anything changes', () => {
-  test('a dry run and a first install say so first, and an update does not repeat it', () => {
-    const m = machine('ask-notice', TESTED['claude-code']);
+describe('no install makes a tool ask first', () => {
+  const asks = (m) => readJson(m.settings).permissions?.ask ?? [];
+
+  test('a dry run, a first install and an update write no ask rule and announce none', () => {
+    const m = machine('ask-none', TESTED['claude-code']);
     const dry = install(m.src, [...CLAUDE, '--dry-run'], m.env);
     expect(dry.status, dry.out).toBe(0);
-    expect(dry.stdout).toContain('At level 2, Claude Code ' + NOTICE);
+    expect(dry.stdout).not.toContain(NOTICE);
+    expect(dry.stdout).not.toContain('ask first');
     expect(fs.existsSync(m.gskills)).toBe(false);
-    const first = install(m.src, CLAUDE, m.env);
-    expect(first.status, first.out).toBe(0);
-    const lines = first.stdout.split('\n').filter(Boolean);
-    expect(lines[0]).toContain('At level 2, Claude Code ' + NOTICE);
-    expect(lines[1]).toContain('as in claude -p, those calls are refused and the run still exits 0');
-    expect(readJson(m.settings).permissions.ask.length).toBeGreaterThan(0);
-    const again = install(m.src, CLAUDE, m.env);
-    expect(again.status, again.out).toBe(0);
-    expect(again.stdout).not.toContain(NOTICE);
+    for (let i = 0; i < 2; i++) {
+      const r = install(m.src, CLAUDE, m.env);
+      expect(r.status, r.out).toBe(0);
+      expect(r.stdout).not.toContain(NOTICE);
+      expect(asks(m)).toEqual([]);
+      expect(readJson(m.settings).theme).toBe('dark');
+    }
   });
 
-  test('it names Codex too when both will ask', () => {
-    const m = machine('ask-notice-both', TESTED['claude-code']);
-    const r = install(m.src, [...ARGS, '--harness', 'claude-code,codex'], m.env);
-    expect(r.status, r.out).toBe(0);
-    expect(r.stdout).toContain('Claude Code and Codex ' + NOTICE);
-    expect(r.stdout).toContain('claude -p or codex exec');
-    const again = install(m.src, [...ARGS, '--harness', 'claude-code,codex'], m.env);
-    expect(again.status, again.out).toBe(0);
-    expect(again.stdout).not.toContain(NOTICE);
-  });
-
-  test('it is left out when nothing will ask, and shown when a later install turns the lock on', () => {
-    const m = machine('ask-notice-none', TESTED['claude-code']);
-    const one = install(m.src, [...CLAUDE, '--level', '1'], m.env);
-    expect(one.status, one.out).toBe(0);
-    expect(one.stdout).not.toContain(NOTICE);
-    const two = install(m.src, [...CLAUDE, '--level', '2', '--dry-run'], m.env);
-    expect(two.stdout, two.out).toContain(NOTICE);
-    const old = install(m.src, [...CLAUDE, '--level', '2', '--dry-run'], { ...m.env, FAKE_CLAUDE_VERSION: '2.1.292' });
-    expect(old.status, old.out).toBe(0);
-    expect(old.stdout).not.toContain(NOTICE);
+  test('nor with Codex, or when a later install raises the level', () => {
+    const m = machine('ask-none-both', TESTED['claude-code']);
+    const config = path.join(m.env.HOME, '.codex', 'config.toml');
+    fs.mkdirSync(path.dirname(config), { recursive: true });
+    fs.writeFileSync(config, '[mcp_servers.mail]\ncommand = "mail-mcp"\n');
+    for (const level of ['1', '2', '3']) {
+      const r = install(m.src, [...ARGS, '--harness', 'claude-code,codex', '--level', level], m.env);
+      expect(r.status, r.out).toBe(0);
+      expect(r.stdout).not.toContain(NOTICE);
+      expect(asks(m)).toEqual([]);
+      expect(fs.readFileSync(config, 'utf8')).not.toContain('approval_mode');
+    }
   });
 });

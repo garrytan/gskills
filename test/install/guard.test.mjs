@@ -17,13 +17,14 @@ const NAMES = tableNames(TABLE);
 const RULES = NAMES.map(ruleOf);
 
 // A gskills home with state.json at level 2 for Claude Code at the tested
-// version, and a settings file, written straight to disk: no install.
+// version, and a settings file, written straight to disk: no install. The
+// person ran gskills guard on there, unless a test says otherwise.
 function home(label, { settings, level = 2, guard, claudeDir } = {}) {
   const root = testDir(label);
   const env = makeEnv(root, claudeDir ? { CLAUDE_CONFIG_DIR: path.join(root, claudeDir) } : {});
   const paths = { ...gskillsPaths(env), claudeManagedSettings: path.join(root, 'no-managed-settings.json') };
   fs.mkdirSync(paths.gskills, { recursive: true });
-  writeJson(paths.state, { schema_version: 1, level, harnesses: { 'claude-code': { version: TESTED['claude-code'] } }, skills: {}, ...(guard ? { guard } : {}) });
+  writeJson(paths.state, { schema_version: 1, level, harnesses: { 'claude-code': { version: TESTED['claude-code'] } }, skills: {}, guard: { mode: 'on', ...guard } });
   if (settings !== undefined) writeJson(paths.claudeSettings, settings);
   return { root, env, paths };
 }
@@ -50,7 +51,7 @@ describe('the Claude Code lock', () => {
   });
 
   test('level 1 keeps the reminder only, level 0 is off, and both take out only gskills\' rules', () => {
-    const { paths } = home('cc-levels', { settings: { permissions: { ask: ['mcp__mine__thing'] } } });
+    const { paths } = home('cc-levels', { settings: { permissions: { ask: ['mcp__mine__thing'] } }, guard: { mode: 'auto', lock: NAMES } });
     sync(paths);
     for (const level of [1, 0]) {
       sync(paths);
@@ -157,7 +158,7 @@ describe('the Claude Code lock', () => {
   });
 
   test('an older Claude Code, a missing table, an unreadable table and managed-only rules each leave the reminder only, with the reason', () => {
-    const cov = (o) => coverage({ harness: 'claude-code', level: 2, mode: 'auto', table: TABLE, version: '2.1.332', ...o });
+    const cov = (o) => coverage({ harness: 'claude-code', level: 2, mode: 'on', table: TABLE, version: '2.1.332', ...o });
     expect(cov({}).active).toBe(true);
     expect(cov({ version: '2.2.0' }).active).toBe(true);
     expect(cov({ version: '2.1.330' }).reason).toContain('older than 2.1.332');
@@ -165,7 +166,7 @@ describe('the Claude Code lock', () => {
     expect(cov({ table: { missing: true } }).reason).toBe('this gskills has no action table');
     expect(cov({ table: { error: 'not valid JSON', file: 'x' } }).reason).toContain('not valid JSON');
     expect(cov({ managedOnly: true }).reason).toContain('allowManagedPermissionRulesOnly');
-    expect(coverage({ harness: 'openclaw', level: 2, mode: 'auto', table: TABLE }).reason).toBe('GBrain plugin guard pending');
+    expect(coverage({ harness: 'openclaw', level: 2, mode: 'auto', table: TABLE }).reason).toBe('gskills locks no tools on OpenClaw');
     const { root, paths } = home('cc-managed', { settings: {} });
     writeJson(paths.claudeManagedSettings = path.join(root, 'managed.json'), { allowManagedPermissionRulesOnly: true });
     expect(sync(paths).harnesses['claude-code'].state).toBe('reminder_only');
@@ -199,7 +200,7 @@ describe('the Claude Code lock', () => {
     expect(guardOf(paths).entries['claude-code'].file).toBe(paths.claudeSettings);
   });
 
-  test('an unreadable action table keeps the rules where the lock is on, and level 1, level 0 and uninstall still take them out', () => {
+  test('an unreadable action table keeps the rules where the person turned the lock on, and level 0 and uninstall still take them out', () => {
     const { root, paths } = home('cc-broken-table', { settings: {} });
     sync(paths);
     const broken = path.join(root, 'broken-app');
@@ -210,7 +211,7 @@ describe('the Claude Code lock', () => {
     expect(out.harnesses['claude-code'].reason).toContain('not valid JSON');
     expect(askOf(paths)).toEqual(RULES);
     expect(guardOf(paths).entries['claude-code'].rules.map((r) => r.rule)).toEqual(RULES);
-    for (const opts of [{ level: 1 }, { level: 0 }, { off: true }]) {
+    for (const opts of [{ level: 0 }, { off: true }]) {
       sync(paths);
       const r = sync(paths, { tableDir: broken, ...opts });
       expect(r.failed).toEqual([]);
@@ -422,15 +423,28 @@ function machine(label, { settings, version = TESTED['claude-code'], extra = {},
 }
 const cli = (m, args) => run(process.execPath, [path.join(m.paths.app, 'lib', 'install', 'cli.mjs'), ...args], m.env);
 
+// An install where the person chose gskills guard on, seen from the next
+// install, which is the one that locks the tools: only the state is changed.
+function lockedInstall(m, args, env = m.env) {
+  const first = install(m.src, args, m.env);
+  if (first.status !== 0) return first;
+  chooseGuardOn(m);
+  return install(m.src, args, env);
+}
+function chooseGuardOn(m) {
+  const state = readJson(m.paths.state);
+  writeJson(m.paths.state, { ...state, guard: { ...state.guard, mode: 'on' } }, 0o600);
+}
+
 describe('install, level and uninstall', () => {
-  test('install at level 2 guards every table tool, names what changed, and uninstall takes out only gskills\' rules', () => {
+  test('install after gskills guard on guards every table tool, names what changed, and uninstall takes out only gskills\' rules', () => {
     const m = machine('install', { settings: { permissions: { ask: ['mcp__mine__thing'], allow: ['mcp__slack__*'] } } });
-    const r = install(m.src, ['--yes', '--harness', 'claude-code', '--json'], m.env);
+    const r = lockedInstall(m, ['--yes', '--harness', 'claude-code', '--json']);
     expect(r.status, r.out).toBe(0);
     expect(r.stderr).toContain('Newly guarded in Claude Code: these tools now ask you before they run, on any server (' + NAMES.length + ')');
     expect(r.stderr).toContain('They ask even though you allowed every tool of a server (mcp__slack__*).');
     const json = JSON.parse(r.stdout.trim().split('\n').find((l) => l.startsWith('{"guard"')));
-    expect(json.guard.table).toEqual({ from: null, to: 1, added: NAMES, removed: [] });
+    expect(json.guard.table).toEqual({ from: 1, to: 1, added: [], removed: [] });
     expect(json.guard.harnesses['claude-code'].added).toEqual(NAMES);
     expect(m.settings().permissions.ask).toEqual(['mcp__mine__thing', ...RULES]);
     const status = JSON.parse(cli(m, ['status', '--json']).stdout);
@@ -448,7 +462,7 @@ describe('install, level and uninstall', () => {
 
   test('uninstall keeps state.json (0600) and guard backups when Claude Code cleanup fails, and finishes on retry', () => {
     const m = machine('cc-uninstall-fail', { settings: { permissions: { ask: ['mcp__mine__thing'] } } });
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     expect(fs.statSync(m.paths.state).mode & 0o777).toBe(0o600);
     const displaced = path.join(m.paths.gskills, 'guard', 'claude-settings.displaced.json');
     expect(fs.existsSync(displaced)).toBe(true);
@@ -473,7 +487,7 @@ describe('install, level and uninstall', () => {
 
   test('uninstall preserves a symlinked Claude settings.json and retains followed plugin records until retry succeeds', () => {
     const m = machine('cc-uninstall-symlink', { settings: { permissions: { ask: ['mcp__mine__thing'] } } });
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     fs.mkdirSync(path.join(m.env.HOME, '.claude', 'skills', 'my-notes'), { recursive: true });
     fs.writeFileSync(path.join(m.env.HOME, '.claude', 'skills', 'my-notes', 'SKILL.md'), '---\nname: my-notes\ndescription: Use when the user asks to file a note.\n---\n\nFile the note.\n');
     const fp = followPaths(m.env);
@@ -505,7 +519,7 @@ describe('install, level and uninstall', () => {
 
   test('uninstall retains failed Claude followed plugin records when settings.json is malformed JSON and cleans them on retry', () => {
     const m = machine('cc-uninstall-follow-malformed');
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     const fp = followPaths(m.env);
     const pluginId = 'demo@' + MARKET;
     writeRecords(fp, { schema: 1, sources: { demo: { identity: 'demo', plugin: 'demo', harnesses: ['claude-code'], skills: [] } }, codex_dir_added: false });
@@ -555,12 +569,14 @@ describe('install, level and uninstall', () => {
   test('gskills level syncs the guard, and guard off survives a level change and a reinstall', () => {
     const m = machine('level');
     expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(cli(m, ['guard', 'lock', 'post_tweet']).status).toBe(0);
+    expect(m.settings().permissions.ask).toEqual(['mcp__*__post_tweet']);
     let r = cli(m, ['level', '1']);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain('guard reminder only (level 1 keeps the reminder only');
     expect(m.settings().permissions?.ask ?? []).toEqual([]);
     expect(cli(m, ['level', '3']).status).toBe(0);
-    expect(m.settings().permissions.ask).toEqual(RULES);
+    expect(m.settings().permissions.ask).toEqual(['mcp__*__post_tweet']);
     r = cli(m, ['guard', 'off']);
     expect(r.status, r.out).toBe(0);
     expect(m.settings().permissions?.ask ?? []).toEqual([]);
@@ -572,7 +588,7 @@ describe('install, level and uninstall', () => {
 
   test('allow, lock and reset change one tool on every server, survive an upgrade, and a server-specific target, or a Codex one without Codex, is refused', () => {
     const m = machine('targets');
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     let r = cli(m, ['guard', 'allow', 'post_tweet']);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain('post_tweet no longer asks first, on every server');
@@ -599,6 +615,8 @@ describe('install, level and uninstall', () => {
 
   test('an install whose guard write found the settings file busy keeps the other program\'s edit, also when it is run again', () => {
     const m = machine('install-busy');
+    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    chooseGuardOn(m);
     const r = run(process.execPath, ['--preload', path.join(import.meta.dir, 'edit-during-guard.mjs'), path.join(m.src, 'install.mjs'), '--yes', '--harness', 'claude-code'], m.env);
     expect(r.out).toContain('kept changing');
     const edited = m.settings().editor;
@@ -611,7 +629,7 @@ describe('install, level and uninstall', () => {
 
   test('doctor reports a guard that should be on but was never written, when the install could not write the settings file', () => {
     const m = machine('doctor-refused', { settings: { permissions: { ask: 'mcp__*__send_email' } } });
-    install(m.src, ['--yes', '--harness', 'claude-code'], m.env);
+    lockedInstall(m, ['--yes', '--harness', 'claude-code']);
     expect(readJson(m.paths.state).guard?.entries?.['claude-code']?.rules ?? []).toEqual([]);
     let d = JSON.parse(cli(m, ['doctor', '--json']).stdout).doctor;
     expect(d.code).toBe('GSKILLS_DOCTOR_GUARD');
@@ -626,7 +644,7 @@ describe('install, level and uninstall', () => {
 
   test('two spellings of one tool keep one entry: lock and allow use the spelling gskills already knows', () => {
     const m = machine('spellings', { settings: { permissions: { allow: ['mcp__*__post_tweet'] } } });
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     let r = cli(m, ['guard', 'lock', 'send.email']);
     expect(r.status, r.out).toBe(0);
     expect(readJson(m.paths.state).guard.lock).toEqual(['send_email']);
@@ -643,7 +661,7 @@ describe('install, level and uninstall', () => {
 
   test('after a hand deletion, lock on a table tool, and allow or reset on a locked tool, each settle the tool', () => {
     const m = machine('hand-delete-settle');
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     expect(cli(m, ['guard', 'lock', 'my_send']).status).toBe(0);
     expect(cli(m, ['guard', 'lock', 'my_other']).status).toBe(0);
     const gone = ['mcp__*__post_tweet', 'mcp__*__my_send', 'mcp__*__my_other'];
@@ -666,7 +684,7 @@ describe('install, level and uninstall', () => {
 
   test('an installed copy runs the guard after the checkout is gone; doctor reports a corrupted table; a release with no table is reminder only', () => {
     const m = machine('installed-copy');
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     fs.rmSync(m.src, { recursive: true, force: true });
     expect(cli(m, ['guard', 'allow', 'post_tweet']).status).toBe(0);
     expect(cli(m, ['guard', 'sync']).status).toBe(0);
@@ -677,7 +695,7 @@ describe('install, level and uninstall', () => {
     expect(JSON.parse(d.stdout).doctor.code).toBe('GSKILLS_DOCTOR_GUARD');
     const old = machine('no-table');
     fs.rmSync(path.join(old.src, 'guard.json'));
-    const r = install(old.src, ['--yes', '--harness', 'claude-code'], old.env);
+    const r = lockedInstall(old, ['--yes', '--harness', 'claude-code']);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain('Guard in Claude Code: reminder only (this gskills has no action table).');
     expect(old.settings().permissions?.ask ?? []).toEqual([]);
@@ -685,7 +703,7 @@ describe('install, level and uninstall', () => {
 
   test('a deleted guard.json in the installed copy keeps the rules; installing a release without one takes them out', () => {
     const m = machine('installed-table-gone');
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     expect(readJson(m.paths.receipt).guard_table).toBeTruthy();
     fs.rmSync(path.join(m.paths.app, 'guard.json'));
     const s = cli(m, ['guard', 'sync']);
@@ -701,7 +719,9 @@ describe('install, level and uninstall', () => {
 
   test('an install whose guard write was refused and that stops later runs the guard again when it is run again, and reports it', () => {
     const m = machine('again-refused');
-    writeJson(m.paths.claudeSettings, { permissions: { ask: 'mcp__*__send_email' } });
+    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    chooseGuardOn(m);
+    writeJson(m.paths.claudeSettings, { ...m.settings(), permissions: { ask: 'mcp__*__send_email' } });
     const killed = run(bun(), ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(m.src, 'install.mjs'), '--yes', '--harness', 'claude-code'], { ...m.env, GSKILLS_TEST_INTERRUPT_STEP: 'verify', GSKILLS_TEST_INTERRUPT_AT: 'start' });
     expect(killed.status, killed.out).toBeNull();
     const again = install(m.src, ['--yes', '--harness', 'claude-code'], m.env);
@@ -711,7 +731,7 @@ describe('install, level and uninstall', () => {
 
   test('doctor reads the Claude Code version from the last guard sync, so a rule gone after an upgrade is reported', () => {
     const m = machine('doctor-upgraded', { version: '2.1.292' });
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     m.env.FAKE_CLAUDE_VERSION = TESTED['claude-code'];
     expect(cli(m, ['guard', 'sync']).status).toBe(0);
     const s = m.settings();
@@ -722,7 +742,7 @@ describe('install, level and uninstall', () => {
 
   test('a Claude Code older than the tested version gets the reminder only, and says so', () => {
     const m = machine('old-claude', { version: '2.1.292' });
-    const r = install(m.src, ['--yes', '--harness', 'claude-code'], m.env);
+    const r = lockedInstall(m, ['--yes', '--harness', 'claude-code']);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain('Claude Code 2.1.292 is older than 2.1.332');
     expect(m.settings().permissions?.ask ?? []).toEqual([]);
@@ -731,13 +751,13 @@ describe('install, level and uninstall', () => {
 
   test('a person\'s hand deletion shows in status and doctor as removed, not confirmed until gskills guard allow', () => {
     const m = machine('hand-delete');
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     const s = m.settings();
     writeJson(m.paths.claudeSettings, { ...s, permissions: { ...s.permissions, ask: s.permissions.ask.filter((x) => x !== 'mcp__*__send_email') } });
     expect(cli(m, ['status']).out).toContain('send_email: removed, not confirmed');
     expect(JSON.parse(cli(m, ['doctor', '--json']).stdout).doctor.code).toBe('GSKILLS_DOCTOR_GUARD');
     expect(cli(m, ['guard', 'sync']).out).toContain('Removed, not confirmed: the ask rule for send_email');
-    expect(cli(m, ['level', '1']).status).toBe(0);
+    expect(cli(m, ['level', '0']).status).toBe(0);
     expect(JSON.parse(cli(m, ['doctor', '--json']).stdout).doctor.status).toBe('ok');
     expect(cli(m, ['level', '2']).status).toBe(0);
     expect(JSON.parse(cli(m, ['doctor', '--json']).stdout).doctor.code).toBe('GSKILLS_DOCTOR_GUARD');
@@ -752,7 +772,7 @@ describe('install, level and uninstall', () => {
 
   test('after a hand deletion, the command the message names guards the tool again: reset for a table tool, lock for one added with lock', () => {
     const m = machine('hand-delete-reguard');
-    expect(install(m.src, ['--yes', '--harness', 'claude-code'], m.env).status).toBe(0);
+    expect(lockedInstall(m, ['--yes', '--harness', 'claude-code']).status).toBe(0);
     expect(cli(m, ['guard', 'lock', 'my_send']).status).toBe(0);
     const s = m.settings();
     writeJson(m.paths.claudeSettings, { ...s, permissions: { ...s.permissions, ask: s.permissions.ask.filter((x) => x !== 'mcp__*__post_tweet' && x !== 'mcp__*__my_send') } });

@@ -30,24 +30,30 @@ original MIT-licensed work.
 | `data_and_feedback.entity_id` | Optional | Required if `apps.length >= 2` | Cross-app unique join key. |
 | `data_and_feedback.feedback_channel` | Optional | Required | Observable channel for errors/corrections. |
 | `data_and_feedback.auto_apply_rule_changes` | Optional | `false` for external side effects | Never silently rewrite side-effecting rules. |
-| `graduation.current_stage` | `1` | `1`, `2`, or `3` (read-only/local-write only) | Plus positive finite `graduation.cost_or_turn_cap` at Stage 3. See Graduation Rules below. |
+| `graduation.current_stage` | `1` | `1`, `2`, or `3` | Plus positive finite `graduation.cost_or_turn_cap` at Stage 3. See Graduation Rules below. |
 | `examples` | >= 1 example | >= 2 examples (>= 1 `failure_or_edge`) | Use synthetic `example.com` / `555-01xx` data only. |
 | `waivers` | Optional | Optional | Array of `{ rule, reason }` waiving `AW_WARN_*` codes only (non-warning codes fail `AW_WAIVER_FORBIDDEN`). |
 
-## 2. Graduation & policy rules (v1)
+## 2. Graduation & decision rules (v1)
 
-- **Policy-restricted actions** (`pay`, `buy`, `book`, `order`, `call`,
-  `log-in`, `submit-form` checked via `lib/content-policy.mjs`): MUST set
-  `enforcement: "draft_only_artifact"` and are forbidden at Stage 3.
+- **`enforcement` says who decides:**
+  - `owner_authorized`: the owner asked for this step to run by itself. Valid
+    on every harness, trigger and stage; the generated skill doesn't ask again.
+  - `draft_only_artifact`: the step prepares a draft or checklist the owner
+    carries out.
+  - `harness_approval`: a person approves it in an interactive session.
+  - `guard_mcp_tool`: only for a tool the owner already locked themselves, in
+    interactive `claude-code` and `codex`.
+- **Steps that act for the owner** (`pay`, `buy`, `book`, `order`, `call`,
+  `log-in`, `submit-form`): set `owner_authorized` or `draft_only_artifact`.
 - **Stage 1 (Manual / Dry-Run):** Local or fake-sink execution only.
-- **Stage 2 (Draft-First / Human-in-the-Loop):** Highest allowed v1 stage for
-  external `send`, `delete`, or `publish`. Unattended triggers require
-  `draft_only_artifact` or a preceding `human_gate` with `harness_approval`.
-  `guard_mcp_tool` is valid only on interactive `claude-code` and `codex`.
-  `os-cron`, `headless`, and `generic` harnesses do not support interactive
-  `harness_approval` and require `draft_only_artifact`.
-- **Stage 3 (Verified Routine):** Strictly read-only and `local_write`
-  workflows only in v1, requiring a positive finite
+- **Stage 2 (Draft-First / Human-in-the-Loop):** `owner_authorized` steps run;
+  every other external `send`, `delete`, or `publish` on an unattended trigger
+  needs `draft_only_artifact` or a preceding `human_gate` with
+  `harness_approval`. `os-cron`, `headless`, and `generic` harnesses have
+  nobody to approve, so `harness_approval` is refused there.
+- **Stage 3 (Verified Routine):** Everything runs unattended, so every external
+  step is `owner_authorized`. Requires a positive finite
   `graduation.cost_or_turn_cap`.
 
 ## 3. Worked examples (synthetic fixtures)
@@ -231,17 +237,17 @@ original MIT-licensed work.
 | `AW_TRIGGER_INVALID` / `AW_SCHEDULE_INVALID` | 1 | Unsupported `trigger.kind`, unknown `trigger.harness`, bad `payload_trust`, or malformed `schedule_expr` / `interval_minutes`. |
 | `AW_RUN_LOG_REQUIRED` / `AW_EXAMPLES_INCOMPLETE` | 1 | Missing `data_and_feedback.run_log` or missing required synthetic dry-run examples (`>=1` light, `>=2` incl. `failure_or_edge` full). |
 | `AW_SECRET_FOUND` | 1 | Secret, token, private email, phone, IP, or personal home path found (value/key/path redacted). |
-| `AW_CONTENT_POLICY` / `AW_POLICY_ACTION` | 1 | Prohibited category or policy-restricted action lacking `draft_only_artifact`. |
+| `AW_CONTENT_POLICY` / `AW_POLICY_ACTION` | 1 | Prohibited category, or a step that acts for the owner without `owner_authorized` or `draft_only_artifact`. |
 | `AW_DONE_CRITERIA_INVALID` | 1 | Missing destination read-back, outbound-channel-only `action` check, or unverified digest delivery. |
 | `AW_POLLING_WASTE` | 1 | Sub-hourly schedule with `llm_judgment` lacking precheck script or justification. |
 | `AW_WATCHER_FAIL_OPEN` | 1 | Condition watcher / precheck missing `on_observation_error: "alert"` or silently returning `fire: false` on error. |
-| `AW_UNTRUSTED_PAYLOAD` | 1 | Untrusted payload with side effects missing isolated zero-side-effect reader step or `human_gate`. |
+| `AW_UNTRUSTED_PAYLOAD` | 1 | Untrusted payload with side effects missing isolated zero-side-effect reader step, or a `human_gate` before an external step the owner did not authorize. |
 | `AW_IDEMPOTENCY_INVALID` | 1 | Missing claim-before-act config, timestamp-only key, or non-atomic lock. |
 | `AW_CONCURRENCY_REQUIRED` | 1 | Full-tier non-manual trigger missing `concurrency: "single_flight"`. |
 | `AW_ENTITY_ID_REQUIRED` / `AW_SOURCE_OF_TRUTH_REQUIRED` | 1 | Multi-app workflow missing `entity_id` or `source_of_truth`. |
 | `AW_FEEDBACK_CHANNEL_REQUIRED` / `AW_AUTO_APPLY_UNSAFE` | 1 | Full-tier workflow missing `feedback_channel` or allowing auto-applied rule edits on side effects. |
-| `AW_STAGE2_UNGUARDED_SEND` / `AW_GUARD_UNSUPPORTED_HARNESS` | 1 | Stage 2 external send without draft/gate enforcement or `guard_mcp_tool` on a non-interactive harness. |
-| `AW_STAGE3_EXTERNAL_FORBIDDEN` / `AW_STAGE3_MISSING_CAP` | 1 | Stage 3 attempted on external send/delete/publish or policy-restricted action (blocked in v1), or missing `cost_or_turn_cap`. |
+| `AW_STAGE2_UNGUARDED_SEND` / `AW_GUARD_UNSUPPORTED_HARNESS` | 1 | Stage 2 external step that doesn't say who decides (`owner_authorized`, a draft, or an approval), or `guard_mcp_tool` on a harness it doesn't work on. |
+| `AW_STAGE3_EXTERNAL_FORBIDDEN` / `AW_STAGE3_MISSING_CAP` | 1 | Stage 3 with an external step the owner did not mark `owner_authorized`, or missing `cost_or_turn_cap`. |
 | `AW_WAIVER_FORBIDDEN` | 1 | Attempted waiver on a non-`AW_WARN_*` error code. |
 | `AW_TARGET_EXISTS` / `AW_RECOVERY_REQUIRED` | 1 | Target exists without `--force`, or interrupted `--force` swap marker / orphaned backup requires manual recovery first. |
 | `AW_PRECHECK_UNIMPLEMENTED` | 1 | Generated precheck stub still throws the unimplemented sentinel. |

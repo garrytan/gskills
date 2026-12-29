@@ -185,7 +185,7 @@ describe('PR 1 foundation: hooks/render.mjs & hooks/gskills-hook.mjs (T2, Guardr
       expect(r.status).toBe(0);
       const parsed = JSON.parse(r.stdout.trim());
       expect(parsed.hookSpecificOutput?.hookEventName).toBe(evName);
-      expect(parsed.hookSpecificOutput?.additionalContext).toContain('Ask the user before you send, spend, delete or publish anything.');
+      expect(parsed.hookSpecificOutput?.additionalContext).toContain('Ask the user before an action that cannot be undone (sending, spending, deleting, publishing), unless they asked for it or set up the job that does it.');
       expect(parsed.hookSpecificOutput?.additionalContext).not.toContain('qr-code');
     }
   });

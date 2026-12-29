@@ -115,7 +115,7 @@ function alreadyNotifiedIntro(prior) {
 export function renderPinned(state, harness, levels, opts = null) {
   if (!state?.level) return '';
   const pins = present(state, state.pins?.[harness], opts?.disabledSet ?? null, opts);
-  const rule = 'gskills level ' + state.level + ': ' + (levels?.rule ?? 'Ask the user before you send, spend, delete or publish anything.');
+  const rule = 'gskills level ' + state.level + ': ' + (levels?.rule ?? 'Ask the user before an action that cannot be undone (sending, spending, deleting, publishing), unless they asked for it or set up the job that does it.');
   const ruleOnly = state.level >= 2 ? ['<pinned_skills>', rule, '</pinned_skills>'].join('\n') : '';
   if (!pins.length) return ruleOnly;
   const pathRouted = isPathRouted(state, harness);
@@ -141,7 +141,7 @@ export function renderSessionStart(state, harness, levels, opts = null) {
     : 'At the start of this session, run these skills and give the user one short brief alongside your first answer:';
   return [
     '<session_start_brief>',
-    'gskills level ' + state.level + (name ? ' (' + name + ')' : '') + '. ' + (levels?.rule ?? 'Ask the user before you send, spend, delete or publish anything.'),
+    'gskills level ' + state.level + (name ? ' (' + name + ')' : '') + '. ' + (levels?.rule ?? 'Ask the user before an action that cannot be undone (sending, spending, deleting, publishing), unless they asked for it or set up the job that does it.'),
     intro,
     ...skills.map((s) => skillLine(s, lineOpts)),
     loadLine(harness, { pathRouted }) + ' ' + (skills.some((s) => Boolean(s.path || (pathRouted && state.skills_dir && s.name))) ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE),

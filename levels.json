@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "default": 2,
-  "rule": "Ask the user before you send, spend, delete or publish anything.",
+  "rule": "Ask the user before an action that cannot be undone (sending, spending, deleting, publishing), unless they asked for it or set up the job that does it.",
   "classes": {
     "always-on": {
       "min_level": 1,
@@ -46,7 +46,7 @@
     },
     "3": {
       "name": "chief of staff",
-      "summary": "Adds a check of your task list, a triage of who is waiting in your inbox and, with the comms set, a Slack digest, at the start of each session. It still asks before it sends, deletes or changes anything.",
+      "summary": "Adds a check of your task list, a triage of who is waiting in your inbox and, with the comms set, a Slack digest, at the start of each session. None of these skills sends, deletes or changes anything on its own.",
       "pin_classes": [
         "always-on"
       ],

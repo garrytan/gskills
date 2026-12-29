@@ -913,7 +913,7 @@ async function main() {
   if (resolverKillSwitch && isPromptEvent) {
     let rule = null;
     try { rule = JSON.parse(fs.readFileSync(new URL('../levels.json', import.meta.url), 'utf8')); } catch {}
-    const text = [renderPinned({ ...state, pins: {} }, harness, rule), unattendedNote(home, state, harness, readStdin() ?? {}, (sub) => syncHomeCommand(home, sub))].filter(Boolean).join('\n');
+    const text = [renderPinned({ ...state, pins: {} }, harness, rule), unattendedNote(home, state, harness, readStdin() ?? {})].filter(Boolean).join('\n');
     if (text) writeStdoutSync(JSON.stringify({ hookSpecificOutput: { hookEventName: harness === 'gemini' ? 'BeforeAgent' : 'UserPromptSubmit', additionalContext: text } }) + '\n');
     else if (harness === 'gemini') writeStdoutSync('{}\n');
     return;
@@ -933,7 +933,7 @@ async function main() {
   let refused = null;
 
   if (isPromptEvent) {
-    text = [renderPinned(state, harness, levels), unattendedNote(home, state, harness, input, (sub) => syncHomeCommand(home, sub))].filter(Boolean).join('\n');
+    text = [renderPinned(state, harness, levels), unattendedNote(home, state, harness, input)].filter(Boolean).join('\n');
   } else {
     notified = await import('./notified.mjs').catch(() => null);
     const quietWindowMs = notified ? notified.parseQuietWindowMs(process.env.GSKILLS_NOTIFIED_QUIET_MS) : 0;
