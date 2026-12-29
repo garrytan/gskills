@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/product-naming. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"What should we call this app? It turns voice notes into shopping lists.","expected_skill":"product-naming"}
+{"intent":"Help me name this product, and make sure nobody else is using the name.","expected_skill":"product-naming"}
+{"intent":"Give me more name ideas for the project, a bit less serious this time.","expected_skill":"product-naming"}
+{"intent":"Is this product name taken: Lanternfish, for a sleep tracker?","expected_skill":"product-naming"}
+{"intent":"Check if this name is free on the App Store and GitHub.","expected_skill":"product-naming"}
+{"intent":"Rename this variable to something clearer.","expected_skill":null}
+{"intent":"What should we name the baby?","expected_skill":null}
+{"intent":"File a trademark application for our logo.","expected_skill":null}

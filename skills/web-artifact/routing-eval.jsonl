@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/web-artifact. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"Build a calculator I can play with for how long our savings last at different spending levels.","expected_skill":"web-artifact"}
+{"intent":"Make an interactive page for this pricing table so I can drag the seat count and see the total.","expected_skill":"web-artifact"}
+{"intent":"Can you make a planner page with sliders for rent, food and travel?","expected_skill":"web-artifact"}
+{"intent":"Make a what-if page: what happens to our runway if hiring slips by two months?","expected_skill":"web-artifact"}
+{"intent":"Build a one-page dashboard from these numbers that I can filter by region.","expected_skill":"web-artifact"}
+{"intent":"Turn this Markdown report into a web page I can print.","expected_skill":null}
+{"intent":"What's 15% of $84?","expected_skill":null}
+{"intent":"Build a web app with sign-in where my team can save projects.","expected_skill":null}

@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/choice-page. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"Give me choices I can tap instead of asking me one thing at a time.","expected_skill":"choice-page"}
+{"intent":"Ask me all the open questions on one page so I can answer them at once.","expected_skill":"choice-page"}
+{"intent":"Put these decisions on one page for me with what you'd recommend for each.","expected_skill":"choice-page"}
+{"intent":"Make a page where I can tap my choices for the kitchen: tile, taps and lights.","expected_skill":"choice-page"}
+{"intent":"Make a tap page for these decisions and read my answers back when I paste them.","expected_skill":"choice-page"}
+{"intent":"Which of these two titles do you like better?","expected_skill":null}
+{"intent":"Make a survey I can send to 500 customers.","expected_skill":null}
+{"intent":"Score these vendors on price and support and rank them.","expected_skill":null}

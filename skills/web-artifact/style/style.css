@@ -1,0 +1,30 @@
+/* House style: Swiss grid, black on warm paper, red accents, bold flat illustrations. Rules in look.md. */
+:root{--paper:#fbfaf5;--ink:#181917;--red:#e33b1b;--redtext:#b12b16;--mut:#52534f;--rule:#8c8b85;--hair:#dddbd2;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:500 16px/1.45 Inter,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;font-variant-numeric:lining-nums}
+main{max-width:1180px;margin:auto;padding:0 20px 64px}p,h1,h2,figure{margin:0}a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px}
+.mast{display:flex;gap:14px;justify-content:space-between;align-items:center;padding:16px 0 10px;border-bottom:1.5px solid var(--ink);font-size:13px}
+.mast span{text-align:right}.mast b{white-space:nowrap;font:800 17px/1 "Inter Display",Inter,sans-serif;letter-spacing:-.02em}.mast b:before{content:"";display:inline-block;width:8px;height:14px;background:var(--red);margin-right:7px;vertical-align:-1px}
+h1{font:800 clamp(44px,13vw,84px)/.94 "Inter Display",Inter,sans-serif;letter-spacing:-.045em;text-wrap:balance;margin:22px 0 16px}
+h2{font:800 24px/1.1 "Inter Display",Inter,sans-serif;letter-spacing:-.025em;margin:0 0 10px}
+.lede{font-size:17px;line-height:1.4;max-width:34em}.mut{color:var(--mut);font-size:14px}
+.plate{margin:20px -20px 0}.plate svg{display:block;width:100%;height:auto}
+.answer{position:sticky;top:0;z-index:5;margin:-1px -20px 0;padding:14px 20px;background:var(--ink);color:var(--paper)}
+.answer .say{font:800 22px/1.15 "Inter Display",Inter,sans-serif;letter-spacing:-.02em}.answer.bad{background:var(--redtext)}
+.sec{border-top:1.5px solid var(--ink);padding-top:12px;margin-top:32px}
+.s{padding:12px 0 4px;border-top:1px solid var(--hair)}.s:first-child{border-top:0}.s .hd{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.s label{font-weight:700}
+.s output{font:800 20px/1.1 "Inter Display",Inter,sans-serif;letter-spacing:-.02em;color:var(--redtext);white-space:nowrap;font-variant-numeric:tabular-nums}.s small{display:block;color:var(--mut);font-size:13px}
+/* Set --p (0 to 100%) from the script so the used part of the track is filled. */
+input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:44px;margin:0;background:none;touch-action:pan-y;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;background:linear-gradient(90deg,var(--ink) var(--p,0%),var(--rule) var(--p,0%))}
+input[type=range]::-moz-range-track{height:4px;background:linear-gradient(90deg,var(--ink) var(--p,0%),var(--rule) var(--p,0%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;margin-top:-11px;background:var(--red);border:0;border-radius:0}
+input[type=range]::-moz-range-thumb{width:26px;height:26px;background:var(--red);border:0;border-radius:0}
+button{font:700 15px/1.2 Inter,sans-serif;border:1.5px solid var(--ink);border-radius:0;background:var(--paper);color:var(--ink);padding:11px 14px;min-height:44px;cursor:pointer;-webkit-tap-highlight-color:transparent}button.pri{background:var(--ink);color:var(--paper)}button:active{background:var(--redtext);border-color:var(--redtext);color:var(--paper)}
+:focus-visible{outline:3px solid var(--redtext);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+summary{font:800 20px/1.2 "Inter Display",Inter,sans-serif;letter-spacing:-.02em;min-height:44px;padding:10px 0;cursor:pointer}summary::marker{color:var(--red)}
+.chart{display:block;width:100%;height:auto;touch-action:pan-y}.chart text{font:500 13px Inter,sans-serif;fill:var(--mut);font-variant-numeric:tabular-nums}
+.lg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mut);margin-top:8px}.lg i{display:inline-block;width:11px;height:11px;margin-right:6px}
+table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}th,td{padding:9px 6px;text-align:right;border-bottom:1px solid var(--hair)}th{font-size:13px;color:var(--mut)}/* Long tables scroll in their own box, so the headings stay clear of the answer bar. */.tw{overflow:auto;max-height:70vh}.tw th{position:sticky;top:0;background:var(--paper)}th:first-child,td:first-child{text-align:left}
+@media(min-width:900px){main{padding:0 32px 80px}.hero{display:grid;grid-template-columns:5fr 7fr;gap:32px;align-items:end}.hero h1{margin-top:36px}.hero>div{padding-bottom:20px}.plate{margin:20px 0 0}.answer{margin:-1px 0 0;padding:16px 20px}.cols{display:grid;grid-template-columns:5fr 7fr;gap:32px;align-items:start}.cols>*{min-width:0}}

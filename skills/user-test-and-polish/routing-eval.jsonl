@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/user-test-and-polish. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"User test this app the way someone who has never seen it would, and fix what trips them up.","expected_skill":"user-test-and-polish"}
+{"intent":"Sand down the rough edges of our booking site before Friday.","expected_skill":"user-test-and-polish"}
+{"intent":"Test it on every screen size, from a small phone to a big monitor, and fix what breaks.","expected_skill":"user-test-and-polish"}
+{"intent":"Polish this app until it's great, starting with the first five minutes.","expected_skill":"user-test-and-polish"}
+{"intent":"Do black-box QA on this site and show me before and after pictures.","expected_skill":"user-test-and-polish"}
+{"intent":"Write unit tests for the date parser.","expected_skill":null}
+{"intent":"Score this screenshot from 1 to 10.","expected_skill":null}
+{"intent":"Recruit five customers for interviews next week.","expected_skill":null}

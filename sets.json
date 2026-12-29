@@ -307,6 +307,18 @@
       "skills": [
         "mega-skillify"
       ]
+    },
+    "extras": {
+      "description": "Opt-in skills for one-off jobs: an interactive web page such as a calculator or planner, several decisions on one page you tap through, walking an app the way its users do, naming a product, cutting a document to a page limit, and a travel skill that learns what you like.",
+      "opt_in_only": true,
+      "skills": [
+        "build-travel-taste-skill",
+        "choice-page",
+        "page-limit-trim",
+        "product-naming",
+        "user-test-and-polish",
+        "web-artifact"
+      ]
     }
   }
 }

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Savings planner (example)</title>
+<style data-house></style>
+</head><body><main>
+<header class="mast"><b>Savings planner</b><span>Example, made-up numbers</span></header>
+<div class="hero"><div><h1>How long will it last?</h1><p class="lede">Drag a slider to see how many years the savings cover.</p></div>
+<figure class="plate"><svg id="art" viewBox="0 0 360 190" aria-hidden="true"></svg></figure></div>
+<section class="answer" id="panel" aria-live="polite"><div class="say" id="answer"></div></section>
+<div class="cols">
+<section class="sec"><h2>Your plan</h2><div id="sliders"></div><div class="row"><button id="reset">Start over</button></div></section>
+<section class="sec"><h2>What's left each year</h2><svg id="chart" class="chart" role="img" viewBox="0 0 360 240"></svg></section>
+</div>
+<section class="sec"><details><summary>What this assumes</summary><p class="mut">Growth is the same every year, after inflation. Spending comes out at the end of each year. Taxes are not included. This is a rough guide, not advice.</p></details></section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), YEARS = 30;
+const BASE = { start: 500, spend: 25, growth: 4 };
+const FIELDS = [["start", "Saved today", 100, 2000, 50, v => "$" + v + "K"], ["spend", "Spend per year", 5, 150, 5, v => "$" + v + "K"], ["growth", "Growth per year", 0, 8, 0.5, v => v + "%"]];
+let state = { ...BASE };
+// Labels here are our own words. Text from anyone else goes in with textContent.
+for (const [k, label, lo, hi, step] of FIELDS) {
+  const d = document.createElement("div"); d.className = "s";
+  d.innerHTML = '<div class="hd"><label for="' + k + '">' + label + '</label><output for="' + k + '" id="o_' + k + '"></output></div><input type="range" id="' + k + '" min="' + lo + '" max="' + hi + '" step="' + step + '">';
+  $("sliders").append(d);
+  $(k).addEventListener("input", e => { state[k] = +e.target.value; draw(); });
+}
+$("reset").addEventListener("click", () => { state = { ...BASE }; draw(); });
+// The illustration: each step is the money left at that point. The figure stands on the last step that still has money.
+function steps(left, out) {
+  const n = 9, hi = Math.max(...left, 1e-9), bg = out ? "#181917" : "#e33b1b", ground = out ? "#e33b1b" : "#181917", pick = [];
+  const gone = left.findIndex(v => v <= 0), end = gone < 0 ? left.length - 1 : Math.max(0, gone - 1);
+  // An early run-out still gets a few steps, so the picture reads as a fall.
+  const at = gone < 0 ? n - 1 : Math.min(n - 3, Math.max(3, Math.round(end * (n - 1) / (left.length - 1))));
+  for (let i = 0; i <= at; i++) pick.push(Math.max(10, left[Math.round(i * end / at)] / hi * 100));
+  const x = at * 40 + 20, y = 190 - pick[at];
+  return '<rect width="360" height="190" fill="' + bg + '"/><circle cx="' + x + '" cy="' + (y - 22) + '" r="48" fill="#fbfaf5"/>' +
+    '<path fill="' + ground + '" d="M0 191' + pick.slice(0, at + 1).map((h, i) => 'V' + (190 - h) + 'H' + (i + 1) * 40).join("") + 'V191Z"/>' +
+    '<g transform="translate(' + (out ? x + 13 : x) + ' ' + y + ')' + (out ? ' rotate(20)' : "") + '" fill="none" stroke="#181917" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><circle cx="0" cy="-38" r="6" fill="#181917" stroke="none"/><path d="M0-27V-16L-6-3M0-16L7-3"/><path d="' + (out ? "M-12-37L0-25L12-37" : "M-10-17L0-25L10-18") + '" stroke-width="4.5"/></g>';
+}
+function draw() {
+  for (const [k, , lo, hi, , show] of FIELDS) { $(k).value = state[k]; $(k).style.setProperty("--p", (state[k] - lo) / (hi - lo) * 100 + "%"); $("o_" + k).textContent = show(state[k]); $(k).setAttribute("aria-valuetext", show(state[k])); }
+  const left = [state.start]; let out = null;
+  for (let y = 1; y <= YEARS; y++) { const v = left[y - 1] * (1 + state.growth / 100) - state.spend; if (v <= 0) { out = y; left.push(0); break; } left.push(v); }
+  const hi = Math.max(...left), x = i => 62 + i * 270 / YEARS, y = v => 15 + (hi - v) * 185 / hi, money = v => !Math.round(v) ? "$0" : v >= 1000 ? "$" + (v / 1000).toFixed(1) + "M" : "$" + Math.round(v) + "K";
+  $("panel").className = out ? "answer bad" : "answer";
+  $("answer").textContent = out ? "The money runs out in year " + out + "." : "Lasts " + YEARS + " years, with " + money(left[YEARS]) + " left over.";
+  $("art").innerHTML = steps([...left, ...Array(YEARS + 1 - left.length).fill(0)], out);
+  $("chart").setAttribute("aria-label", "Money left. " + [0, 10, 20, 30].map(i => (i ? "Year " + i : "Now") + ": " + money(left[i] || 0)).join(". ") + ".");
+  $("chart").innerHTML = [0, hi / 2, hi].map(v => '<line x1="62" x2="332" y1="' + y(v) + '" y2="' + y(v) + '" stroke="' + (v ? "#dddbd2" : "#181917") + '"/><text x="54" y="' + (y(v) + 4) + '" text-anchor="end">' + money(v) + '</text>').join("") +
+    [0, 10, 20, 30].map(i => '<text x="' + x(i) + '" y="225" text-anchor="middle">' + (i ? "Year " + i : "Now") + '</text>').join("") +
+    '<polyline fill="none" stroke="' + (out ? "#e33b1b" : "#181917") + '" stroke-width="5" points="' + left.map((v, i) => x(i) + "," + y(v)).join(" ") + '"/>';
+}
+draw();
+</script></body></html>

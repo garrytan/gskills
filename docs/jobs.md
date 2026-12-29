@@ -30,6 +30,12 @@ Pick the job you want done. Each one says whether it works standalone (without G
 - [See what your agents' scheduled jobs cost](#see-what-your-agents-scheduled-jobs-cost) — standalone
 - [See what fills your agent's context](#see-what-fills-your-agents-context) — standalone
 - [Check what your agent really finished](#check-what-your-agent-really-finished) — standalone
+- [Get an interactive page instead of a wall of text](#get-an-interactive-page-instead-of-a-wall-of-text) — standalone (opt-in)
+- [Answer several decisions on one page](#answer-several-decisions-on-one-page) — standalone (opt-in)
+- [Have your app walked through the way its users do](#have-your-app-walked-through-the-way-its-users-do) — standalone (opt-in)
+- [Find a name for a product](#find-a-name-for-a-product) — standalone (opt-in)
+- [Get a document under its page limit](#get-a-document-under-its-page-limit) — standalone (opt-in)
+- [Build a travel skill that knows your taste](#build-a-travel-skill-that-knows-your-taste) — standalone (opt-in)
 
 ## Before your first save
 
@@ -503,4 +509,112 @@ Say something like: "Did my agent really finish what it said it finished?"
 
 ```bash
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
+```
+
+### Get an interactive page instead of a wall of text
+
+Say something like: "Make me an interactive planner for our kitchen budget that I can use on my phone."
+
+- **Skill:** [web-artifact](../skills/web-artifact/SKILL.md), in the extras set. Build an interactive calculator, planner or what-if tool as one self-contained HTML page that loads nothing from other sites, tried in a real browser on small and large screens...
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **It needs:** What the page should help you decide or do, and the numbers or text for it. Needs Node.js; checking it in a browser needs Chrome or Chromium.
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use web-artifact".
+- **Already installed:** upgrade, then run `gskills add extras`.
+
+```bash
+# Opt-in standalone install (default + extras standalone skills):
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set extras
+# Or add to an existing install:
+gskills add extras
+```
+
+### Answer several decisions on one page
+
+Say something like: "Put these seven decisions on one page where I can pick an answer for each."
+
+- **Skill:** [choice-page](../skills/choice-page/SKILL.md), in the extras set. Put several real decisions, or one with trade-offs worth seeing side by side, on a single phone-friendly page the user taps through, then turn their pasted answers into work with...
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **It needs:** The decisions, the options for each and what you recommend. Needs Node.js; checking the page needs Chrome or Chromium.
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use choice-page".
+- **Already installed:** upgrade, then run `gskills add extras`.
+
+```bash
+# Opt-in standalone install (default + extras standalone skills):
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set extras
+# Or add to an existing install:
+gskills add extras
+```
+
+### Have your app walked through the way its users do
+
+Say something like: "Walk through my app at http://localhost:3000 as a first-time user and fix what is confusing."
+
+- **Skill:** [user-test-and-polish](../skills/user-test-and-polish/SKILL.md), in the extras set. Use a finished app or site the way strangers would, on twelve screen shapes from small phone to large monitor, then sort out what stops, trips or cheapens it and test again until...
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **It needs:** A running app or web page and, for a sign-in, a test account. Needs Node.js and Chrome or Chromium; a phone app needs its own simulator.
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use user-test-and-polish".
+- **Already installed:** upgrade, then run `gskills add extras`.
+
+```bash
+# Opt-in standalone install (default + extras standalone skills):
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set extras
+# Or add to an existing install:
+gskills add extras
+```
+
+### Find a name for a product
+
+Say something like: "Help me name my new note-taking app."
+
+- **Skill:** [product-naming](../skills/product-naming/SKILL.md), in the extras set. Suggest names for an app, product or open source project, and check each one against the app stores, the web and public repositories, with trademark listings for the finalists,...
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **It needs:** What the product does, who it is for and names you already like or hate. It needs web search to see who already uses a name; it does not replace a trademark lawyer.
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use product-naming".
+- **Already installed:** upgrade, then run `gskills add extras`.
+
+```bash
+# Opt-in standalone install (default + extras standalone skills):
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set extras
+# Or add to an existing install:
+gskills add extras
+```
+
+### Get a document under its page limit
+
+Say something like: "Cut this proposal to two pages without losing a commitment."
+
+- **Skill:** [page-limit-trim](../skills/page-limit-trim/SKILL.md), in the extras set. Make a document fit a page limit with the fewest cuts: repeats go first, real content last, the pages are counted after every change, and the user gets a list of exactly what was...
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **It needs:** The document in a form that can be edited, and the page limit. It keeps your original.
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use page-limit-trim".
+- **Already installed:** upgrade, then run `gskills add extras`.
+
+```bash
+# Opt-in standalone install (default + extras standalone skills):
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set extras
+# Or add to an existing install:
+gskills add extras
+```
+
+### Build a travel skill that knows your taste
+
+Say something like: "Make me a travel skill that knows what kinds of places I like."
+
+- **Skill:** [build-travel-taste-skill](../skills/build-travel-taste-skill/SKILL.md), in the extras set. Build a small private skill that knows what particular people enjoy away from home, as a couple, family, group or solo traveler, so planning starts from what they like and...
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 117-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **It needs:** Places you loved and places you did not, with a reason for each if you have one. It stays on your machine.
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use build-travel-taste-skill".
+- **Already installed:** upgrade, then run `gskills add extras`.
+
+```bash
+# Opt-in standalone install (default + extras standalone skills):
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set extras
+# Or add to an existing install:
+gskills add extras
 ```

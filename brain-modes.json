@@ -448,6 +448,9 @@
     "browser-use": {
       "brain_mode": "none"
     },
+    "build-travel-taste-skill": {
+      "brain_mode": "none"
+    },
     "bulk-ingestion": {
       "brain_mode": "required",
       "brain_ops": [
@@ -493,6 +496,9 @@
         "expected_after": "gbrain-pr-1a",
         "reason": null
       }
+    },
+    "choice-page": {
+      "brain_mode": "none"
     },
     "citation-gate": {
       "brain_mode": "none"
@@ -1284,6 +1290,9 @@
     "page-layout": {
       "brain_mode": "none"
     },
+    "page-limit-trim": {
+      "brain_mode": "none"
+    },
     "parametric-cad-prototype": {
       "brain_mode": "none"
     },
@@ -1415,6 +1424,9 @@
       "brain_mode": "none"
     },
     "product-brief": {
+      "brain_mode": "none"
+    },
+    "product-naming": {
       "brain_mode": "none"
     },
     "progressive-batch": {
@@ -1728,6 +1740,9 @@
     "upstream-skill-sync": {
       "brain_mode": "none"
     },
+    "user-test-and-polish": {
+      "brain_mode": "none"
+    },
     "verify-release": {
       "brain_mode": "none"
     },
@@ -1784,6 +1799,9 @@
         "expected_after": null,
         "reason": null
       }
+    },
+    "web-artifact": {
+      "brain_mode": "none"
     },
     "web-screenshot": {
       "brain_mode": "none"
