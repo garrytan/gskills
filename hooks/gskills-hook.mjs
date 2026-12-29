@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { refusedNotice, unattendedNote } from './refused.mjs';
 import { renderPinned, renderSessionStart, sessionStartSkills } from './render.mjs';
 
 // On Windows, look for helper programs on PATH only, as on Linux, and take the
@@ -912,7 +913,7 @@ async function main() {
   if (resolverKillSwitch && isPromptEvent) {
     let rule = null;
     try { rule = JSON.parse(fs.readFileSync(new URL('../levels.json', import.meta.url), 'utf8')); } catch {}
-    const text = renderPinned({ ...state, pins: {} }, harness, rule);
+    const text = [renderPinned({ ...state, pins: {} }, harness, rule), unattendedNote(home, state, harness, readStdin() ?? {}, (sub) => syncHomeCommand(home, sub))].filter(Boolean).join('\n');
     if (text) writeStdoutSync(JSON.stringify({ hookSpecificOutput: { hookEventName: harness === 'gemini' ? 'BeforeAgent' : 'UserPromptSubmit', additionalContext: text } }) + '\n');
     else if (harness === 'gemini') writeStdoutSync('{}\n');
     return;
@@ -929,9 +930,10 @@ async function main() {
   let takenFollowNotices = [];
   let emittedFollow = false;
   let update = null;
+  let refused = null;
 
   if (isPromptEvent) {
-    text = renderPinned(state, harness, levels);
+    text = [renderPinned(state, harness, levels), unattendedNote(home, state, harness, input, (sub) => syncHomeCommand(home, sub))].filter(Boolean).join('\n');
   } else {
     notified = await import('./notified.mjs').catch(() => null);
     const quietWindowMs = notified ? notified.parseQuietWindowMs(process.env.GSKILLS_NOTIFIED_QUIET_MS) : 0;
@@ -1033,7 +1035,8 @@ async function main() {
     }
 
     update = await updateLook(home);
-    text = [brief, mine, follow, syncMsg, update?.text].filter(Boolean).join('\n');
+    refused = refusedNotice(home, state, harness, input, (sub) => syncHomeCommand(home, sub));
+    text = [brief, refused?.text, mine, follow, syncMsg, update?.text].filter(Boolean).join('\n');
     if (heldMsg) text = [text, heldMsg].filter(Boolean).join('\n\n');
     if (toRecord.length || pendingClearKinds.length) {
       pendingRecords = toRecord;
@@ -1061,6 +1064,7 @@ async function main() {
     : 'SessionStart';
   const delivered = writeStdoutSync(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: text } }) + '\n');
   if (delivered) update?.delivered();
+  else refused?.undo();
   if (delivered && notified && (pendingRecords?.length || pendingClearKinds.length)) {
     try { notified.recordNotifications(home, pendingRecords ?? [], { nowMs: recordedAtMs, clearKinds: pendingClearKinds, requireStateFile: true, requireHarness: harness }); } catch {}
   } else if (!delivered && emittedFollow && takenFollowNotices.length) {
