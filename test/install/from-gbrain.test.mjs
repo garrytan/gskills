@@ -294,7 +294,7 @@ describe('somebody who had gskills before', () => {
   test('is left alone after an uninstall that followed a stopped install', async () => {
     const p = person('fg-stopped-uninstalled');
     expect((await p.call(NEW, { ...p.env, FAKE_GBRAIN_FAIL: 'setup' })).code).toBe(1);
-    const gone = run(process.execPath, [path.join(p.src, 'lib/install/cli.mjs'), 'uninstall', '--yes'], p.env);
+    const gone = run(process.execPath, [path.join(p.src, 'lib/install/cli.mjs'), 'uninstall', '--force', '--yes'], p.env);
     expect(gone.status, gone.out).toBe(0);
     expect(fs.existsSync(fromGbrainFile(p.paths))).toBe(false);
     expect((await p.call()).doc.reason).toBe('earlier_gskills');

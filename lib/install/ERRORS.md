@@ -391,7 +391,7 @@ You edited the same skill in `~/.gskills/skills/<skill>` and in a plugin host's 
 
 ## gskills_from_gbrain_stopped
 
-GBrain started the install that comes with it, and the install ran into its time limit or was told to stop. Everything it had started was stopped too. GBrain is not affected, and usage counts are off. **Fix:** start the same install again; it finishes what the first one began. To take away what is there, run the uninstaller.
+GBrain started the install that comes with it, and the install ran into its time limit or was told to stop. Everything it had started was stopped too. GBrain is not affected, and usage counts are off. **Fix:** start the same install again; it finishes what the first one began. To take away what is there instead, run `gskills uninstall --force`.
 
 ## gskills_not_installed
 
