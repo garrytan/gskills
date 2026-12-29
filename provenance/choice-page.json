@@ -1,0 +1,11 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human",
+  "updated_at": "2026-12-28",
+  "do_not_use_when": [
+    "There is one simple or urgent question that fits in chat",
+    "Many people need to send in answers",
+    "Options need scoring against weighted criteria"
+  ]
+}

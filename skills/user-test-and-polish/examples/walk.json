@@ -1,0 +1,12 @@
+{
+  "start": "http://127.0.0.1:4173/",
+  "never": ["app.example.com"],
+  "allowOrigins": [],
+  "ready": "main",
+  "tap": ["#welcome .next", ".notice .close"],
+  "screens": { "home": "/", "item": "/items/3", "settings": "#settings" },
+  "scroll": "#side-pane",
+  "wait": 1000,
+  "geo": [37.79, -122.4],
+  "ignore": ["favicon"]
+}

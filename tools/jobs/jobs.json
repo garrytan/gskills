@@ -195,6 +195,48 @@
       "say": "Did my agent really finish what it said it finished?",
       "skill": "outcome-audit",
       "needs": "Node.js 22.13+ and the logs Claude Code, Codex or OpenClaw already keep, or a report you name. For GitHub, the GitHub CLI signed in (gh auth login), or public repositories without it. It only looks, and sends nothing else."
+    },
+    {
+      "title": "Get an interactive page instead of a wall of text",
+      "mode": "standalone",
+      "say": "Make me an interactive planner for our kitchen budget that I can use on my phone.",
+      "skill": "web-artifact",
+      "needs": "What the page should help you decide or do, and the numbers or text for it. Needs Node.js; checking it in a browser needs Chrome or Chromium."
+    },
+    {
+      "title": "Answer several decisions on one page",
+      "mode": "standalone",
+      "say": "Put these seven decisions on one page where I can pick an answer for each.",
+      "skill": "choice-page",
+      "needs": "The decisions, the options for each and what you recommend. Needs Node.js; checking the page needs Chrome or Chromium."
+    },
+    {
+      "title": "Have your app walked through the way its users do",
+      "mode": "standalone",
+      "say": "Walk through my app at http://localhost:3000 as a first-time user and fix what is confusing.",
+      "skill": "user-test-and-polish",
+      "needs": "A running app or web page and, for a sign-in, a test account. Needs Node.js and Chrome or Chromium; a phone app needs its own simulator."
+    },
+    {
+      "title": "Find a name for a product",
+      "mode": "standalone",
+      "say": "Help me name my new note-taking app.",
+      "skill": "product-naming",
+      "needs": "What the product does, who it is for and names you already like or hate. It needs web search to see who already uses a name; it does not replace a trademark lawyer."
+    },
+    {
+      "title": "Get a document under its page limit",
+      "mode": "standalone",
+      "say": "Cut this proposal to two pages without losing a commitment.",
+      "skill": "page-limit-trim",
+      "needs": "The document in a form that can be edited, and the page limit. It keeps your original."
+    },
+    {
+      "title": "Build a travel skill that knows your taste",
+      "mode": "standalone",
+      "say": "Make me a travel skill that knows what kinds of places I like.",
+      "skill": "build-travel-taste-skill",
+      "needs": "Places you loved and places you did not, with a reason for each if you have one. It stays on your machine."
     }
   ]
 }
