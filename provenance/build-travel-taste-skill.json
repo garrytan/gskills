@@ -1,0 +1,10 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human",
+  "updated_at": "2026-12-28",
+  "do_not_use_when": [
+    "The user wants one trip planned and no lasting profile",
+    "The people it describes haven't agreed and the sources aren't theirs to use"
+  ]
+}

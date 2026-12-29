@@ -1,0 +1,50 @@
+{
+  "slug": "offsite-choices-may",
+  "title": "Team offsite: your choices",
+  "intro": "The venue is held until Friday. These two choices decide the rest of the plan.",
+  "already": [
+    "Everyone gets their own room, as you asked last time."
+  ],
+  "questions": [
+    {
+      "ask": "Which day should people arrive?",
+      "why": "Both work for the venue, but the first session starts at 9 a.m. on Tuesday.",
+      "options": [
+        {
+          "label": "Monday evening",
+          "what": "I book one more night and a group dinner.",
+          "tradeoff": "About $2,400 more for 12 people."
+        },
+        {
+          "label": "Tuesday morning",
+          "what": "I book early trains and move the first session to 10:30.",
+          "tradeoff": "No extra night, but three people leave home before 6 a.m."
+        }
+      ],
+      "recommend": "A",
+      "because": "Everyone starts rested, and the dinner is the only unplanned time together."
+    },
+    {
+      "ask": "Which of these should I book now?",
+      "why": "Each one can sell out, and I don't know which you still want.",
+      "multi": true,
+      "options": [
+        {
+          "label": "Cooking class",
+          "what": "One table for 12.",
+          "tradeoff": "$900, no refunds."
+        },
+        {
+          "label": "Guided hike",
+          "what": "A morning walk with a guide.",
+          "tradeoff": "$300, refundable until May 1."
+        },
+        {
+          "label": "None of these"
+        }
+      ],
+      "recommend": "B",
+      "because": "You can still back out of the hike."
+    }
+  ]
+}

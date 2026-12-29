@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shopping list</title>
+<style>
+  body { margin: 0 auto; max-width: 34rem; padding: 24px 20px; font: 17px/1.5 system-ui, sans-serif; color: #1d1d1f; background: #fff; }
+  h1 { margin: 0 0 16px; font-size: 30px; line-height: 1.2; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; }
+  form > label { flex: 1 0 100%; }
+  input[type=text], button { min-height: 48px; border-radius: 10px; font: inherit; box-sizing: border-box; }
+  input[type=text] { flex: 1; min-width: 0; padding: 0 12px; border: 1px solid #8a8a8f; }
+  button { padding: 0 20px; border: 0; color: #fff; background: #0b5d4a; }
+  ul { list-style: none; margin: 16px 0; padding: 0; }
+  li label { display: flex; align-items: center; gap: 12px; min-height: 48px; border-bottom: 1px solid #e3e3e6; }
+  li span { overflow-wrap: anywhere; }
+  li input { width: 22px; height: 22px; flex: none; }
+  li input:checked + span { color: #6a6a70; text-decoration: line-through; }
+</style>
+</head>
+<body>
+<h1>Shopping list</h1>
+<form><label for="item">What do you need?</label><input type="text" id="item" autocomplete="off"><button>Add</button></form>
+<p id="note" role="status"></p>
+<ul></ul>
+<p id="left"></p>
+<script>
+  const $ = (s) => document.querySelector(s);
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem("shopping-list-example")) || []; } catch {}
+  function draw() {
+    try { localStorage.setItem("shopping-list-example", JSON.stringify(list)); } catch {}
+    $("ul").replaceChildren(...list.map((x) => {
+      const li = document.createElement("li"), label = document.createElement("label"), box = document.createElement("input"), words = document.createElement("span");
+      box.type = "checkbox"; box.checked = x.done; words.textContent = x.name;
+      box.addEventListener("change", () => { x.done = box.checked; draw(); });
+      label.append(box, words); li.append(label);
+      return li;
+    }));
+    const left = list.filter((x) => !x.done).length;
+    $("#left").textContent = list.length ? (left ? left + " left to buy" : "You have everything.") : "Your list is empty. Add the first thing you need.";
+  }
+  $("form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = $("#item").value.trim();
+    $("#note").textContent = name ? "" : "Type something first, then tap Add.";
+    if (!name) return;
+    list.push({ name, done: false });
+    $("#item").value = "";
+    draw();
+  });
+  draw();
+</script>
+</body>
+</html>

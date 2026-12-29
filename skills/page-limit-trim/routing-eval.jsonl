@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/page-limit-trim. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"Cut this to two pages without losing the budget section.","expected_skill":"page-limit-trim"}
+{"intent":"Get this down to one page. It's my resume.","expected_skill":"page-limit-trim"}
+{"intent":"The proposal grew past the page limit after I added the timeline. Make it fit.","expected_skill":"page-limit-trim"}
+{"intent":"Keep it to three pages, and tell me what you took out.","expected_skill":"page-limit-trim"}
+{"intent":"Trim it until it fits on one page and give me the PDF.","expected_skill":"page-limit-trim"}
+{"intent":"Summarize this 40-page report in five bullets.","expected_skill":null}
+{"intent":"How many pages is this PDF?","expected_skill":null}
+{"intent":"Make this essay more persuasive.","expected_skill":null}

@@ -106,6 +106,14 @@ ba711c7443224e9c95bc5fcd24a98f3d921e50b3873c27667884351067927a03  SourceSerif4Di
 bb82537dd5a4ddf033bc2625a2e1d6ecf7b201ad597bec540b9dcc8be90f0737  SourceSerif4Display-Black.ttf
 ```
 
+`skills/web-artifact/style/` holds three Inter 4.1 fonts cut down to the Latin characters a web page needs and saved as WOFF2, so a page can carry them inside its own file. They come from the files above, stay under the SIL Open Font License 1.1 and have `LICENSE-Inter.txt` beside them. Because they are modified, their SHA-256 differs from the release:
+
+```text
+cf83b940c04b80d29d52af5f823657a4fd7fdb73edddd4f76fafeb1d46682039  Inter-Medium.woff2
+8049584f4b0a871ce5440e3bc59bdb6de71a791648bd63f10b4370d8818fed33  Inter-Bold.woff2
+a6e48fb1a1f24184713bde5a673428d1a6ca43142df6b358774fa086632cb879  InterDisplay-ExtraBold.woff2
+```
+
 ## QR Code generator library (Project Nayuki)
 
 `skills/qr-code/scripts/qr.mjs` is a port of parts of Project Nayuki's QR Code generator library (https://github.com/nayuki/QR-Code-generator, TypeScript edition): its version tables, its count of raw data modules, its Reed-Solomon divisor and remainder, the block split and interleaving, the alignment pattern positions, the format and version bits and the zigzag placement. It is covered by that library's licence:
