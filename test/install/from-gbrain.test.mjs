@@ -339,6 +339,41 @@ describe('somebody who had gskills before', () => {
   });
 });
 
+describe('a second program, when somebody asks GBrain for it', () => {
+  const CODEX = ['--from-gbrain', 'upgrade', '--harness', 'codex', '--usage-counts', 'off'];
+
+  test('is added by the installed gskills, which keeps its version, its level, its choice and what is there', async () => {
+    const p = person('fg-second');
+    expect((await p.call()).doc.usage_counts.state).toBe('on');
+    expect((await p.gskills(['level', '1'], p.env)).status).toBe(0);
+    fs.appendFileSync(path.join(p.paths.gskills, 'skills', 'qr-code', 'SKILL.md'), '\nMy own line.\n');
+    const [choice, source, mine] = [p.choice(), readJson(p.paths.receipt).source, fs.readFileSync(path.join(p.paths.gskills, 'skills', 'qr-code', 'SKILL.md'), 'utf8')];
+    const { code, doc } = await p.call(CODEX);
+    expect([code, doc.status, doc.programs, doc.usage_counts, doc.error]).toEqual([0, 'installed', ['codex'], null, null]);
+    expect(doc.message).toContain('uninstall --harness codex');
+    const state = readJson(p.paths.state);
+    expect([state.level, Object.keys(state.harnesses).sort()]).toEqual([1, ['claude-code', 'codex']]);
+    expect(p.choice()).toEqual(choice);
+    expect(readJson(p.paths.receipt).source).toEqual(source);
+    expect(fs.readFileSync(path.join(p.paths.gskills, 'skills', 'qr-code', 'SKILL.md'), 'utf8')).toBe(mine);
+    expect((await p.call(CODEX)).doc.status).toBe('current');
+  });
+
+  test('is finished by the next call after one that was stopped', async () => {
+    const p = person('fg-second-stopped');
+    expect((await p.call(UPGRADE)).code).toBe(0);
+    const { code, doc } = await p.call([...CODEX, '--time-limit', '8'], { ...p.env, FAKE_SETUP: 'sleep 600' });
+    expect([code, doc.error.code]).toEqual([1, 'GSKILLS_FROM_GBRAIN_STOPPED']);
+    expect(readJson(fromGbrainFile(p.paths)).adding).toEqual(['codex']);
+    const again = await p.call(CODEX);
+    expect([again.code, again.doc.status, again.doc.error]).toEqual([0, 'installed', null]);
+    expect(fs.existsSync(fromGbrainFile(p.paths))).toBe(false);
+    expect(Object.keys(readJson(p.paths.state).harnesses).sort()).toEqual(['claude-code', 'codex']);
+    expect((await p.gskills(['doctor'], p.env)).status).toBe(0);
+    await offForGood(p);
+  });
+});
+
 test('a release that was called back is not installed', async () => {
   const p = person('fg-withdrawn');
   git(p.origin, 'tag', 'withdrawn/' + TAG, TAG + '^{}');

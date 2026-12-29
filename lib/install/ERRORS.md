@@ -43,7 +43,7 @@ Following other people's skills, and later sharing your own, use one set of exit
 | --- | --- | --- |
 | 0 | `installed` | The skills are there now. |
 | 10 | `current` | gskills was installed already. Nothing was changed. |
-| 11 | `skipped` | Nothing was changed. `reason` is `earlier_gskills` (gskills was here before, for example before an uninstall), `other_program` (it is installed, but not for this agent), `withdrawn` (this release was called back), `unsupported_system` (Windows) or `called_by_gskills` (gskills is being installed right now). |
+| 11 | `skipped` | Nothing was changed. `reason` is `earlier_gskills` (gskills was here before, for example before an uninstall), `other_program` (it is installed, but not for this agent; with `upgrade` and `--usage-counts off`, which GBrain passes when somebody asks for it, the installed gskills adds the agent instead), `withdrawn` (this release was called back), `unsupported_system` (Windows) or `called_by_gskills` (gskills is being installed right now). |
 | 1 | `failed` | It didn't finish. The same call can be made again. |
 | 2 | `failed` | The call itself was wrong (`GSKILLS_USAGE`). Nothing was changed. |
 
