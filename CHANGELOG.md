@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 (2026-12-29)
 
 - GSkills can now come with GBrain. When a coming GBrain release connects Claude Code or Codex for the first time, it can add GSkills in the same step, without a question. Every skill is there when you ask for it, nothing speaks up by itself, and GBrain works even when this step fails. Whoever has GSkills already, or removed it, is left alone. Connect a second program later, and `gbrain setup codex --gskills` adds GSkills there too. Usage counts start only for somebody new to both, and never for somebody who only updates GBrain. Each release now also has a small install archive with its checksum for this.
 
