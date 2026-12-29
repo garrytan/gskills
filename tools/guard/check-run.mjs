@@ -27,9 +27,12 @@ export const REASONS = {
 
 const spelling = (t) => String(t).replace(/[^A-Za-z0-9_-]/g, "_");
 
-// Codex's refusal when a call needs approval and nobody can give it, as
-// Codex 0.172.0 words it.
-const NO_ROUTE = "MCP tool call requires approval, but approval policy is never";
+// Codex's refusals when a call needs approval and nobody can give it, as Codex
+// 0.172.0 words it, and Codex 0.180.0 without approval_policy = "never".
+const NO_ROUTE = [
+  "MCP tool call requires approval, but approval policy is never",
+  "MCP tool call cancelled: interactive approval is unavailable in exec mode",
+];
 
 // Whether a harness's name for a call is the tool asked about: mcp__<server>__<tool>
 // on Claude Code, or the bare tool. With a server, only the whole
@@ -46,7 +49,7 @@ export function matches(name, tool, server = null) {
 
 function codexReason(message) {
   const m = String(message ?? "");
-  if (m.trim() === NO_ROUTE) return "no_route";
+  if (NO_ROUTE.includes(m.trim())) return "no_route";
   if (m.trim() === "user cancelled MCP tool call") return "cancelled";
   return null;
 }
