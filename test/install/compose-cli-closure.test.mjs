@@ -166,7 +166,7 @@ describe('sets.mjs opt_in_only & transitive composes closure', () => {
     expect(all.names).toEqual(['default', 'standard', 'drafting-reference']);
     expect(all.all).toBe(true);
 
-    // An install without GBrain from before 1.7.0 has its sets by name and keeps them.
+    // An install without GBrain from 1.7.0 or earlier has its sets by name and keeps them.
     expect(chooseSets(sets, { all_sets: false, sets: ['default', 'standard'] })).toEqual({ names: ['default', 'standard'], all: false });
 
     // Upgrade of a prior all_sets: true standalone install keeps new opt_in_only sets unselected,
