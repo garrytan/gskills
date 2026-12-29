@@ -49,6 +49,8 @@ jobs:
       artifact: ${{ steps.core-tarball.outputs.artifact }}
       core_tarball_name: ${{ steps.core-tarball.outputs.tarball_name }}
       core_tarball_sha256: ${{ steps.core-tarball.outputs.tarball_sha256 }}
+      archive_name: ${{ steps.archive.outputs.name }}
+      archive_sha256: ${{ steps.archive.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -162,13 +164,16 @@ jobs:
           if [ "$TAG_EXISTS" = "true" ] && { [ "$RUNTIME_CHANGED" = "true" ] || [ -n "$REPAIR_TAG" ]; }; then
             CORE_VER="$(node -p "require('./packages/core/package.json').version")"
             EXPECTED_TGZ="gskills-core-${CORE_VER}.tgz"
-            EXPECTED_SUM="${EXPECTED_TGZ}.sha256"
+            EXPECTED=("$EXPECTED_TGZ" "$EXPECTED_TGZ.sha256")
+            # Releases from before the install archive don't have one to repair.
+            if [ -f tools/release/archive.mjs ]; then EXPECTED+=("gskills-install-$NEXT_TAG.tar.gz" "gskills-install-$NEXT_TAG.tar.gz.sha256"); fi
             GH_ERR_FILE="$RUNNER_TEMP/gh-release-view.err"
             if RELEASE_ASSETS="$(gh release view "$NEXT_TAG" --repo "$REPO" --json assets --jq '.assets[].name' 2>"$GH_ERR_FILE")"; then
-              if ! printf '%s\n' "$RELEASE_ASSETS" | grep -Fxq "$EXPECTED_TGZ" || ! printf '%s\n' "$RELEASE_ASSETS" | grep -Fxq "$EXPECTED_SUM"; then
+              for NAME in "${EXPECTED[@]}"; do
+                printf '%s\n' "$RELEASE_ASSETS" | grep -Fxq "$NAME" && continue
                 RELEASE_ASSETS_MISSING="true"
-                echo "GitHub Release $NEXT_TAG is missing required @gskills/core assets ($EXPECTED_TGZ / $EXPECTED_SUM); resuming release."
-              fi
+                echo "GitHub Release $NEXT_TAG is missing $NAME; resuming release."
+              done
             else
               GH_ERR="$(cat "$GH_ERR_FILE" 2>/dev/null || true)"
               if printf '%s' "$GH_ERR" | grep -Eqi 'release not found|HTTP 404'; then
@@ -307,6 +312,21 @@ jobs:
           echo "artifact=verified-release-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
           echo "Verified $TGZ_NAME sha256=$TGZ_SHA"
 
+      - name: Pack the install archive
+        if: steps.plan.outputs.needs_release == 'true'
+        id: archive
+        run: |
+          if [ ! -f tools/release/archive.mjs ]; then
+            echo "::notice::This release is from before the install archive, so it gets none."
+            exit 0
+          fi
+          OUT_DIR="$RUNNER_TEMP/release-out"
+          NAME="gskills-install-${{ steps.plan.outputs.next_tag }}.tar.gz"
+          node tools/release/archive.mjs --manifest "$OUT_DIR/gskills-manifest.json" --out "$OUT_DIR"
+          (cd "$OUT_DIR" && sha256sum -c "$NAME.sha256")
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$OUT_DIR/$NAME" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
       - name: Save verified release artifacts for the publish job
         if: steps.plan.outputs.needs_release == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -385,27 +405,33 @@ jobs:
             [ "$EXIST_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Existing manifest/$NEXT_TAG blob ($EXIST_SHA) does not match verified manifest ($EXPECTED_SHA)"; exit 1; }
           fi
 
-      - name: Publish @gskills/core tarball to GitHub Release
-        if: needs.plan-and-verify.outputs.runtime_changed == 'true'
+      - name: Publish @gskills/core tarball and install archive to GitHub Release
+        if: needs.plan-and-verify.outputs.runtime_changed == 'true' || needs.plan-and-verify.outputs.archive_name != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          RUNTIME_CHANGED: ${{ needs.plan-and-verify.outputs.runtime_changed }}
           TGZ_NAME: ${{ needs.plan-and-verify.outputs.core_tarball_name }}
           EXPECTED_TGZ_SHA: ${{ needs.plan-and-verify.outputs.core_tarball_sha256 }}
+          ARCHIVE_NAME: ${{ needs.plan-and-verify.outputs.archive_name }}
+          EXPECTED_ARCHIVE_SHA: ${{ needs.plan-and-verify.outputs.archive_sha256 }}
         run: |
-          TGZ="$RUNNER_TEMP/release-out/$TGZ_NAME"
-          SUM="$RUNNER_TEMP/release-out/${TGZ_NAME}.sha256"
-          [ -f "$TGZ" ] && [ -f "$SUM" ] || { echo "::error::Verified @gskills/core tarball or checksum missing"; exit 1; }
-          ACTUAL_SHA="$(sha256sum "$TGZ" | awk '{print $1}')"
-          [ "$ACTUAL_SHA" = "$EXPECTED_TGZ_SHA" ] || { echo "::error::Tarball digest mismatch ($ACTUAL_SHA != $EXPECTED_TGZ_SHA)"; exit 1; }
-          EXPECTED_SUM_LINE="$(printf '%s  %s' "$EXPECTED_TGZ_SHA" "$TGZ_NAME")"
-          ACTUAL_SUM_LINE="$(tr -d '\r\n' < "$SUM")"
-          [ "$ACTUAL_SUM_LINE" = "$EXPECTED_SUM_LINE" ] || { echo "::error::Checksum file content mismatch"; exit 1; }
+          FILES=()
+          verified() {
+            local FILE="$RUNNER_TEMP/release-out/$1" ACTUAL
+            [ -f "$FILE" ] && [ -f "$FILE.sha256" ] || { echo "::error::Verified $1 or its checksum missing"; exit 1; }
+            ACTUAL="$(sha256sum "$FILE" | awk '{print $1}')"
+            [ "$ACTUAL" = "$2" ] || { echo "::error::$1 digest mismatch ($ACTUAL != $2)"; exit 1; }
+            [ "$(tr -d '\r\n' < "$FILE.sha256")" = "$2  $1" ] || { echo "::error::$1 checksum file content mismatch"; exit 1; }
+            FILES+=("$FILE" "$FILE.sha256")
+          }
+          if [ "$RUNTIME_CHANGED" = "true" ]; then verified "$TGZ_NAME" "$EXPECTED_TGZ_SHA"; fi
+          if [ -n "$ARCHIVE_NAME" ]; then verified "$ARCHIVE_NAME" "$EXPECTED_ARCHIVE_SHA"; fi
           PUB_ERR_FILE="$RUNNER_TEMP/gh-release-publish-view.err"
           if EXISTING_ASSETS="$(gh release view "$NEXT_TAG" --json assets --jq '.assets[].name' 2>"$PUB_ERR_FILE")"; then
             VERIFY_DIR="$RUNNER_TEMP/verify-release-assets"
             rm -rf "$VERIFY_DIR" && mkdir -p "$VERIFY_DIR"
-            for FILE in "$TGZ" "$SUM"; do
+            for FILE in "${FILES[@]}"; do
               NAME="$(basename "$FILE")"
               if printf '%s\n' "$EXISTING_ASSETS" | grep -Fxq "$NAME"; then
                 gh release download "$NEXT_TAG" -p "$NAME" -D "$VERIFY_DIR"
@@ -423,15 +449,16 @@ jobs:
           else
             PUB_ERR="$(cat "$PUB_ERR_FILE" 2>/dev/null || true)"
             if printf '%s' "$PUB_ERR" | grep -Eqi 'release not found|HTTP 404'; then
-              gh release create "$NEXT_TAG" "$TGZ" "$SUM" --verify-tag --title "$NEXT_TAG" --generate-notes
+              gh release create "$NEXT_TAG" "${FILES[@]}" --verify-tag --title "$NEXT_TAG" --generate-notes
             else
               echo "::error::Failed to inspect GitHub Release $NEXT_TAG before publish: $PUB_ERR"
               exit 1
             fi
           fi
           FINAL_ASSETS="$(gh release view "$NEXT_TAG" --json assets --jq '.assets[].name')"
-          printf '%s\n' "$FINAL_ASSETS" | grep -Fxq "$TGZ_NAME" || { echo "::error::Release asset $TGZ_NAME missing after publish"; exit 1; }
-          printf '%s\n' "$FINAL_ASSETS" | grep -Fxq "${TGZ_NAME}.sha256" || { echo "::error::Release asset ${TGZ_NAME}.sha256 missing after publish"; exit 1; }
+          for FILE in "${FILES[@]}"; do
+            printf '%s\n' "$FINAL_ASSETS" | grep -Fxq "$(basename "$FILE")" || { echo "::error::Release asset $(basename "$FILE") missing after publish"; exit 1; }
+          done
 
       - name: Promote stable tag after verified release assets are live
         env:

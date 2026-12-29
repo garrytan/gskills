@@ -889,7 +889,7 @@ describe("the outputs the workflow reads", () => {
     expect(promoteIdx).toBe(runtimeSteps.length - 1);
     expect(promoteIdx).toBeGreaterThan(publishIdx);
     const conditions = runtimeSteps.flatMap((s, i) => (s.if === undefined ? [] : [[i, s.if]]));
-    expect(conditions).toEqual([[publishIdx, "needs.plan-and-verify.outputs.runtime_changed == 'true'"]]);
+    expect(conditions).toEqual([[publishIdx, "needs.plan-and-verify.outputs.runtime_changed == 'true' || needs.plan-and-verify.outputs.archive_name != ''"]]);
 
     const tagRun = String(runtimeSteps[tagIdx].run ?? "");
     expect(tagRun).not.toContain("refs/tags/stable");

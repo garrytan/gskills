@@ -13,7 +13,7 @@ gskills add quote-card      # add one skill
 
 You rarely need to look yourself. The `more-skills` skill is in the default set: when you ask for something that a skill you don't have would do, your agent does the job, tells you once that the skill exists, and gives you the command that adds it. It adds nothing without your yes.
 
-In Claude Code, Codex, Gemini CLI, Hermes and Muse Code, the hook that runs on each message also looks for you. It compares the message with every skill in the release, on this computer and without a model. When the best match is a skill you could add but don't have, it adds a short note for your agent with the skill's name and the command. Each skill is named at most once per install, `~/.gskills/private/skills-told.json` keeps the list, and `GSKILLS_RESOLVER=off` turns it off together with the other suggestions. On Hermes only the owner gets the note.
+In Claude Code, Codex, Gemini CLI, Hermes and Muse Code, the hook that runs on each message also looks for you. It compares the message with every skill in the release, on this computer and without a model. When the best match is a skill you could add but don't have, it adds a short note for your agent with the skill's name and the command. Each skill is named at most once per install, `~/.gskills/private/skills-told.json` keeps the list, and `GSKILLS_RESOLVER=off` turns it off together with the other suggestions. On Hermes only the owner gets the note, and at [level](levels.md) 0 nobody does.
 
 ## List, add and remove
 

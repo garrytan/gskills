@@ -48,6 +48,9 @@ test('the prompt hook names a skill this install lacks once, and only when it fi
   const hook = readJson(paths.codexHooks).hooks.UserPromptSubmit[0].hooks[0].command;
   const ask = (prompt) => fireHook(hook, env, { prompt, session_id: 'more', cwd: paths.home }).json?.hookSpecificOutput?.additionalContext ?? '';
   const quote = 'Make a quote card of this line for Instagram';
+  expect(gskills(['level', '0'], env).status).toBe(0);
+  expect(ask(quote), 'level 0').not.toContain('<gskills_more>');
+  expect(gskills(['level', '2'], env).status).toBe(0);
   const first = ask(quote);
   expect(first).toContain('<gskills_more>');
   expect(first).toContain('"quote-card"');
