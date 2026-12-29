@@ -63,10 +63,14 @@ They only look, and change nothing. The skills are [outcome-audit](skills/outcom
 Change any skill, or add your own, in `~/.gskills/skills`. Updates keep your changes, and gskills saves every version on your computer:
 
 ```bash
-gskills mine save                  # save your changes now
-gskills mine log diagram-design    # every version you saved
-gskills mine undo diagram-design   # back to the version before
-gskills mine drop diagram-design   # back to our version
+# Save your changes now
+gskills mine save
+# See every version you saved
+gskills mine log diagram-design
+# Go back to the version before
+gskills mine undo diagram-design
+# Go back to our version
+gskills mine drop diagram-design
 ```
 
 Nothing you write there is sent to us. [Your own skills](docs/my-skills.md)
@@ -78,9 +82,12 @@ To see the groups of skills you can add, run `gskills sets`. `gskills add hardwa
 gskills tells you once when a new version is out, and installs nothing by itself.
 
 ```bash
-gskills sync            # update now
-gskills updates auto    # install new versions by itself
-gskills updates off     # never look for new versions
+# Update now
+gskills sync
+# Install new versions by itself
+gskills updates auto
+# Never look for new versions
+gskills updates off
 ```
 
 ## What gskills sends
@@ -90,8 +97,10 @@ Usage counts, at most once a day and without your name or an ID: whether install
 Outside Europe the counts are on for a new install, and the installer tells you. In Europe it asks first. Nothing goes out before the next day.
 
 ```bash
-gskills telemetry show   # see what is sent
-gskills telemetry off    # turn it off
+# See what is sent
+gskills telemetry show
+# Turn it off
+gskills telemetry off
 ```
 
 [Everything about usage counts](docs/telemetry.md)
@@ -127,7 +136,7 @@ The lookup needs no account and no API key. A few skills use an outside service 
 | Pi | Add ` --harness pi` to the end of the install command. |
 | Grok Bot | Add ` --harness grok-bot` to the end of the install command. |
 | OpenClaw | Use the command below. |
-| [QM](https://github.com/yc-software/qm) | In the admin page, under Skills, Skill packs, add `https://github.com/garrytan/gskills`. |
+| [QM](https://github.com/yc-software/qm) | In the admin page, open Skills, then Skill packs, and add the address of this page. |
 | Cursor, Windsurf, Cline, Goose and others | Link the skill folders you want into the program's own skills folder. [How](docs/install.md#any-other-agent) |
 
 To choose the programs yourself, name them: `~/gskills/install.mjs --yes --release stable --harness claude-code,pi`.
