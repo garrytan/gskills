@@ -115,3 +115,24 @@ test.skipIf(!chrome)("reaches only the server it was given", async () => {
     expect(seen.filter((s) => s.startsWith("two"))).toEqual([]);
   } finally { await b.close(); one.close(); two.close(); }
 }, 60000);
+
+test.skipIf(!chrome)("a reloaded local file keeps what it saved, and can't read the files next to it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "drive-test-"));
+  const file = join(dir, "p.html");
+  writeFileSync(join(dir, "other.html"), "words in another file");
+  writeFileSync(file, '<!doctype html><title>t</title><p>x</p><script>window.kept=localStorage.getItem("k");window.other=fetch("other.html").then((r)=>r.text(),()=>"refused")<\/script>');
+  const b = await openBrowser({ noSandbox });
+  try {
+    const seen = [];
+    for (let i = 0; i < 15; i++) {
+      const p = await b.newPage();
+      await p.goto(file);
+      await p.evaluate("localStorage.setItem('k', 'v')");
+      await p.reload();
+      seen.push(await p.evaluate("kept"));
+      if (!i) expect(await p.evaluate("other")).toBe("refused");
+      await p.close();
+    }
+    expect(seen).toEqual(Array(15).fill("v"));
+  } finally { await b.close(); rmSync(dir, { recursive: true, force: true }); }
+}, 60000);

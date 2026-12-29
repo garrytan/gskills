@@ -1,4 +1,4 @@
-/* House style: Swiss grid, black on warm paper, red accents, bold flat illustrations. Rules in ../references/style.md. */
+/* House style: Swiss grid, black on warm paper, red accents, bold flat illustrations. Rules in look.md. */
 :root{--paper:#fbfaf5;--ink:#181917;--red:#e33b1b;--redtext:#b12b16;--mut:#52534f;--rule:#8c8b85;--hair:#dddbd2;color-scheme:light}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:500 16px/1.45 Inter,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;font-variant-numeric:lining-nums}

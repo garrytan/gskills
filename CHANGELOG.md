@@ -2,17 +2,19 @@
 
 ## Unreleased
 
-- New `web-artifact` skill, in the `documents` set. Ask for a planner, a calculator, a comparison or a dashboard and your agent makes one page you can use on a phone, in one file that works offline, and tries it in a browser before you get it.
+Six new skills in a new set, `extras`. A normal install leaves them out; add them with `gskills add extras`.
 
-- New `choice-page` skill, in `work-habits`. When your agent needs several decisions from you, it puts them on one page with a recommendation for each. You pick, copy the answer and paste it back.
+- New `web-artifact` skill. Ask for a planner, a calculator, a comparison or a dashboard and your agent makes one page you can use on a phone, in one file that works offline, and tries it in a browser before you get it.
 
-- New `user-test-and-polish` skill, in `coding`. Your agent walks through your web page or app in a browser the way different people would, on phone and laptop sizes, also with a slow or missing connection, then fixes what got in the way and walks it again.
+- New `choice-page` skill. When your agent needs several decisions from you, it puts them on one page with a recommendation for each. You pick, copy the answer and paste it back.
 
-- New `product-naming` skill, in `writing`. Names for a product, with who already uses each one and what stands against it.
+- New `user-test-and-polish` skill. Your agent walks through your web page or app in a browser the way different people would, on phone and laptop sizes, also with a slow or missing connection, then fixes what got in the way and walks it again.
 
-- New `page-limit-trim` skill, in `documents`. Gets a document under a page limit without losing a number, a date or a promise, and shows what was cut.
+- New `product-naming` skill. Names for a product, with who already uses each one and what stands against it.
 
-- New `build-travel-taste-skill` skill, in `events`. Tell it places you loved and didn't, and it writes a private travel skill for you that explains why a new place would or wouldn't suit you.
+- New `page-limit-trim` skill. Gets a document under a page limit without losing a number, a date or a promise, and shows what was cut.
+
+- New `build-travel-taste-skill` skill. Tell it places you loved and didn't, and it writes a private travel skill for you that explains why a new place would or wouldn't suit you.
 
 ## 1.6.0 (2026-12-29)
 
@@ -38,7 +40,7 @@
 
 ## 1.4.0 (2026-12-27)
 
-- The descriptions of 38 default skills are less than half as long. Every request in Claude Code carries less text, and there is room to add skills of your own before Claude Code cuts off the description of one of ours. In OpenClaw, "why is your context so full before I say anything?" now gets the measured table from `context-usage`; a small model used to answer it without measuring.
+- The descriptions of 37 default skills are shorter, together less than half as long as before. Every request in Claude Code carries less text, and there is room to add skills of your own before Claude Code cuts off the description of one of ours. In OpenClaw, "why is your context so full before I say anything?" now gets the measured table from `context-usage`; a small model used to answer it without measuring.
 
 - New `context-usage` skill, on by default. Ask "What is filling up your context, and what of it do I never use?" and it reads the logs Claude Code, Codex and OpenClaw already keep. You get a table of what your agent reads before you type: each instruction file, skill list, connected server, memory and hook text, with its tokens, whether it was used in the last 30 days, and for the large ones what to do and what you would lose. It also names text that is sent twice, descriptions that were cut or left out, and files that aren't there any more. It changes nothing.
 

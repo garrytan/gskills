@@ -1,11 +1,12 @@
 ---
 name: user-test-and-polish
 version: 1.0.0
-description: "Use a finished app or site the way strangers would, on twelve screen shapes from small phone to large monitor, then fix what stops, trips or cheapens it and test again until only matters of taste are left."
+description: "Use a finished app or site the way strangers would, on twelve screen shapes from small phone to large monitor, then sort out what stops, trips or cheapens it and test again until only matters of taste are left."
 triggers:
   - "user test this app"
   - "sand down the rough edges"
   - "use it like a first-time user"
+  - "walk through my app as a first-time user"
   - "test it on every screen size"
   - "polish this app until it's great"
   - "do black-box QA on this site"
@@ -29,7 +30,7 @@ Use a finished app or site as strangers would, on every screen it will meet, fix
 worth fixing is left. The result is a better product with proof, not a list of bugs. Say plainly what ran only in a
 simulated browser.
 
-If the user asked for findings only, do steps 1 to 4 without the Fixer, change nothing in the product, then report and stop the test
+If the user asked only for a list of problems, do steps 1 to 4 without the Fixer, change nothing in the product, then report and stop the test
 servers as in step 7.
 
 ## 1. Set up a copy
@@ -46,8 +47,8 @@ servers as in step 7.
 
 ## 2. Learn the product before judging it
 
-- Who uses it, where they are when they do, and the five things they come to do.
-- Every screen, every way in (link, notification, search, return visit), and every state: first visit, empty, one item, too many,
+- Who uses it, where they are when they do, and the 5 things they come to do.
+- Every screen, every way in (link, notification, search, return visit), and every condition: first visit, empty, one item, too many,
   long names, wrong input, slow, offline, signed out, permission refused.
 - The clock and time zone it runs in, and the times that change what it shows, such as just after midnight.
 
@@ -56,7 +57,7 @@ servers as in step 7.
 The instructions for each role are in `references/roles.md`. With few screens, one agent does them in order. With many, split by
 role, never by file, and let one agent merge.
 
-1. **Newcomer** does the five jobs using only what is visible, and never reads the code first.
+1. **Newcomer** does the 5 jobs using only what is visible, and never reads the code first.
 2. **Picky designer** looks at every picture at full size against `references/design-bar.md`.
 3. **Breaker** tries wrong input, double taps, turning the phone while typing, leaving in the middle, no network.
 4. **Fixer** finds the cause, repairs it and returns it to whoever found it.

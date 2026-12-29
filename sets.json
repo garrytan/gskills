@@ -83,10 +83,9 @@
       ]
     },
     "work-habits": {
-      "description": "Habits that make your agent check its own work, stop wasting turns, run big jobs safely and put several decisions on one page: for anyone who lets their agent do long or repetitive work.",
+      "description": "Habits that make your agent check its own work, stop wasting turns and run big jobs safely: for anyone who lets their agent do long or repetitive work.",
       "skills": [
         "business-hours-lookup",
-        "choice-page",
         "exec-output-discipline",
         "outbound-link-unwrap",
         "precap",
@@ -130,7 +129,7 @@
       ]
     },
     "documents": {
-      "description": "Make finished files from your notes: PDFs, designed print pages, Word documents, Excel workbooks, PowerPoint and HTML slide decks, native Google Slides, Tufte slide and chart rules, single-page HTML, interactive web pages, cutting a document to a page limit, SVG and whiteboard diagrams, README lints and QR codes.",
+      "description": "Make finished files from your notes: PDFs, designed print pages, Word documents, Excel workbooks, PowerPoint and HTML slide decks, native Google Slides, Tufte slide and chart rules, single-page HTML, SVG and whiteboard diagrams, README lints and QR codes.",
       "without_gbrain": ["page-layout"],
       "skills": [
         "diagram-design",
@@ -138,18 +137,16 @@
         "google-slides-native-build",
         "make-doc",
         "make-html",
-        "page-limit-trim",
         "qr-code",
         "readme-craft",
         "render-pdf",
         "slide-craft-tufte",
         "slide-deck",
-        "spreadsheet-author",
-        "web-artifact"
+        "spreadsheet-author"
       ]
     },
     "writing": {
-      "description": "For people who write memos, reports, explainers, updates and launch copy, or need a name for a product: plain English, findings first, labelled links and checks before publishing.",
+      "description": "For people who write memos, reports, explainers, updates and launch copy: plain English, findings first, labelled links and checks before publishing.",
       "skills": [
         "back-catalog-check",
         "declarative-document-voice",
@@ -159,7 +156,6 @@
         "leadership-confidence-update",
         "lesson-extractor",
         "product-brief",
-        "product-naming",
         "reference-links"
       ]
     },
@@ -190,7 +186,7 @@
       ]
     },
     "coding": {
-      "description": "For agents that also build software: tidy pull requests, open-source repo stewardship, auditing outside repos for ideas worth reusing, repository security audits, CSS and UI craft audits, walking an app the way its users do, a worktree per task, refactors that ask first, pixel-matching a design, Aside website procedural memory, and a cloud browser for web tasks.",
+      "description": "For agents that also build software: tidy pull requests, open-source repo stewardship, auditing outside repos for ideas worth reusing, repository security audits, CSS and UI craft audits, a worktree per task, refactors that ask first, pixel-matching a design, Aside website procedural memory, and a cloud browser for web tasks.",
       "skills": [
         "asi-open-source",
         "aside-memory",
@@ -201,8 +197,7 @@
         "pixel-match",
         "refactor",
         "repo-dev",
-        "ui-craft",
-        "user-test-and-polish"
+        "ui-craft"
       ]
     },
     "self-host": {
@@ -230,10 +225,9 @@
       ]
     },
     "events": {
-      "description": "For people who run or go to events: fair hackathon judging from code and demos, conference tracks planned by who attends, prep for hosting an on-stage interview with a public figure, festival guides fitted to your dates and taste, and a travel skill that learns what you like.",
+      "description": "For people who run or go to events: fair hackathon judging from code and demos, conference tracks planned by who attends, prep for hosting an on-stage interview with a public figure, and festival guides fitted to your dates and taste.",
       "skills": [
         "audience-track-planning",
-        "build-travel-taste-skill",
         "festival-guide",
         "hackathon-eval",
         "stage-interview-prep"
@@ -312,6 +306,18 @@
       "opt_in_only": true,
       "skills": [
         "mega-skillify"
+      ]
+    },
+    "extras": {
+      "description": "Opt-in skills for one-off jobs: an interactive web page such as a calculator or planner, several decisions on one page you tap through, walking an app the way its users do, naming a product, cutting a document to a page limit, and a travel skill that learns what you like.",
+      "opt_in_only": true,
+      "skills": [
+        "build-travel-taste-skill",
+        "choice-page",
+        "page-limit-trim",
+        "product-naming",
+        "user-test-and-polish",
+        "web-artifact"
       ]
     }
   }

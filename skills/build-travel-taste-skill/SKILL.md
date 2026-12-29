@@ -1,7 +1,7 @@
 ---
 name: build-travel-taste-skill
 version: 1.0.0
-description: "Build a small private skill that knows what particular people enjoy when they travel, whether a couple, family, group or solo traveler, so later planning starts from their taste and improves with use."
+description: "Build a small private skill that knows what particular people enjoy away from home, as a couple, family, group or solo traveler, so planning starts from what they like and improves with use."
 triggers:
   - "build a skill that knows our travel taste"
   - "make a travel taste profile for us"
@@ -35,7 +35,7 @@ Note the person, the date and the source of each piece in a private working file
 
 ## 3. Turn it into taste
 
-- Write what the evidence means for the next city. "Yes to one camera shop in Kyoto" becomes "used film cameras, wants to handle them". A place name alone can't be reused.
+- Write what the evidence means for the next city. "Loved the button museum in Exampleville" becomes "tiny museums about one odd thing, an hour at most". A place name alone can't be reused.
 - Keep a section for each person, one for what they share, and one for where they differ. "Both" needs evidence from each of them.
 - Mark each line **confirmed** (said), **chosen** (did or voted) or **guess**. Guesses get tested, never presented as fact.
 - Cover pace, mornings, walking distance, food and dislikes, places to stay, culture, shopping, nights, budget, access needs they want remembered, and how they like to receive a plan. Leave a heading out when nothing is known, and list the important gaps at the end.

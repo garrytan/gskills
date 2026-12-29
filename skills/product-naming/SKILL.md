@@ -5,7 +5,7 @@ description: "Suggest names for an app, product or open source project, and chec
 triggers:
   - "what should we call this app"
   - "help me name this product"
-  - "more name ideas for the project"
+  - "give me more name ideas"
   - "is this product name taken"
   - "check if this name is free"
 anti_triggers:
@@ -36,7 +36,7 @@ proactive: on-request
      ```
 
    - **Google Play:** it has no open search, so search the web for `site:play.google.com/store/apps "NAME"`.
-   - **Web:** search for `"NAME" CATEGORY app`. This finds web-only products the App Store search misses.
+   - **Web:** search for `"NAME" KIND app`. This finds web-only products the App Store search misses.
    - **Open source:** search GitHub as below, and look at the status of the account address, with the name as one word or with dashes. There,
      200 means taken and a 404
      suggests the account name is free; GitHub can still withhold it. Without a login GitHub allows about ten searches a minute, so
@@ -47,12 +47,12 @@ proactive: on-request
      curl -sS -m 8 -o /dev/null -w 'HTTP %{http_code}\n' https://github.com/NAME
      ```
 
-   - **Finalists only:** search for `"NAME" trademark CATEGORY`, and for the rights holder if the name comes from a book or film.
-     The free registers are USPTO (United States), EUIPO's TMview (Europe) and WIPO's Global Brand Database. If they won't open, say the
+   - **Finalists only:** search for `"NAME" trademark KIND`, and for the rights holder if the name comes from a book or film.
+     The free registers are USPTO (US), EUIPO's TMview (Europe) and WIPO's Global Brand Database. If they won't open, say the
      trademark part wasn't checked.
      Say whether each listing is live or cancelled, and link it. Open the likely web addresses to see what is there; an address that doesn't open may still be owned.
-4. Judge conflicts by category. The same name on the same kind of product rules it out. The same name elsewhere is a caveat
-   to state. A failed or refused lookup means not checked, never free.
+4. Judge conflicts by kind of product. The same name on the same kind of product rules it out. The same name elsewhere is a caveat
+   to mention. A failed or refused lookup means not checked, never free.
 5. Answer with one pick first and why it fits, then a few alternatives grouped as no conflict found, usable with a caveat (say which), taken
    (with a link to what took it) and not checked. Say which checks you didn't do, stores, trademarks and domains included. None of this is legal clearance.
 6. If the user prefers another name, run step 3 on it and give a fresh verdict, including how to use it: the store subtitle,

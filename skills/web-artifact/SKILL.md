@@ -1,7 +1,7 @@
 ---
 name: web-artifact
 version: 1.0.0
-description: "Build a self-contained interactive calculator, planner, what-if tool or small dashboard as an HTML page that loads nothing from other sites and has been used in a real browser, on small and large screens, before anyone opens it."
+description: "Build an interactive calculator, planner or what-if tool as one self-contained HTML page that loads nothing from other sites, tried in a real browser on small and large screens before you get it."
 triggers:
   - "build a calculator I can play with"
   - "make an interactive page for this"
@@ -41,7 +41,7 @@ from other sites, and a script has opened it, used it and checked an answer befo
 Scripts are in this skill's folder (or `${GSKILLS_HOME:-$HOME/.gskills}/skills/web-artifact`). Copy `template.html`, a working
 example with made-up numbers, into the user's project and change it there.
 
-- Keep `<style data-house></style>` in the head for the built-in look and read `references/style.md`. Use the user's own brand
+- Keep `<style data-house></style>` in the head for the built-in look and read `style/look.md`. Use the user's own brand
   when they have one. Give the page one big, bold illustration of its own subject, drawn from its numbers when it can be.
 - Everything goes inside the file: styles, script, data, and images as `data:` addresses.
 - Plain JavaScript, with no framework or build step unless the page truly needs one.

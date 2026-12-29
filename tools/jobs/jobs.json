@@ -227,7 +227,7 @@
     {
       "title": "Get a document under its page limit",
       "mode": "standalone",
-      "say": "Get this proposal down to 5 pages without losing a commitment.",
+      "say": "Cut this proposal to two pages without losing a commitment.",
       "skill": "page-limit-trim",
       "needs": "The document in a form that can be edited, and the page limit. It keeps your original."
     },

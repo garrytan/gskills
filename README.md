@@ -14,7 +14,7 @@ Clone and install into every supported harness found on `PATH`:
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 ```
 
-Without GBrain, this installs 123 default standalone skills (leaving 25 opt-in-only skills off unless selected) and builds a local offline index. The installer writes `gskills` to `~/.bun/bin` (add it to `PATH` if prompted) and tells you once when a new version is out, without installing it. `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them ([Automatic sync](docs/sync.md)). In Codex, approve new hooks via `/hooks` before starting a session. Pass `--harness <name>` to target one harness, `--set <name>` to narrow a standalone install, or `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` for a pinned release ([Install and upgrade](docs/install.md)).
+Without GBrain, this installs 117 default standalone skills (leaving 31 opt-in-only skills off unless selected) and builds a local offline index. The installer writes `gskills` to `~/.bun/bin` (add it to `PATH` if prompted) and tells you once when a new version is out, without installing it. `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them ([Automatic sync](docs/sync.md)). In Codex, approve new hooks via `/hooks` before starting a session. Pass `--harness <name>` to target one harness, `--set <name>` to narrow a standalone install, or `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` for a pinned release ([Install and upgrade](docs/install.md)).
 
 ### Worked example (standalone)
 
@@ -71,9 +71,9 @@ Default level is `2`. Change anytime with `gskills level <0-3>` (`gskills level 
 
 ## What the routing bench measured
 
-The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 123-skill default standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none, below our target bars of at least 70% and at most 20% (upper 95% bound).
+The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 117-skill default standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none, below our target bars of at least 70% and at most 20% (upper 95% bound).
 
-**Historical measurement boundary:** measured with the [resolver bench](bench/README.md) on **linked GBrain 0.60.769.0** (up to 5 skills per message, gate 0.6) at pre-export commit `c3b76aa` (54 gskills default skills beside 50 GBrain skills; 664 held-out skill requests and 456 held-out no-skill requests). The live catalog now holds 193 skills across all sets (148 standalone, 123 default standalone). Archived files stay in [bench/results/](bench/results/) (`pub-7` and `pub-7-all-sets`), and `bun bench/recount.ts` reproduces every number below directly.
+**Historical measurement boundary:** measured with the [resolver bench](bench/README.md) on **linked GBrain 0.60.769.0** (up to 5 skills per message, gate 0.6) at pre-export commit `c3b76aa` (54 gskills default skills beside 50 GBrain skills; 664 held-out skill requests and 456 held-out no-skill requests). The live catalog now holds 193 skills across all sets (148 standalone, 117 default standalone). Archived files stay in [bench/results/](bench/results/) (`pub-7` and `pub-7-all-sets`), and `bun bench/recount.ts` reproduces every number below directly.
 
 | Setup | Right skill shown | A skill shown when none was needed |
 |---|---|---|
