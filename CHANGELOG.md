@@ -20,6 +20,8 @@ Six new skills in a new set, `extras`. A normal install leaves them out; add the
 
 - A job that couldn't do its work now says so. From level 2 up, Claude Code and Codex refuse a call that sends, spends, deletes or publishes when nobody is there to approve it, as in `claude -p` or `codex exec`, and the job still ended as a success. Now the job's answer begins with what was refused and the command that allows it, such as `gskills guard allow send_email`, and your next session tells you once. What is refused hasn't changed. `check-run.mjs` also knows the words Codex 0.180.0 uses for a refusal.
 
+- A new README: what gskills does for you, with real results, one install command, and how to update, turn off the usage counts and remove it. The benchmark tables moved to `docs/routing-bench.md`.
+
 ## 1.6.0 (2026-12-29)
 
 - `context-usage` no longer gives a total it can't prove. On an OpenClaw in use for months it could take a request from the middle of a conversation for the first one, because OpenClaw had cleared or packed the older messages. Now the log has to go back without a gap to where the conversation began; otherwise another conversation is taken, and if none will do, the total is "not known". When less than 80% of a total is explained, the first sentence says how much is explained and that the rest isn't known. For an older Codex it also says why: that version doesn't write its tools into its log. And it reads only the days you ask about, so a 6 GB database takes seconds instead of half a minute and a tenth of the memory. `cost-audit` and `outcome-audit` read less in the same way.

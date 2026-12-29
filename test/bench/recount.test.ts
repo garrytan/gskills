@@ -13,11 +13,11 @@ const rowFiles = () => [
   ...readdirSync(join(ROOT, 'bench', 'routing')).filter(d => d.startsWith('w')).flatMap(d => readdirSync(join(ROOT, 'bench', 'routing', d)).filter(f => f.endsWith('.jsonl')).map(f => join(ROOT, 'bench', 'routing', d, f))),
 ];
 
-test('the recount of the committed runs gives the numbers the main README publishes', () => {
+test('the recount of the committed runs gives the numbers docs/routing-bench.md publishes', () => {
   const run = Bun.spawnSync(['bun', join(ROOT, 'bench', 'recount.ts')], { cwd: ROOT });
   const out = run.stdout.toString();
   expect(run.exitCode).toBe(0);
-  const section = readFileSync(join(ROOT, 'README.md'), 'utf8').split('## What the routing bench measured')[1].split('\n## ')[0];
+  const section = readFileSync(join(ROOT, 'docs', 'routing-bench.md'), 'utf8').split('## What the routing bench measured')[1].split('\n## ')[0];
   const counts = [...section.matchAll(/^\| .+ \| (\d+ of \d+ \(\d+\.\d%\)) \| (\d+ of \d+ \(\d+\.\d%\)) \|$/gm)];
   expect(counts.length).toBe(4);
   for (const m of counts) expect(out).toContain(' | ' + m[1] + ' | ' + m[2] + ' |');

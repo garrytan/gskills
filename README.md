@@ -1,132 +1,162 @@
 # gskills
 
-gskills gives AI coding and personal agents 193 tested `SKILL.md` workflows (PDFs, diagrams, QR codes, spreadsheets, slide decks, security and UI audits, legal review, local data and stats, GTM and SEO audits, web research, media, travel guides, product briefs, hardware mechanics, website procedural memory, agent brain backups and recovery, and briefings) with local per-turn routing, so the right skill loads on demand instead of filling the system prompt. 142 catalog skills need no database across Claude Code, Codex, Hermes, Gemini CLI, Pi, Grok Build, Grok Bot, Muse, OpenClaw, QM (self-contained skills on isolated imports), and any Agent Skills harness; 45 more unlock when you link [GBrain](https://github.com/garrytan/gbrain).
+**Ask for the thing you want. You don't have to remember which skill does it.**
 
-## Quickstart
+gskills gives the AI agent you already use a library of tested instructions, called skills, for jobs that agents often get half right: a poster you can print, a diagram you can read, a check of its own work. You ask in your own words, and your agent finds the skill that fits and follows it. It's free, and it works with Claude Code, Codex, OpenClaw and [others](#which-programs-it-works-with).
 
-**Prerequisites:** Git, [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11+ (Node.js 22+ or Bun to embed `@gskills/core`), and at least one supported harness on `PATH` (`claude`, `codex`, `hermes`, `gemini`, `grok`, initialized `muse`, or `pi` via `--harness pi`). Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.849.0+ for the 45 brain-required skills. No API keys are needed for standalone install or offline routing.
+## What you can ask for
 
-**Before you install:** on Claude Code 2.1.332+ and Codex 0.172.0+, the default level makes your agent ask you before it uses any of the [MCP tools that send, spend, delete or publish](docs/guarded-tools.md). In runs with nobody there to answer, such as `claude -p` or `codex exec`, those calls are refused and the run still exits 0. Add `--level 1` to install without this ([The guard](docs/guard.md)).
+We typed these three requests into Claude Code with gskills v1.6.0. This is what came back, first try.
 
-Clone and install into every supported harness found on `PATH`:
+> Make a poster for our school bake sale: Saturday March 6, 10 to 2, in the gym. Everything $2.
+
+> Draw a diagram of how a sourdough loaf goes from starter to oven.
+
+<p align="center">
+  <img src="docs/images/bake-sale-poster.png" width="46%" alt="Print-ready poster: BAKE SALE in big red letters, a cookie with a bite out of it that says Everything $2, and the date, time and place">
+  <img src="docs/images/sourdough.svg" width="42%" alt="Diagram with eight steps, from feeding the starter to baking the loaf, with the time each step takes">
+</p>
+
+The poster is a one-page PDF, ready to print. The diagram is an SVG file that opens in any browser.
+
+> What is filling up your context, and what of it do I never use?
+
+"Claude Code reads 27,905 tokens before your first message, on every request. About 29% of that was added to it." The largest added part turned out to be gskills' own list of skills. It tells on us, too.
+
+[More things to ask for](docs/jobs.md) · [Every skill](docs/catalog.md)
+
+## Install
+
+You need [Git](https://git-scm.com), [Bun](https://bun.sh), [Node.js](https://nodejs.org) 22.15 or newer, and a program your agent runs in, such as Claude Code or Codex. Posters and other print pages also need Chrome or Chromium.
 
 ```bash
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable
 ```
 
-Without GBrain, this installs 117 default standalone skills (leaving 31 opt-in-only skills off unless selected) and builds a local offline index. The installer writes `gskills` to `~/.bun/bin` (add it to `PATH` if prompted) and tells you once when a new version is out, without installing it. `gskills updates auto` installs new versions by itself, and `gskills updates off` never looks for them ([Automatic sync](docs/sync.md)). In Codex, approve new hooks via `/hooks` before starting a session. Pass `--harness <name>` to target one harness, `--set <name>` to narrow a standalone install, or `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` for a pinned release ([Install and upgrade](docs/install.md)).
+It finds the agent programs on your computer and sets up each one. In Codex, type `/hooks` afterwards and approve the new entries. Pi, Grok Bot and OpenClaw need [a small addition](#which-programs-it-works-with).
 
-### Worked example (standalone)
+**Now try it.** Start a new session and ask:
 
-Run a bundled standalone skill script directly, then verify your installation state:
+> Draw a diagram of how a sourdough loaf goes from starter to oven.
+
+A minute later you should have an `.svg` file to open in your browser. If your agent draws something without the skill, name it: "use diagram-design". (With [GBrain](#gbrain) installed, run `gskills add documents` first.)
+
+**Good to know:** in Claude Code and Codex, your agent now asks you before it uses a connected tool that sends, spends, deletes or publishes, such as one that sends email. When nobody is there to answer, as in a nightly job, the tool is refused. If you don't want that, run `gskills level 1`. [The four levels](docs/levels.md) · [Which tools ask](docs/guarded-tools.md)
+
+If your terminal can't find `gskills`, add `~/.bun/bin` to your `PATH`. For anything else, `gskills doctor` checks the install, and [Troubleshooting](docs/troubleshooting.md) has the fixes.
+
+## Ask your agent whether it's working well
+
+Agents say "done" a lot. These four skills go and look. The answers are real, from the computer that made the poster above.
+
+| Ask | What came back |
+|---|---|
+| Did my agent really finish what it said it finished? | "13 of 14 claims are true right now. 1 can't be checked." Then a table with what it looked at for each one. |
+| What do my scheduled jobs cost? | What each job cost in dollars, and what to change. The poster above was the most expensive one: $0.292. |
+| Are my scheduled jobs really working? | "No sign of trouble in the one scheduled job, but not all is certain. 1 is worth a look." |
+| What is filling up your context? | The token count above, and which skills, servers and files you never use. |
+
+They only look, and change nothing. The skills are [outcome-audit](skills/outcome-audit/SKILL.md), [cost-audit](skills/cost-audit/SKILL.md), [cron-doctor](skills/cron-doctor/SKILL.md) and [context-usage](skills/context-usage/SKILL.md).
+
+## Make it yours
+
+Change any skill, or add your own, in `~/.gskills/skills`. Updates keep your changes, and gskills saves every version on your computer:
 
 ```bash
-node ~/gskills/skills/qr-code/scripts/qr.mjs --svg ./proof.svg https://example.com
-# Output (stderr): {"version":2,"level":"M","size":25,"png":null,"svg":"./proof.svg"}
-
-gskills doctor           # confirms installed files and plugin bundles match the sealed receipt
-gskills sets             # shows installed sets, 193 catalog skills, and 45 linkable brain skills
-gskills status           # reports harnesses, sets, and credential readiness
+gskills mine save                  # save your changes now
+gskills mine log diagram-design    # every version you saved
+gskills mine undo diagram-design   # back to the version before
+gskills mine drop diagram-design   # back to our version
 ```
 
-In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.svg for https://example.com"* routes `qr-code` alongside the three level-2 habit pins (`context-now`, `live-state-check`, `tool-loop-breaker`); casual messages (*"Thanks!"*) suggest no task skill. See [Jobs gskills does today](docs/jobs.md) for standalone vs. linked prompts and [Skill catalog](docs/catalog.md) for all 193 skills.
+Nothing you write there is sent to us. [Your own skills](docs/my-skills.md)
 
-## Use gskills with any agent
+To see the groups of skills you can add, run `gskills sets`. `gskills add hardware` adds one, and `gskills remove hardware` takes it out again. A shorter list leaves your agent more room.
 
-| Agent / Harness | Quick setup | Integration & docs |
-|---|---|---|
-| **Claude Code** / **Codex** | `~/gskills/install.mjs --yes --harness claude-code` *(or `codex`; opt-in `--resolver-only` on Claude Code)* | Levels 0-3: local per-turn routing, pinned habits, MCP guard lock, opt-in zero-startup-token hooks ([Install](docs/install.md), [Resolver-only](docs/install.md#resolver-only-mode---resolver-only----no-resolver-only)) |
-| **Hermes Agent** | `~/gskills/install.mjs --yes --harness hermes --resolver-only` | Levels 0-3: `skills.external_dirs` or low-idle path-routed hooks ([Hermes Agent](docs/hermes.md)) |
-| **Gemini CLI** | `~/gskills/install.mjs --yes --harness gemini --standalone` | Native resolver-only: `BeforeAgent`/`SessionStart`/`AfterTool` hooks + `context.includeDirectories` ([Gemini CLI](docs/install.md#gemini-cli)) |
-| **Pi** | `~/gskills/install.mjs --yes --harness pi --standalone` | Native resolver-only: in-process `gskills-resolver` extension with GBrain yield ([Pi](docs/install.md#pi)) |
-| **Grok Build** | `~/gskills/install.mjs --yes --harness grok` | Level 0: native local `gsk` plugin with 0 Claude collisions ([Harnesses](docs/harnesses.md)) |
-| **Grok Bot** | `~/gskills/install.mjs --yes --harness grok-bot` | Level 0: projects standalone skills into workflow directories with absolute helper paths ([Grok Bot](docs/harnesses.md#grok-bot)) |
-| **Muse Code** | `muse --version && ~/gskills/install.mjs --yes --harness muse --set <name>` *(or opt-in `--resolver-only`)* | Level 0: native local `gsk` plugin (`--set` under 32 KB cap) or opt-in v1 hooks via `--resolver-only` ([Muse Code](docs/install.md#muse-code)) |
-| **OpenClaw** | `GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --yes` *(or `--openclaw-workspace <dir>`, or pinned `--release`)* | Standalone linked `gskills-skill-resolver` plugin (`before_prompt_build` + `gskills_read`), stdin meta-skill, or GBrain `skills.load.extraDirs` ([OpenClaw](docs/install.md#openclaw)) |
-| **[QM](https://github.com/yc-software/qm)** | Admin UI -> Skills -> Skill packs: register `https://github.com/garrytan/gskills` | Governed org/team/project skill pack import, no deploy token ([QM](docs/install.md#qm)) |
-| **Any other agent** *(Cursor, Windsurf, Cline, Goose, local LLM)* | Symlink `~/gskills/skills/<name>` or embed [`@gskills/core`](packages/core/README.md) (Node.js 22+ or Bun) | Standard `SKILL.md` folders (148 standalone in [`brain-modes.json`](brain-modes.json)) ([Any other agent](docs/install.md#any-other-agent)) |
+## Updates
 
-## Production receipts
+gskills tells you once when a new version is out, and installs nothing by itself.
 
-- **99.4% smaller per-turn skill prompt (`p50`):** on 85 suggested turns (of 218 active resolutions on a live 383-skill personal OpenClaw agent, Dec 4-7, 2026), `p50` skill context fell from `154,902 B` (~38,689 tokens) to `955 B` (~239 tokens). Amortized mean across 214 non-timeout turns was `352 B` (~88 tokens), with `4/218` hitting the `100 ms` deadline, `13 ms` `p50` hook latency, and 47.2% (`17/36`) read follow-through ([Real-world production receipts](docs/production-receipts.md)).
-- **7-harness idle-token and recall proof (520 controlled live trials):** routing via `@gskills/core` cut Hermes Agent idle overhead from `+2,561` to `+12` tokens (`-99.5%`, lifting recall from `8/10` to `10/10`), saved `6,700-7,700` startup tokens on Claude Code and Codex at `10/10` recall, and cut Capy idle overhead `98.2%` (`+4,917 -> +89` tokens) with `0` false loads ([Supported harnesses](docs/harnesses.md#7-harness-idle-token-and-resolver-recall-proof)).
-- **Zero-overwrite additive install and local verification:** Level-0 OpenClaw install left out 76 gskills copies that overlapped host skills, keeping host skills untouched. Run `node tools/harness-proof/run.mjs --offline --harness auto` to reproduce offline host or container proofs locally (add `--docker` for containers).
+```bash
+gskills sync            # update now
+gskills updates auto    # install new versions by itself
+gskills updates off     # never look for new versions
+```
 
-## Levels, guardrails, and limits
+## What gskills sends
 
-Default level is `2`. Change anytime with `gskills level <0-3>` (`gskills level 0` disables pinned habits and automatic guard locks; [Levels](docs/levels.md), [Guard](docs/guard.md)), or run `gskills uninstall --yes` to remove gskills across harnesses while keeping your edits ([Go back or uninstall](docs/uninstall.md)).
+Usage counts, at most once a day and without your name or an ID: whether installs, updates and checks worked, which of our skills were used and how often, your gskills version and your kind of system. **Never** your prompts, files, folder names, error text or the names of your own skills.
 
-| Level | Name | Behavior on a linked install (standalone keeps the three always-on pins; session briefs need GBrain) |
-|---|---|---|
-| 0 | quiet | No pinned skills and no session brief; skills load on request or resolver suggestion. |
-| 1 | assist | Pins live-source verification, tool retry limits, and clock/calendar checks with an ask-before-acting reminder. |
-| 2 | proactive | Adds session-start briefs (drafts only, never sends) plus enforced MCP permission locks on Claude Code 2.1.332+ and Codex 0.172.0+. |
-| 3 | chief of staff | Adds task-list checks, inbox triage, and (with `comms`) a Slack digest at session start. |
+Outside Europe the counts are on for a new install, and the installer tells you. In Europe it asks first. Nothing goes out before the next day.
 
-**Honest limits:**
+```bash
+gskills telemetry show   # see what is sent
+gskills telemetry off    # turn it off
+```
 
-- **Offline word-matching accuracy:** in the archived linked-GBrain baseline below, word matching scored below our 70% right-skill and 20% false-trigger bars. Naming a skill directly ("use qr-code") remains fastest, and keeping installed sets focused reduces false triggers.
-- **Shared helper scripts:** 43 scripts across 33 skills import `../../../lib/` and expect a full `~/gskills` clone (or symlinks pointing into it). Isolated single-skill copies (such as QM pack imports) run pure-instruction and self-contained skills only.
-- **Harness and feature boundaries:** Muse Code compacts skill metadata past 32 KB (narrow with `--set <name>`); Codex logs suggested skills (`skill-surfaced.json`) without verified activation hooks yet; built-in session briefs and read-only Gmail/Calendar sync require linking [GBrain](https://github.com/garrytan/gbrain) ([Connect your mail and calendar](docs/mail-and-calendar.md)).
+[Everything about usage counts](docs/telemetry.md)
 
-## What the routing bench measured
+## Remove it
 
-The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 117-skill default standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none, below our target bars of at least 70% and at most 20% (upper 95% bound).
+```bash
+gskills uninstall
+```
 
-**Historical measurement boundary:** measured with the [resolver bench](bench/README.md) on **linked GBrain 0.60.769.0** (up to 5 skills per message, gate 0.6) at pre-export commit `c3b76aa` (54 gskills default skills beside 50 GBrain skills; 664 held-out skill requests and 456 held-out no-skill requests). The live catalog now holds 193 skills across all sets (148 standalone, 117 default standalone). Archived files stay in [bench/results/](bench/results/) (`pub-7` and `pub-7-all-sets`), and `bun bench/recount.ts` reproduces every number below directly.
+It takes out the skills, the command and its entries in your agent programs' settings. First it lists them and asks once. Skills you changed or added are moved to a folder in your home whose name starts with `gskills-kept-`, and their saved versions stay in `~/.gskills/mine`. Then delete the download, `~/gskills`. [Go back or uninstall](docs/uninstall.md)
 
-| Setup | Right skill shown | A skill shown when none was needed |
-|---|---|---|
-| Claude Code | 352 of 664 (53.0%) | 202 of 456 (44.3%) |
-| Claude Code with gstack | 312 of 664 (46.9%) | 269 of 456 (59.0%) |
-| Codex | 352 of 664 (53.0%) | 202 of 456 (44.3%) |
-| Codex with gstack | 332 of 664 (50.0%) | 204 of 456 (44.8%) |
-| Bar for the first release | at least 70% | at most 20% (upper 95% bound) |
+## How it works
 
-**What each set costs (archived `pub-7` on Claude Code, GBrain 0.60.769.0):**
+A skill is a folder with a `SKILL.md` file: the steps to follow, the mistakes to avoid and sometimes a script.
 
-| Set | Skills | Right skill on default-set requests | A skill shown when none was needed | Claude Code listing |
-|---|---|---|---|---|
-| comms | 2 | +0.1 points | -0.4 points | +180 tokens |
-| meetings | 1 | +0.0 points | +0.5 points | +100 tokens |
-| work-habits | 7 | -1.3 points | +0.9 points | +768 tokens |
-| scheduled-jobs | 5 | -0.2 points | +0.3 points | +615 tokens |
-| agent-upkeep | 6 | -0.7 points | +2.2 points | +619 tokens |
-| publishing-checks | 6 | -0.5 points | -0.2 points | +710 tokens |
-| documents | 5 | +0.1 points | +2.5 points | +476 tokens |
-| writing | 8 | -1.4 points | +1.1 points | +777 tokens |
-| exports | 4 | +0.4 points | +2.0 points | +373 tokens |
-| comedy | 1 | +0.3 points | +0.9 points | +90 tokens |
-| media | 6 | -0.7 points | +0.3 points | +611 tokens |
-| coding | 5 | -1.1 points | +1.1 points | +508 tokens |
-| self-host | 7 | -1.3 points | +0.7 points | +740 tokens |
-| video | 4 | -0.5 points | +0.9 points | +425 tokens |
-| events | 4 | -1.0 points | +0.9 points | +428 tokens |
-| **all 15 sets** | **71** | **-6.2 points** (352 to 311 of 664) | **+5.5 points** (202 to 227 of 456) | **+7,418 tokens** (9,599 to 17,017) |
+```mermaid
+flowchart TD
+    A["You ask in your own words"] --> B["gskills looks for skills that fit,<br>on your computer"]
+    B --> C["Your agent sees a short suggestion"]
+    C --> D["It opens the skill and follows it"]
+```
 
-With every set installed, requests for the optional sets' own skills got the right skill 377 of 443 times (85.1%). Each single set changes the net count of either kind of request by at most 11, and flips the result of at most 37 requests of one kind (right to wrong or wrong to right, counted separately). Percentages are rounded against gskills; 40 held-out requests were read while writing some optional-set skills, and 128 labels were updated where two blind model readers agreed ([amendment 5](bench/PREREG.md#amendment-5-2026-11-23)).
+The lookup needs no account and no API key. A few skills use an outside service and need your own key for it; `gskills status` names them. In programs without this lookup, your agent picks from the list of skills itself.
 
-## History and evaluation provenance
+## Which programs it works with
 
-This public repository starts at `v1.0.0` as a single clean export from a private development repository; pre-export hashes (`c3b76aa`, `b4da61e`, `4301af5`) in [bench/](bench/README.md) and [cases/](cases/README.md) are archived provenance labels rather than commits in this repository.
+| Program | What to do |
+|---|---|
+| Claude Code, Gemini CLI, Grok Build, Hermes Agent | The install command above finds them. |
+| Codex | The same. Then approve the new entries in `/hooks`. |
+| Muse Code | The same, once you have opened Muse Code at least once. |
+| Pi | Add ` --harness pi` to the end of the install command. |
+| Grok Bot | Add ` --harness grok-bot` to the end of the install command. |
+| OpenClaw | Use the command below. |
+| [QM](https://github.com/yc-software/qm) | In the admin page, under Skills, Skill packs, add `https://github.com/garrytan/gskills`. |
+| Cursor, Windsurf, Cline, Goose and others | Link the skill folders you want into the program's own skills folder. [How](docs/install.md#any-other-agent) |
 
-- **Reproducible here:** `bun bench/recount.ts` reproduces every routing table above from [bench/results/](bench/results/) (the install command leaves that folder out; run `git sparse-checkout disable` first), `node tools/cases/recount-phase1.mjs --check` verifies Phase 1 receipts in [cases/phase1-results/](cases/phase1-results/), and [bench/README.md](bench/README.md#run-it) explains running fresh measurements.
-- **Not in this export:** pre-export commits, 60 pre-launch removed rows ([amendment 21](bench/PREREG.md#amendment-21-2026-11-28)), and sealed evaluation sets.
-- **Paid linked-GBrain picker checkpoint:** a separate archived checkpoint on linked GBrain `0.60.794.0` using the optional paid model picker passed both the 70% and 20% bars across all four setups ([checkpoint-794-picker](bench/results/checkpoint-794-picker/summary.md), [checkpoint-794-picker-all-sets](bench/results/checkpoint-794-picker-all-sets/summary.md), [amendment 22](bench/PREREG.md#amendment-22-2026-12-02)); that measured the paid linked picker, not the free offline standalone default.
+To choose the programs yourself, name them: `~/gskills/install.mjs --yes --release stable --harness claude-code,pi`.
 
-## Docs
+**OpenClaw** keeps its skills in a folder of its own. Run this as the user OpenClaw runs as:
 
-- [Skill catalog](docs/catalog.md) (all 193 skills, sets, and unasked behavior)
-- [Jobs gskills does today](docs/jobs.md) (standalone vs. linked example prompts)
-- [Install and upgrade](docs/install.md) (all harnesses, QM, OpenClaw, pinned releases)
-- [Supported harnesses and proof matrix](docs/harnesses.md) and [Real-world production receipts](docs/production-receipts.md)
-- [Automatic sync and OS scheduling](docs/sync.md) (`gskills sync`, recurring schedules, local discovery)
-- [Proposing local skill improvements upstream](docs/proposing.md) (`gskills reconcile status`, zero-network privacy-firewalled `gskills propose`)
-- [Core resolver library (`@gskills/core`)](packages/core/README.md) and [Skill resolver](docs/skill-resolver.md)
-- [Levels](docs/levels.md), [Sets](docs/sets.md), [Guard](docs/guard.md), and [Connect your mail and calendar](docs/mail-and-calendar.md)
-- [Usage counts](docs/telemetry.md) (on for new installs outside Europe, asked in Europe; `gskills telemetry off` turns them off)
-- [Go back or uninstall](docs/uninstall.md), [Troubleshooting](docs/troubleshooting.md), and [All docs](docs/README.md)
+```bash
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --yes --release stable --harness openclaw
+```
 
-## Project
+Then set `GSKILLS_HOME` to the same folder in OpenClaw's environment. [More about OpenClaw](docs/install.md#openclaw)
 
-- [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and [LICENSE](LICENSE) (MIT).
+### GBrain
+
+[GBrain](https://github.com/garrytan/gbrain) is our memory for agents, a separate free program. You don't need it, but 45 more skills work with it; if you add it later, run `gskills link-brain`.
+
+## Honest limits
+
+- **It doesn't always suggest the right skill.** In our published test, the free lookup showed the right skill for 352 of 664 requests (53.0%), and showed one for 202 of 456 requests (44.3%) that needed none. That was Claude Code with an older version of gskills and GBrain. Your agent decides what it opens, though: in a [small trial](docs/harnesses.md#7-harness-idle-token-and-resolver-recall-proof) of ten requests that didn't name a skill, Claude Code opened the right one for 9 and Codex for 10. Naming the skill is the sure way. [The whole measurement](docs/routing-bench.md)
+- **Small models sometimes skip the skill** and answer from memory. Name the skill, or use a larger model.
+- **macOS and Windows get less testing than Linux.** Our automated tests run on Linux. We installed v1.6.0 on one Mac laptop, and it worked. On Windows we only test that gskills starts, and it needs Bun 1.4 or newer.
+- **Skills make mistakes too.** Look at the result before you print 200 copies.
+
+## More
+
+- **Use it:** [things to ask for](docs/jobs.md), [every skill](docs/catalog.md), [how much your agent does unasked](docs/levels.md), [mail and calendar](docs/mail-and-calendar.md)
+- **Set it up:** [every install option](docs/install.md), [automatic updates](docs/sync.md), [Hermes Agent](docs/hermes.md), [troubleshooting](docs/troubleshooting.md)
+- **What we measured:** [on a real agent with 383 skills](docs/production-receipts.md), [in seven agent programs](docs/harnesses.md), [how often the right skill is suggested](docs/routing-bench.md)
+- **Build with it:** [the lookup as a library, `@gskills/core`](packages/core/README.md), [suggest a better skill](docs/proposing.md), [contribute](CONTRIBUTING.md)
+- [All docs](docs/README.md), [what's new](CHANGELOG.md), [report a security problem](SECURITY.md), [notices for others' work](THIRD_PARTY_NOTICES.md)
+
+MIT licensed. See [LICENSE](LICENSE).

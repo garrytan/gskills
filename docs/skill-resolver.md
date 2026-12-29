@@ -94,7 +94,7 @@ Other reasons a skill doesn't show (standalone and linked):
 
 ## Why a skill showed when you didn't need one
 
-The default offline matcher compares words, not meaning, so a message that happens to share words with a skill can pull it in. In our historical linked-GBrain benchmark (measured on GBrain 0.60.769.0 at pre-export development commit `c3b76aa`, not the 82-skill standalone install; see the [bench numbers](../README.md#what-the-routing-bench-measured) and [provenance note](../README.md#history-and-evaluation-provenance)), that happened on 44.3% to 59.0% of requests that needed no skill, depending on the setup. Each block costs a few hundred tokens. Keeping your installed sets focused helps.
+The default offline matcher compares words, not meaning, so a message that happens to share words with a skill can pull it in. In our historical linked-GBrain benchmark (measured on GBrain 0.60.769.0 at pre-export development commit `c3b76aa`, not the 82-skill standalone install; see the [bench numbers](routing-bench.md#what-the-routing-bench-measured) and [provenance note](routing-bench.md#history-and-evaluation-provenance)), that happened on 44.3% to 59.0% of requests that needed no skill, depending on the setup. Each block costs a few hundred tokens. Keeping your installed sets focused helps.
 
 ## Composable skills (`composes:`)
 
