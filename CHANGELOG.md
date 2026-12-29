@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 (2026-12-29)
 
 A new install starts with a shorter list of skills: 49 with GBrain instead of 62, and 27 without GBrain instead of 117. **An install you already have keeps every skill**, also the ones you never used, and a skill you switched off stays off. A short list costs less of your agent's context, and Claude Code no longer has to cut the descriptions your agent chooses by.
 
@@ -13,6 +13,8 @@ A new install starts with a shorter list of skills: 49 with GBrain instead of 62
 - `--set <name>` now always adds to the default list. Without GBrain it used to leave out all other sets.
 
 - GSkills can now come with GBrain. When a coming GBrain release connects Claude Code or Codex for the first time, it can add GSkills in the same step, without a question. Every skill is there when you ask for it, nothing speaks up by itself, and GBrain works even when this step fails. Whoever has GSkills already, or removed it, is left alone. Connect a second program later, and `gbrain setup codex --gskills` adds GSkills there too. Usage counts start only for somebody new to both, and never for somebody who only updates GBrain. Each release now also has a small install archive with its checksum for this.
+
+- When two gskills commands started a usage report at the same moment, that day's usage counts could get lost. Now they are kept. Counts were never too high.
 
 - Installing or updating GSkills no longer switches GBrain's own hooks back on. If you connected GBrain with `--no-hooks`, the installer turned those hooks on. If that happened to you, `gbrain setup claude-code --no-hooks` takes them away again, and now they stay away.
 
