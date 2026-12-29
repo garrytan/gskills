@@ -117,12 +117,10 @@ It takes out the skills, the command and its entries in your agent programs' set
 
 A skill is a folder with a `SKILL.md` file: the steps to follow, the mistakes to avoid and sometimes a script.
 
-```mermaid
-flowchart TD
-    A["You ask in your own words"] --> B["gskills looks for skills that fit,<br>on your computer"]
-    B --> C["Your agent sees a short suggestion"]
-    C --> D["It opens the skill and follows it"]
-```
+1. You ask in your own words.
+2. gskills looks for skills that fit, on your computer.
+3. Your agent sees a short suggestion.
+4. It opens the skill and follows it.
 
 The lookup needs no account and no API key. A few skills use an outside service and need your own key for it; `gskills status` names them. In programs without this lookup, your agent picks from the list of skills itself.
 
