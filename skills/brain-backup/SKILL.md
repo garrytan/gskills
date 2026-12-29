@@ -6,6 +6,7 @@ triggers:
   - "back up my agent and everything it knows"
   - "back up my agent, the entire agent brain"
   - "schedule an encrypted backup of my agent brain"
+  - "set up a backup of my agent"
   - "check that my agent brain backup is ready"
   - "prove the agent brain backup actually restores on a fresh host"
   - "build an off-host recovery kit for the agent brain"
@@ -81,9 +82,9 @@ credentials:
 
 # Agent brain backup and cold-restore verification
 
-Back up a self-hosted AI agent brain (Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers) into encrypted `restic` via `archive-data`. When the owner asks, prove it survives on a fresh host via `restore-data` with the original offline.
+Back up a self-hosted agent brain (Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers) into encrypted `restic` via `archive-data`. When the owner asks, prove it survives on a fresh host via `restore-data` with the original offline.
 
-Keep host-specific paths, bucket URLs, schedules, and runbooks private in your operator config.
+Keep host paths, bucket URLs, schedules, and runbooks private in your operator config.
 
 Already lost the machine? Use `brain-restore`; it runs sections 4 and 5 without making a backup.
 

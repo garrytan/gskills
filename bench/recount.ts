@@ -8,7 +8,7 @@
  *
  * It checks that each committed run's per-row results add up to the numbers in
  * its results.json, rates and 95% bounds included, re-scores the Amendment 5 run (pub-1) under the current row
- * labels, and prints the numbers the main README publishes: the default-set
+ * labels, and prints the numbers docs/routing-bench.md publishes: the default-set
  * table, the cost of all optional sets together and of each set alone.
  * It also prints the OpenClaw run (openclaw-1) and the crowded catalog's paired change (Amendment 15),
  * and the baseline resets' steps: Amendment 21 (pub-7 and before-recopy re-scored
@@ -75,7 +75,7 @@ function table(dir: string, title: string): void {
   }
 }
 
-/** Pair a run's default-set rows with its rows with optional sets, by row id, the way the README's set table does. */
+/** Pair a run's default-set rows with its rows with optional sets, by row id, the way the set table in docs/routing-bench.md does. */
 function withSets(dir: string, setup: string, defaultDir = dir) {
   const a = readRows(join(defaultDir, 'rows-' + setup + '.jsonl')), b = readRows(join(dir, 'rows-' + setup + '-with-sets.jsonl'));
   const sk: Array<[boolean, boolean]> = [], ns: Array<[boolean, boolean]> = [];
