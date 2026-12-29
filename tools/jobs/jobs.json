@@ -195,6 +195,13 @@
       "say": "Did my agent really finish what it said it finished?",
       "skill": "outcome-audit",
       "needs": "Node.js 22.13+ and the logs Claude Code, Codex or OpenClaw already keep, or a report you name. For GitHub, the GitHub CLI signed in (gh auth login), or public repositories without it. It only looks, and sends nothing else."
+    },
+    {
+      "title": "Clean up a large skill library",
+      "mode": "standalone",
+      "say": "I have too many skills and half of them overlap. Clean up my skill library.",
+      "skill": "skill-library-cleanup",
+      "needs": "Your skills in a git repository, and Node.js 20+. Finding overlaps and removing exact copies is free. Testing a merge takes more than 100 model calls: you hear the number and the rough cost first, and nothing starts or goes without your yes."
     }
   ]
 }

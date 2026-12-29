@@ -1,0 +1,14 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human",
+  "updated_at": "2026-12-29",
+  "do_not_use_when": [
+    "Split one skill or share rules between skills (use skill-author instead).",
+    "Check that the files and scripts a skill names exist (use skill-promise-audit instead).",
+    "See which skills you never use or what they take in context (use context-usage instead).",
+    "Bring an update into a skill you edited (use upstream-skill-sync instead).",
+    "Tidy ordinary code or find duplicate code (use refactor instead).",
+    "Sort a photo library, music library, media library or component library, or list job skills for a CV."
+  ]
+}

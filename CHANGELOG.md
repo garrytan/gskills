@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New `skill-library-cleanup` skill, in the `agent-upkeep` set. Say "I have too many skills" and it finds exact copies and skills that overlap, and gives you one list: keep, merge, retire. Nothing goes without your yes. Before a merge it saves the old skill byte for byte, then tests old against new with questions the merging agent never sees; if the merged one does worse, you keep both. You hear how many model calls a test takes and roughly what it costs before it starts. One command brings a skill back. Skills that gskills installed are left alone; `gskills skills off <name>` turns those off.
+
 ## 1.6.0 (2026-12-29)
 
 - `context-usage` no longer gives a total it can't prove. On an OpenClaw in use for months it could take a request from the middle of a conversation for the first one, because OpenClaw had cleared or packed the older messages. Now the log has to go back without a gap to where the conversation began; otherwise another conversation is taken, and if none will do, the total is "not known". When less than 80% of a total is explained, the first sentence says how much is explained and that the rest isn't known. For an older Codex it also says why: that version doesn't write its tools into its log. And it reads only the days you ask about, so a 6 GB database takes seconds instead of half a minute and a tenth of the memory. `cost-audit` and `outcome-audit` read less in the same way.
