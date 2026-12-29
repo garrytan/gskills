@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { printPdf } from "../../../lib/browser.mjs";
 import { findChrome, launch } from "../../../skills/page-layout/scripts/cdp.mjs";
-import { snappedPages } from "../../../skills/page-layout/scripts/letterspacing.mjs";
+import { snappedPages, spacingReport } from "../../../skills/page-layout/scripts/letterspacing.mjs";
 
 const root = join(import.meta.dir, "../../..");
 const script = join(root, "skills/page-layout/scripts/letterspacing.mjs");
@@ -32,6 +32,21 @@ test("does not flag 10 pt Courier, whose letters are 8 pixels wide by design", (
     return texts.map((t) => { const n = t.replaceAll("&amp;", "&").length, w = word(x, 50 + l * 12, t, n * 6); x += (n + 1) * 6; return w; }).join("\n");
   });
   expect(snappedPages('<page width="612" height="792">' + lines.join("\n") + "</page>")[0].bad).toBe(false);
+});
+
+test("checks clean fixed-pitch text instead of skipping it", () => {
+  const pitch = (letter) => '<page width="612" height="792">' + Array.from({ length: 5 }, (_, l) => {
+    let x = 72;
+    return Array.from({ length: 8 }, (_, w) => { const text = w % 2 ? "var" : "return", n = text.length, out = word(x, 50 + l * 12, text, n * letter); x += (n + 1) * letter; return out; }).join("\n");
+  }).join("\n") + "</page>";
+  expect(snappedPages(pitch(6))[0].bad).toBe(false);
+  expect(snappedPages(pitch(3.61))[0]).toMatchObject({ words: 35, bad: false });
+});
+
+test("the report line comes back for a missing file", () => {
+  const report = spacingReport(join(root, "no-such-file.pdf"));
+  expect(report.code).toBe(2);
+  expect(report.text).toMatch(/^SKIP .+not checked/);
 });
 
 test("an unreadable file is an error, never a pass", () => {

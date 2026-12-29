@@ -316,13 +316,13 @@ For **Claude Code**, **Hermes Agent**, and **Muse Code**, you can opt into path-
 
 ```bash
 # Bare form applies to every selected harness; comma-scoped form targets specific harnesses:
-~/gskills/install.mjs --yes --harness claude-code --resolver-only
-~/gskills/install.mjs --yes --harness muse --resolver-only
-~/gskills/install.mjs --yes --harness claude-code,muse --resolver-only=muse
+~/gskills/install.mjs --yes --release stable --harness claude-code --resolver-only
+~/gskills/install.mjs --yes --release stable --harness muse --resolver-only
+~/gskills/install.mjs --yes --release stable --harness claude-code,muse --resolver-only=muse
 
 # Switch back at any time (bare or comma-scoped):
-~/gskills/install.mjs --yes --harness claude-code --no-resolver-only
-~/gskills/install.mjs --yes --harness muse --no-resolver-only
+~/gskills/install.mjs --yes --release stable --harness claude-code --no-resolver-only
+~/gskills/install.mjs --yes --release stable --harness muse --no-resolver-only
 ```
 
 - **Upgrade precedence:** Existing plugin/default installs stay on their current carrier across upgrades and `gskills sync`; `gskills status` and `gskills doctor` print an optional one-line migration offer instead of switching silently.
@@ -335,9 +335,9 @@ For **Claude Code**, **Hermes Agent**, and **Muse Code**, you can opt into path-
 Verify Muse Code is on `PATH` and install a focused set so startup skill metadata stays under Muse Code's 32 KB compaction cap, or opt into `--resolver-only` hooks above:
 
 ```bash
-muse --version && ~/gskills/install.mjs --yes --harness muse --set <name>
+muse --version && ~/gskills/install.mjs --yes --release stable --harness muse --set <name>
 # or opt into zero-startup-metadata hooks:
-muse --version && ~/gskills/install.mjs --yes --harness muse --resolver-only
+muse --version && ~/gskills/install.mjs --yes --release stable --harness muse --resolver-only
 ```
 
 Run `gskills sets` to inspect available sets and narrow with `gskills remove <set>` if Muse prints a 32 KB catalog warning (see [Troubleshooting](troubleshooting.md)).
@@ -347,7 +347,7 @@ Run `gskills sets` to inspect available sets and narrow with `gskills remove <se
 Gemini CLI uses resolver-only mode natively (auto-detected when `gemini` is on `PATH`, or explicit with `--harness gemini`):
 
 ```bash
-~/gskills/install.mjs --yes --harness gemini --standalone
+~/gskills/install.mjs --yes --release stable --harness gemini --standalone
 ```
 
 - Config target: `$GEMINI_CLI_HOME/.gemini/settings.json` (default `~/.gemini/settings.json`; override with `--gemini-home <dir>`).
@@ -360,7 +360,7 @@ Gemini CLI uses resolver-only mode natively (auto-detected when `gemini` is on `
 Pi uses resolver-only mode natively via an in-process extension (explicit `--harness pi` required; Pi is not auto-detected):
 
 ```bash
-~/gskills/install.mjs --yes --harness pi --standalone
+~/gskills/install.mjs --yes --release stable --harness pi --standalone
 ```
 
 - Agent directory: `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`; override with `--pi-agent-dir <dir>`).

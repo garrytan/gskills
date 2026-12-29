@@ -1,9 +1,10 @@
 # gskills docs
 
-Short pages for someone using gskills with Claude Code, Codex, Hermes Agent, Grok Build, Muse Code, Grok Bot, OpenClaw, [QM](install.md#qm), or [any other Agent Skills-compatible harness](install.md#any-other-agent) (see [Use gskills with any agent](../README.md#use-gskills-with-any-agent) and [`@gskills/core`](../packages/core/README.md)).
+Short pages for someone using gskills with Claude Code, Codex, Hermes Agent, Grok Build, Muse Code, Grok Bot, OpenClaw, [QM](install.md#qm), or [any other Agent Skills-compatible harness](install.md#any-other-agent) (see [Which programs it works with](../README.md#which-programs-it-works-with) and [`@gskills/core`](../packages/core/README.md)).
 
 - [Jobs gskills does today](jobs.md): what to ask for, which skill does it and the command that installs it
 - [Supported harnesses and reproducible proof matrix](harnesses.md): Claude Code, Codex, Hermes Agent, Grok Build, Muse Code, and Grok Bot support levels, measured proof receipts, and how to reproduce locally
+- [How often the right skill is suggested](routing-bench.md): the archived routing bench, what each optional set costs, and where the evaluation files come from
 - [Real-world production receipts](production-receipts.md): before/after measurements from a 383-skill personal OpenClaw agent covering per-turn routing, Level-0 additive install, and graduated public skills, with caveats and local verification commands
 - [Hermes Agent](hermes.md): native Hermes installer, profile targeting, GBrain split ownership, and managed `--config-plan`
 - [Install and upgrade](install.md): including how to install a named release and check for updates

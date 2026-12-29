@@ -22,3 +22,4 @@
 {"intent":"back up this database","expected_skill":null}
 {"intent":"back me up in this argument","expected_skill":null}
 {"intent":"send it back to my agent","expected_skill":null}
+{"intent":"Set up a nightly backup so I can restore my agent from the backup","expected_skill":"brain-backup"}

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- "My computer got stolen, how do I get my agent back" now suggests `brain-restore`, and "set up a nightly backup so I can restore my agent" suggests `brain-backup` first. "I deleted my agent by accident" still suggests nothing: ask to "restore my agent".
+
 Six new skills in a new set, `extras`. A normal install leaves them out; add them with `gskills add extras`.
 
 - New `web-artifact` skill. Ask for a planner, a calculator, a comparison or a dashboard and your agent makes one page you can use on a phone, in one file that works offline, and tries it in a browser before you get it.
@@ -16,7 +18,13 @@ Six new skills in a new set, `extras`. A normal install leaves them out; add the
 
 - New `build-travel-taste-skill` skill. Tell it places you loved and didn't, and it writes a private travel skill for you that explains why a new place would or wouldn't suit you.
 
+- Requests in everyday words find their skill more often: "remind me on Thursday to ..." brings up the task skill, "what did we decide about ..." the one that looks through your notes, "log that ..." the one that writes things down. In an install with GBrain, on requests set aside for this check, the right skill came first in 91 of 185 instead of 83, and nothing came up in 33 instead of 41. Questions about wording, meaning or arithmetic ("what does 'prospective' mean?") bring up fewer skills that nobody asked for. With 1,000 skills a typical turn now takes about a quarter less time. This comes with `@gskills/core` 1.3.7. If GBrain makes the suggestions for you, it reaches you with a later GBrain release.
+
+- `page-layout`'s letter-spacing check now gives a real answer for a PDF that is all fixed-pitch text, such as code or a diff, instead of skipping it.
+
 - A job that couldn't do its work now says so. From level 2 up, Claude Code and Codex refuse a call that sends, spends, deletes or publishes when nobody is there to approve it, as in `claude -p` or `codex exec`, and the job still ended as a success. Now the job's answer begins with what was refused and the command that allows it, such as `gskills guard allow send_email`, and your next session tells you once. What is refused hasn't changed. `check-run.mjs` also knows the words Codex 0.180.0 uses for a refusal.
+
+- A new README: what gskills does for you, with real results, one install command, and how to update, turn off the usage counts and remove it. The benchmark tables moved to `docs/routing-bench.md`.
 
 - With GBrain, OpenClaw's agents now use OpenClaw's own gskills. When Claude Code had gskills on the same computer too, `gskills` in a skill showed and changed Claude Code's install. An existing install gets this with its next update and a gateway restart.
 
