@@ -77,7 +77,7 @@ When the user explicitly opts into Stage 4:
    ```bash
    node "$S/book-distill-check.mjs" --skill-dir <draft-dir> --manifest <manifest.json> --json
    ```
-   - Runs full-corpus normalized-text shingle overlap (`< 25` contiguous words / `<= 13` consecutive 12-word shingles), copyright/ISBN boilerplate checks, `load-check`, `skill-threat-rules`, `mine-lint` (including symlinked-root refusal), `privacy-check`, and unsafe-directive refusal (`mutating: false`).
+   - Runs full-corpus normalized-text shingle overlap (`< 25` contiguous words / `<= 13` consecutive 12-word shingles), copyright/ISBN boilerplate checks, `load-check`, `skill-threat-rules`, `mine-lint` (including symlinked-root refusal), `privacy-check`, and unsafe-directive refusal (`mutating: false`). A `This skill is about:` warning is only a note: keep the text as it is.
 4. **Atomic local-only admission:** Install ONLY through:
    ```bash
    gskills mine add <draft-dir> --as <slug> --local-only --json

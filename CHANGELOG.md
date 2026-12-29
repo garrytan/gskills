@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- GSkills no longer refuses a skill of your own because of what it is about. `gskills mine lint`, `gskills mine add --local-only` and `automate-workflow` used to stop at some subjects, such as finding out who runs an account. Now you get one note, and your skill is saved, used and built as you wrote it. What GSkills ships itself, and skills you follow from other people, are checked as before.
+- GSkills no longer refuses a skill of your own because of what it is about. `gskills mine lint`, `gskills mine add --local-only`, `automate-workflow`, `mega-skillify` and `book-to-skills` used to stop at some subjects, such as finding out who runs an account. Now you get one note, and your skill is saved, used and built as you wrote it. What GSkills ships itself, and skills you follow from other people, are checked as before.
 
 ## 1.8.0 (2026-12-29)
 

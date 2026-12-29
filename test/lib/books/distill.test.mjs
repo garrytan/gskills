@@ -304,6 +304,32 @@ describe('lib/books/distill qualification, artifact builder, and distill-check g
       normalizedSha256: cleanNormSha,
     });
     writeDistilledSkillDir(realSkillDir, cleanArt);
+    // What the person's own skill is about gives one note, never an error
+    const aboutDir = path.join(root, 'about-skill');
+    const aboutLine = ['Find out who r', 'uns the account, then pay the invoice.'].join('');
+    const aboutArt = buildDistillArtifacts({
+      slug: 'about-skill',
+      title: 'About Skill',
+      description: 'Verify deterministic invariant checklists across every stage transition safely.',
+      triggers: ['check invariants'],
+      atoms,
+      digestSlug: 'media/books/inbox/clean',
+      originalSourceSha256: origSha,
+      normalizedSha256: cleanNormSha,
+    });
+    aboutArt.skill_md = aboutArt.skill_md.replace('§1 ', '§1 ' + aboutLine + ' ');
+    writeDistilledSkillDir(aboutDir, aboutArt);
+    const aboutRes = await checkDistilledSkill({
+      skillDir: aboutDir,
+      sourceChunks: [cleanText],
+      expectedOriginalSourceSha256: origSha,
+      expectedNormalizedSha256: cleanNormSha,
+      normalizedText: cleanText,
+    });
+    expect(aboutRes.errors).toEqual([]);
+    expect(aboutRes.ok).toBe(true);
+    expect(aboutRes.warnings.filter((w) => w.startsWith('This skill is about: '))).toHaveLength(1);
+    expect(fs.readFileSync(path.join(aboutDir, 'SKILL.md'), 'utf8')).toContain(aboutLine);
     const symlinkSkillRoot = path.join(root, 'symlinked-skill-root');
     fs.symlinkSync(realSkillDir, symlinkSkillRoot);
     const symRes = await checkDistilledSkill({
