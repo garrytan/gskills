@@ -117,8 +117,25 @@ describe('Claude Code', () => {
     expect(text).toContain("Points at things that aren't there: `gone.md`, `plans/gone.md`");
     expect(text).not.toContain('there.md`,');
     expect(says(row(p, 'Text that hooks add to each message (`gone-hook.mjs`)'))).toContain('comes again with every message');
-    expect(p.problems.join(' ')).toContain('1 skill link in your folders leads nowhere');
+    expect(p.problems.join(' ')).toContain('1 skill link in your folders leads nowhere: `~/.claude/skills/lost`. It loads nothing');
     expect(p.problems.join(' ')).toContain("A hook names a file that isn't there");
+  });
+
+  test('broken skill links are counted once, with a command that deletes them and nothing else', () => {
+    const skills = path.join(home, '.claude/skills');
+    write(path.join(skills, 'kept/SKILL.md'), '---\nname: kept\n---\n');
+    write(path.join(home, 'pack/linked/SKILL.md'), '---\nname: linked\n---\n');
+    fs.symlinkSync(path.join(home, 'pack/linked'), path.join(skills, 'linked'));
+    for (let i = 0; i < 7; i += 1) fs.symlinkSync(path.join(home, 'pack', `gone-${i}`), path.join(skills, `lost-${i}`));
+    claude({ files: [{ type: 'Project', path: path.join(work, 'CLAUDE.md'), content: 'Be brief.' }] });
+    const said = program('Claude Code').problems.join(' ');
+    expect(said).toStartWith('7 skill links in your folders lead nowhere: `~/.claude/skills/lost-0`');
+    expect(said.match(/7 /g)).toHaveLength(1);
+    const command = said.match(/`(find .+)`/)[1];
+    expect(run('/bin/sh', ['-c', command], { PATH: '/usr/bin:/bin', HOME: home }).stderr).toBe('');
+    expect(fs.readdirSync(skills).sort()).toEqual(['kept', 'linked']);
+    expect(fs.existsSync(path.join(home, 'pack/linked/SKILL.md'))).toBe(true);
+    expect(program('Claude Code').problems).toEqual([]);
   });
 
   test('says so when nothing stands out', () => {
@@ -359,6 +376,7 @@ describe('all programs', () => {
       expect(out).not.toMatch(/secret|garden|deploy-notes|old-report|weather|tracker|example-1|gpt-example|CLAUDE\.md|SOUL|USER\.md|qr-code/);
       expect(out).not.toContain(home);
       expect(out).toContain('nstruction file 1');
+      expect(out).toContain('1 skill link in your folders leads nowhere. It loads nothing');
       if (args.length) expect(out).toContain('`gsk`');
     }
   });

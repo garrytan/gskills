@@ -29,7 +29,7 @@ test('a new install outside Europe shows the notice, sends nothing that day, and
   expect(r.status, r.out).toBe(0);
   expect(r.out).toContain('\n' + NOTICE + '\n');
   expect(r.out.trimEnd().endsWith(AGENT_NOTICE)).toBe(true);
-  expect(r.out).toContain('cli.mjs telemetry off\n');
+  expect(r.out).toContain('.bun/bin/gskills telemetry off\n');
   expect(m.choice()).toEqual({ schema: 1, choice: 'anonymous', by: 'install', chosen_at: expect.any(String), send_after: expect.any(String) });
   await m.use('gsk:qr-code');
   await m.gskills(['status']);

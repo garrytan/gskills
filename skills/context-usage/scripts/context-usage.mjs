@@ -47,6 +47,7 @@ function namer(hide, home) {
   const short = (p) => (p === home || p.startsWith(home + path.sep) ? `~${p.slice(home.length)}` : p);
   return {
     hide,
+    shell(p) { const s = short(p); const rest = s.startsWith('~/') ? s.slice(2) : s; return /^[\w./@:=+-]+$/.test(rest) ? s : `${s === rest ? '' : '~/'}'${rest.replaceAll("'", `'\\''`)}'`; },
     of(thing, word, name) {
       if (!hide || OURS.has(name)) return code(short(name));
       if (!given.has(thing)) { counts.set(word, (counts.get(word) ?? 0) + 1); given.set(thing, `${word} ${counts.get(word)}`); }
@@ -136,6 +137,15 @@ function findings(part, source, names) {
   return out;
 }
 
+// Links to skills that are gone, and what to do about them. The command finds only links whose target is missing, on Linux and macOS alike.
+function deadLinks(files, names) {
+  const one = files.length === 1;
+  const folders = [...new Set(files.map((f) => path.dirname(f)))];
+  const text = `${plural(files.length, 'skill link')} in your folders ${one ? 'leads' : 'lead'} nowhere${names.hide ? '' : `: ${names.list(files)}`}. ${one ? 'It loads' : 'They load'} nothing and ${one ? 'costs' : 'cost'} nothing, but what ${one ? 'it' : 'they'} pointed at is gone. If you still want ${one ? 'that skill' : 'those skills'}, install ${one ? 'it' : 'them'} again.`;
+  if (names.hide) return `${text} If not, delete the ${one ? 'link' : 'links'}.`;
+  return `${text} If not, this deletes ${one ? 'it' : 'them'} and no other file: \`find -L ${folders.map((f) => names.shell(f)).join(' ')} -maxdepth 1 -type l -exec rm {} +\``;
+}
+
 export function audit(sources, { hide = false, home, now, days = 30 }) {
   return sources.map((source) => {
     const names = namer(hide, home);
@@ -150,7 +160,7 @@ export function audit(sources, { hide = false, home, now, days = 30 }) {
       return { kind: part.kind, added: part.kind !== 'program' && part.source !== 'program', what: cap(label(part, names)), tokens: part.tokens, used: used(part), findings: found, advice: advise(part, source),
         items: (part.items ?? []).slice().sort((a, b) => b.tokens - a.tokens).map((i) => ({ name: names.of(i, part.kind === 'agents' ? 'helper agent' : part.source === 'program' ? 'built-in skill' : part.source === 'own' ? 'own skill' : 'skill', i.name), tokens: i.tokens, uses: i.uses })) };
     });
-    const problems = source.problems.map((p) => (p.type === 'links' ? `${plural(p.files.length, 'skill link')} in your folders ${p.files.length === 1 ? 'leads' : 'lead'} nowhere: ${names.list(p.files, 'link')}.` : `A hook names ${p.files.length === 1 ? 'a file that isn\'t' : 'files that aren\'t'} there: ${names.list(p.files, 'file')}.`));
+    const problems = source.problems.map((p) => (p.type === 'links' ? deadLinks(p.files, names) : `A hook names ${p.files.length === 1 ? 'a file that isn\'t' : 'files that aren\'t'} there: ${names.list(p.files, 'file')}.`));
     return { program: source.program, version: source.version ?? null, model: hide ? { claude: 'a Claude model', openai: 'an OpenAI model', other: 'another model' }[family] : source.model ?? null, measured_at: new Date(source.at).toISOString(), sizes_at: source.sizesAt && source.reported && Math.abs(source.sizesAt - source.at) > DAY ? new Date(source.sizesAt).toISOString() : null, folder: hide ? null : source.cwd,
       reported: source.reported || null, counted, explained_percent: source.reported ? Math.round(counted / source.reported * 100) : null, tools_logged: source.toolsLogged ?? null, rough: family === 'other', rows, problems, sessions: source.history.sessions, days: source.days, enough: source.enough, other_agents: source.others ?? 0 };
   });

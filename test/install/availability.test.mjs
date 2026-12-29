@@ -606,13 +606,11 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     expect(kicadMiss.status).toBe(1);
     const kicadErr = jsonError(kicadMiss);
     const addCmd = kicadErr.context.availability.commands[0];
-    expect(addCmd).toContain('GSKILLS_HOME=');
-    expect(addCmd).toContain(customHome);
-    expect(addCmd).toContain('add hardware --yes');
+    expect(addCmd).toBe(path.join(paths.bunBin, 'gskills') + ' add hardware --yes');
     expect(addCmd).not.toContain(path.join(customHome, 'app', 'install.mjs'));
 
-    // Executing the exact printed homeCommand via /bin/sh succeeds against the custom home.
-    const execAdd = run('/bin/sh', ['-c', addCmd], env);
+    // Executing the exact printed homeCommand via /bin/sh succeeds against the custom home, also in a shell without GSKILLS_HOME.
+    const execAdd = run('/bin/sh', ['-c', addCmd], { ...env, GSKILLS_HOME: '' });
     expect(execAdd.status, execAdd.out).toBe(0);
     expect(runCustom(['skills', 'resolve', 'kicad-atopile-pcb', '--json']).status).toBe(0);
 

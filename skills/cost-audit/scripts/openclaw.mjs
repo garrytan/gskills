@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { NO_SIGN_IN, RUN_STATES, cronJobs, cronRuns, hasTable, openState, openStore, parse, reasonOf, seqSince } from '../../../lib/openclaw-runs.mjs';
+import { NO_SIGN_IN, RUN_STATES, cronJobs, cronRuns, hasColumn, hasTable, openState, openStore, parse, reasonOf, seqSince } from '../../../lib/openclaw-runs.mjs';
 
 function group(rows, of) {
   const groups = new Map();
@@ -64,8 +64,10 @@ function readSession(s, since) {
 }
 
 // OpenClaw packs a conversation it clears, a helper's soon after it ends, into an archive in the same database.
+// Versions up to the summer of 2026 have neither compressed events nor a column for the role.
 function eventsOf(store, session, from) {
-  const rows = store.sql('select event_json, event_zstd, message_role from transcript_events where session_id = ? and seq >= ? order by seq').all(session, from);
+  const column = (name) => (hasColumn(store, 'transcript_events', name) ? name : `null as ${name}`);
+  const rows = store.sql(`select event_json, ${column('event_zstd')}, ${column('message_role')} from transcript_events where session_id = ? and seq >= ? order by seq`).all(session, from);
   if (rows.length || from || !hasTable(store, 'session_transcript_archives')) return rows;
   return store.sql('select encoding, archive_blob from session_transcript_archives where session_id = ? order by created_at').all(session).flatMap((a) => {
     if (a.encoding === 'zstd' && !zlib.zstdDecompressSync) return [{ event_zstd: a.archive_blob, message_role: 'assistant' }];
