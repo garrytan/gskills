@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-A new install starts with a shorter list of skills: 48 with GBrain instead of 62, and 26 without GBrain instead of 117. **An install you already have keeps every skill**, also the ones you never used, and a skill you switched off stays off. A short list costs less of your agent's context, and Claude Code no longer has to cut the descriptions your agent chooses by.
+A new install starts with a shorter list of skills: 49 with GBrain instead of 62, and 27 without GBrain instead of 117. **An install you already have keeps every skill**, also the ones you never used, and a skill you switched off stays off. A short list costs less of your agent's context, and Claude Code no longer has to cut the descriptions your agent chooses by.
 
 - New `gskills more` command. It lists every skill you could still add, one line each. `gskills add <skill>` adds one, `gskills add <set>` adds a kind of work, and `./install.mjs --all` gives you everything.
 
@@ -11,6 +11,8 @@ A new install starts with a shorter list of skills: 48 with GBrain instead of 62
 - With GBrain, 15 skills are now optional. Ten of them are in a new set, `brain-extras`; `techmeme` and `newsletter-crawler` are in `social-intel`, `quote-card` in `documents`, `essay-review` in `writing` and `personalized-travel-atlas` in `events`.
 
 - `--set <name>` now always adds to the default list. Without GBrain it used to leave out all other sets.
+
+- New `skill-library-cleanup` skill, in the default set: every new install gets it, with or without GBrain. Say "I have too many skills" and it finds exact copies and skills that overlap, and gives you one list: keep, merge, retire. Nothing goes without your yes. Before a merge it saves the old skill byte for byte, then tests old against new with questions the merging agent never sees; if the merged one does worse, you keep both. You hear how many model calls a test takes and roughly what it costs before it starts. One command brings a skill back. Skills that gskills installed are left alone; `gskills skills off <name>` turns those off.
 
 - "My computer got stolen, how do I get my agent back" now suggests `brain-restore`, and "set up a nightly backup so I can restore my agent" suggests `brain-backup` first. "I deleted my agent by accident" still suggests nothing: ask to "restore my agent".
 

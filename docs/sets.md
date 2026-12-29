@@ -1,6 +1,6 @@
 # Sets
 
-A plain install gives you the default set: a short list of skills that nearly everybody can use. With GBrain that is 48 skills, without it 26. The two lists differ a little: some skills need GBrain, and without it a few others, such as `code-pr`, `slide-deck` and `spreadsheet-author`, take their place (the `without_gbrain` lists in [sets.json](../sets.json)). The other skills are in optional sets, each for one kind of work: writing, documents, coding, media, events, hardware, and so on. `--set <name>` adds a set, `--all` adds everything.
+A plain install gives you the default set: a short list of skills that nearly everybody can use. With GBrain that is 49 skills, without it 27. The two lists differ a little: some skills need GBrain, and without it a few others, such as `code-pr`, `slide-deck` and `spreadsheet-author`, take their place (the `without_gbrain` lists in [sets.json](../sets.json)). The other skills are in optional sets, each for one kind of work: writing, documents, coding, media, events, hardware, and so on. `--set <name>` adds a set, `--all` adds everything.
 
 Sets exist because of how skills are found. GBrain's resolver picks skills by matching the words of your message. The more skills it can choose from, the more often it shows the wrong one, or shows one when you didn't need any. So add the sets you will use, not all of them. The [bench numbers](routing-bench.md#what-the-routing-bench-measured) say what each set costs.
 
