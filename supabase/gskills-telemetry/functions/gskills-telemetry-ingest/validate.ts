@@ -152,6 +152,7 @@ export const LISTS: Record<string, string[]> = {
     "message-enrichment",
     "missed-message-recovery",
     "model-bakeoff",
+    "more-skills",
     "nda-triage",
     "newsletter-crawler",
     "open-drafting-standard",

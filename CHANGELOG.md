@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+A new install starts with a shorter list of skills: 49 with GBrain instead of 63, and 27 without GBrain instead of 118. **An install you already have keeps every skill**, also the ones you never used, and a skill you switched off stays off. A short list costs less of your agent's context, and Claude Code no longer has to cut the descriptions your agent chooses by.
+
+- New `gskills more` command. It lists every skill you could still add, one line each. `gskills add <skill>` adds one, `gskills add <set>` adds a kind of work, and `./install.mjs --all` gives you everything.
+
+- New `more-skills` skill, on by default. When you ask for something that a skill you don't have would do, your agent tells you once that it exists and gives you the command. In Claude Code, Codex, Gemini CLI, Hermes and Muse Code, the message hook spots the fitting skill by itself, on this computer, and names it at most once per install. On Hermes only the owner gets that note, and at level 0 nobody does.
+
+- With GBrain, 15 skills are now optional. Ten of them are in a new set, `brain-extras`; `techmeme` and `newsletter-crawler` are in `social-intel`, `quote-card` in `documents`, `essay-review` in `writing` and `personalized-travel-atlas` in `events`.
+
+- `--set <name>` now always adds to the default list. Without GBrain it used to leave out all other sets.
+
 ## 1.7.0 (2026-12-29)
 
 - GSkills can now come with GBrain. When a coming GBrain release connects Claude Code or Codex for the first time, it can add GSkills in the same step, without a question. Every skill is there when you ask for it, nothing speaks up by itself, and GBrain works even when this step fails. Whoever has GSkills already, or removed it, is left alone. Connect a second program later, and `gbrain setup codex --gskills` adds GSkills there too. Usage counts start only for somebody new to both, and never for somebody who only updates GBrain. Each release now also has a small install archive with its checksum for this.

@@ -186,13 +186,13 @@ test("a missing, stale or hand-edited docs/jobs.md fails the check, and the gene
   expect(run(orphan, "jobs").map((f) => f.message)).toEqual(["docs/jobs.md exists without tools/jobs/jobs.json, so nothing checks it; restore the source or remove the page"]);
 });
 
-test("jobs marked standalone or linked are validated against brain-modes.json and label narrower --set installs accurately", () => {
+test("jobs marked standalone or linked are validated against brain-modes.json and say which skills a default install without GBrain gets", () => {
   const files = fixture({
     jobs: [
       { ...job("Check hours", "hours"), mode: "standalone" },
       { ...job("Read notes", "notes"), mode: "linked" },
     ],
-    sets: { default: { description: "Default.", skills: ["notes"] }, habits: { description: "Habits.", skills: ["hours"] } },
+    sets: { default: { description: "Default.", without_gbrain: ["hours"], skills: ["notes"] }, habits: { description: "Habits.", skills: ["hours"] } },
     skills: { hours: skill("hours"), notes: skill("notes") },
   });
   files["brain-modes.json"] = JSON.stringify({
@@ -201,9 +201,11 @@ test("jobs marked standalone or linked are validated against brain-modes.json an
   const { markdown } = render(files);
   expect(markdown).toContain("- [Check hours](#check-hours) — standalone");
   expect(markdown).toContain("- [Read notes](#read-notes) — requires linked GBrain");
-  expect(section(markdown, "Check hours")).toContain("narrower standalone first install (only default + habits standalone skills)");
+  expect(section(markdown, "Check hours")).toContain("# Without GBrain (the 1 default standalone skills, includes hours):\n" + INSTALL + "\n# With GBrain:\n" + INSTALL + " --set habits");
   expect(section(markdown, "Check hours")).toContain("default 1-skill standalone install");
   expect(markdown).not.toContain("62");
+  files["sets.json"] = files["sets.json"].replace('"without_gbrain":["hours"],', "");
+  expect(section(render(files).markdown, "Check hours")).toContain("standalone opt-in (no GBrain needed; excluded from a default 0-skill standalone install");
   expect(section(markdown, "Read notes")).toContain("requires a linked [GBrain](install.md#install)");
   const wrong = { ...files, "tools/jobs/jobs.json": JSON.stringify({ jobs: [{ ...job("Read notes", "notes"), mode: "standalone" }] }) };
   expect(() => render(wrong)).toThrow(/marked standalone, but brain-modes\.json classifies notes as required/);

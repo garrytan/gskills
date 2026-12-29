@@ -40,7 +40,7 @@ describe('gskills-sync skill', () => {
     const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
     expect(sets['self-host'].skills).toContain('gskills-sync');
     expect(sets.default.skills).not.toContain('gskills-sync');
-    expect(sets.default.skills.length).toBeGreaterThanOrEqual(55);
+    expect(sets.default.skills.length).toBeGreaterThanOrEqual(48);
 
     const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
     expect(modes['gskills-sync']).toEqual({ brain_mode: 'none' });

@@ -35,6 +35,8 @@ git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gsk
 
 It finds the agent programs on your computer and sets up each one. In Codex, type `/hooks` afterwards and approve the new entries. Pi, Grok Bot and OpenClaw need [a small addition](#which-programs-it-works-with).
 
+You start with a short list of skills that nearly everybody can use. The others are one command away, and in most programs your agent tells you when one of them fits what you asked for. If you already have gskills, an update takes none of your skills away.
+
 **Now try it.** Start a new session and ask:
 
 > Draw a diagram of how a sourdough loaf goes from starter to oven.
@@ -75,7 +77,20 @@ gskills mine drop diagram-design
 
 Nothing you write there is sent to us. [Your own skills](docs/my-skills.md)
 
-To see the groups of skills you can add, run `gskills sets`. `gskills add hardware` adds one, and `gskills remove hardware` takes it out again. A shorter list leaves your agent more room.
+```bash
+# See every skill you could add
+gskills more
+# Add one
+gskills add qr-code
+# See the groups of skills
+gskills sets
+# Add a group
+gskills add hardware
+# Take it out again
+gskills remove hardware
+```
+
+A shorter list leaves your agent more room.
 
 ## Updates
 
@@ -132,7 +147,7 @@ The lookup needs no account and no API key. A few skills use an outside service 
 | Codex | The same. Then approve the new entries in `/hooks`. |
 | Muse Code | The same, once you have opened Muse Code at least once. |
 | Pi | Add ` --harness pi` to the end of the install command. |
-| Grok Bot | Add ` --harness grok-bot` to the end of the install command. |
+| Grok Bot | Add ` --harness grok-bot` to the end of the install command. It gets every skill that works without GBrain, not the short list. |
 | OpenClaw | Use the command below. |
 | [QM](https://github.com/yc-software/qm) | In the admin page, open Skills, then Skill packs, and add the address of this page. |
 | Cursor, Windsurf, Cline, Goose and others | Link the skill folders you want into the program's own skills folder. [How](docs/install.md#any-other-agent) |

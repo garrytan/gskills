@@ -52,6 +52,7 @@ body:
       options:
         - "comms"
         - "meetings"
+        - "brain-extras"
         - "work-habits"
         - "scheduled-jobs"
         - "agent-upkeep"
@@ -208,6 +209,7 @@ body:
         - "message-enrichment"
         - "missed-message-recovery"
         - "model-bakeoff"
+        - "more-skills"
         - "nda-triage"
         - "newsletter-crawler"
         - "open-drafting-standard"
@@ -461,6 +463,7 @@ body:
         - "message-enrichment"
         - "missed-message-recovery"
         - "model-bakeoff"
+        - "more-skills"
         - "nda-triage"
         - "newsletter-crawler"
         - "open-drafting-standard"

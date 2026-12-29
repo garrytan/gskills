@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { chooseSets } from '../../../lib/install/sets.mjs';
 import { buildSkillIndex, resolveSkills } from '../dist/resolver/index.js';
 import { runtime } from './runtime.mjs';
 
@@ -27,10 +26,10 @@ const only = (names) => (dir) => {
   return { dirs: [join(dir, 'skills')] };
 };
 
-function defaultWithoutGbrain() {
+function everySetWithoutGbrain() {
   const { sets } = JSON.parse(readFileSync(join(ROOT, 'sets.json'), 'utf8'));
   const { skills } = JSON.parse(readFileSync(join(ROOT, 'brain-modes.json'), 'utf8'));
-  return chooseSets(sets, null, { profile: 'standalone' }).names
+  return Object.keys(sets).filter((set) => !sets[set].opt_in_only)
     .flatMap((set) => sets[set].skills)
     .filter((name) => skills[name].brain_mode !== 'required');
 }
@@ -80,8 +79,8 @@ test('without the book skills, one shared word does not bring in Git cleanup', a
   }
 });
 
-test('a default install without GBrain suggests nothing for a book mirror, and Git cleanup only for its own request', async (t) => {
-  const names = defaultWithoutGbrain();
+test('an install with every set but no GBrain suggests nothing for a book mirror, and Git cleanup only for its own request', async (t) => {
+  const names = everySetWithoutGbrain();
   assert.ok(names.includes('git-history-scrub') && !names.some((name) => name.startsWith('book-mirror')));
   const suggest = await catalog(t, only(names));
   for (const message of [

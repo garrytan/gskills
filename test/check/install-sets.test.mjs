@@ -43,6 +43,24 @@ test("a skill levels.json pins, or a skill copied from GBrain, must stay in the 
   expect(messages(run(files, "install-sets")).sort()).toEqual(["skill copied is copied from GBrain and must be in the default set", "skill pinned is pinned by levels.json (class always-on) and must be in the default set"]);
 });
 
+test("a set may hold skills copied from GBrain when it says so, and without_gbrain names each existing skill once and never moves a pinned one out", () => {
+  const files = {
+    "levels.json": LEVELS,
+    "coverage/gbrain-skills.json": JSON.stringify({ skills: { copied: { disposition: "move" } } }),
+    "skills/pinned/SKILL.md": skill("pinned", "proactive: always-on\n"),
+    "skills/copied/SKILL.md": skill("copied"),
+    "skills/plain/SKILL.md": skill("plain"),
+  };
+  const at = (base, extra) => messages(run({ ...files, "sets.json": sets({ default: { description: "Every install.", skills: ["pinned"], ...base }, extra: { description: "Added on purpose.", skills: ["copied", "plain"], holds_gbrain_copies: true, ...extra } }) }, "install-sets")).sort();
+  expect(at({ without_gbrain: ["plain"] }, {})).toEqual([]);
+  expect(at({}, { holds_gbrain_copies: false })).toEqual(["skill copied is copied from GBrain and must be in the default set"]);
+  expect(at({ without_gbrain: ["plain", "ghost"] }, { without_gbrain: ["plain", "pinned"] })).toEqual([
+    "set default names a skill that does not exist: ghost",
+    "skill pinned is pinned by levels.json (class always-on) and must be in the default set",
+    "skill plain is in more than one without_gbrain list: default, extra",
+  ]);
+});
+
 test("the repository's own sets.json passes", async () => {
   const { check } = await import("../../tools/check/run.mjs");
   const root = new URL("../..", import.meta.url).pathname;

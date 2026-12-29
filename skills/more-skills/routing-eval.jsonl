@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/more-skills. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"is there a skill for this kind of thing, or do you have to do it by hand?","expected_skill":"more-skills"}
+{"intent":"what other skills can I add to you?","expected_skill":"more-skills"}
+{"intent":"which skills could I still install from gskills","expected_skill":"more-skills"}
+{"intent":"find a skill that can do this for me","expected_skill":"more-skills"}
+{"intent":"what else can gskills do that I don't have yet?","expected_skill":"more-skills"}
+{"intent":"which of my skills do I never use","expected_skill":"context-usage"}
+{"intent":"what skills should I put on my resume for a sales job?","expected_skill":null}
+{"intent":"add two more slides about pricing to what we have","expected_skill":null}

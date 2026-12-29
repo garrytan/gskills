@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gskillsPaths, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { resolverRuntime } from '../../lib/install/resolver.mjs';
-import { loadSets } from '../../lib/install/sets.mjs';
-import { commitAll, configSnapshot, fireHook, gskills, install, jsonError, makeEnv, publish, readJson, REPO, shimBin, testDir, whichReal } from '../install/helpers.mjs';
+import { defaultLeftOut, keptLines, loadSets } from '../../lib/install/sets.mjs';
+import { commitAll, configSnapshot, EVERY_SET, fireHook, gskills, install, jsonError, makeEnv, makeSource, publish, readJson, REPO, shimBin, testDir, whichReal } from '../install/helpers.mjs';
 
 setDefaultTimeout(60_000);
 
@@ -19,9 +19,126 @@ function machine(label) {
   return { root, shim, env, paths: gskillsPaths(env) };
 }
 
+test('a fresh install without GBrain gets the short default list and says how to add the rest', () => {
+  const { env, paths } = machine('standalone-short');
+  const result = install(REPO, ['--yes', '--harness', 'codex'], env);
+  expect(result.status, result.out).toBe(0);
+  const state = readJson(paths.state);
+  expect(state).toMatchObject({ sets: ['default'], all_sets: false });
+  expect(Object.keys(state.skills).sort()).toEqual([
+    'ask-user', 'citation-gate', 'code-pr', 'code-security-audit', 'context-now', 'context-usage', 'cost-audit', 'cron-doctor', 'diagram-design',
+    'govuk-style', 'interview-prep', 'live-state-check', 'make-doc', 'more-skills', 'outcome-audit', 'page-layout', 'recall', 'redline-diff',
+    'refactor', 'render-pdf', 'report-quality-gate', 'skill-library-cleanup', 'slide-deck', 'spreadsheet-author', 'task-keeper', 'tool-loop-breaker', 'web-screenshot',
+  ]);
+  const more = gskills(['more'], env);
+  expect(more.status, more.out).toBe(0);
+  expect(more.stdout).toContain(' add <skill> --yes');
+  expect(more.stdout).toContain('\nqr-code: ');
+  expect(more.stdout).not.toContain('\nrender-pdf: ');
+  expect(gskills(['add', 'qr-code'], env).status).toBe(0);
+  expect(readJson(paths.state).skills['qr-code']).toBeDefined();
+  expect(gskills(['more'], env).stdout).not.toContain('\nqr-code: ');
+  expect(install(REPO, ['--yes', '--harness', 'codex'], env).status).toBe(0);
+  expect(Object.keys(readJson(paths.state).skills)).toHaveLength(28);
+});
+
+test('the prompt hook names a skill this install lacks once, and only when it fits best and can be added', () => {
+  const { env, paths } = machine('standalone-more-hint');
+  expect(install(REPO, ['--yes', '--harness', 'codex'], env).status).toBe(0);
+  const hook = readJson(paths.codexHooks).hooks.UserPromptSubmit[0].hooks[0].command;
+  const ask = (prompt) => fireHook(hook, env, { prompt, session_id: 'more', cwd: paths.home }).json?.hookSpecificOutput?.additionalContext ?? '';
+  const quote = 'Make a quote card of this line for Instagram';
+  expect(gskills(['level', '0'], env).status).toBe(0);
+  expect(ask(quote), 'level 0').not.toContain('<gskills_more>');
+  expect(gskills(['level', '2'], env).status).toBe(0);
+  const first = ask(quote);
+  expect(first).toContain('<gskills_more>');
+  expect(first).toContain('"quote-card"');
+  expect(first).toContain(' add quote-card\n');
+  expect(ask(quote)).not.toContain('<gskills_more>');
+  expect(readJson(path.join(paths.gskills, 'private', 'skills-told.json'))).toEqual({ told: ['quote-card'] });
+  const pdf = ask('Turn proposal.md into a PDF I can send');
+  expect(pdf).toContain('id: "render-pdf"');
+  expect(pdf).not.toContain('<gskills_more>');
+  for (const [why, prompt] of [
+    ['no skill needed', 'Thanks, that is all for today!'],
+    ['a skill that needs GBrain', 'Back up my brain with brain-export and export the brain to markdown files'],
+  ]) expect(ask(prompt), why).not.toContain('<gskills_more>');
+
+  const told = gskills(['more', '--told', 'qr-code'], env);
+  expect(told.status, told.out).toBe(0);
+  expect(ask('Make a QR code SVG for https://example.com')).not.toContain('<gskills_more>');
+  const list = gskills(['more'], env).stdout;
+  expect(list).not.toContain('\nqr-code: ');
+  expect(list).toContain('only bring them up when asked: qr-code, quote-card');
+  expect(gskills(['more', '--told', 'render-pdf'], env).status).not.toBe(0);
+
+  expect(gskills(['add', 'techmeme', '--yes'], env).status).toBe(0);
+  expect(gskills(['skills', 'off', 'techmeme'], env).status).toBe(0);
+  expect(ask("What's on Techmeme today?")).not.toContain('<gskills_more>');
+
+  expect(gskills(['uninstall', '--yes'], env).status).toBe(0);
+  expect(fs.existsSync(path.join(paths.gskills, 'more-index'))).toBe(false);
+  expect(fs.existsSync(path.join(paths.gskills, 'private', 'skills-told.json'))).toBe(false);
+});
+
+test('a release that shortens the default list without GBrain takes no skill away and brings none back', () => {
+  const { env, paths, root } = machine('standalone-shorter');
+  const release = (name, sets) => {
+    const src = makeSource(root, 'skills-v1', { name });
+    writeJson(path.join(src, 'sets.json'), { schema_version: 1, sets: Object.fromEntries(Object.entries(sets).map(([k, v]) => [k, { description: 'The ' + k + ' set.', ...v }])) });
+    writeJson(path.join(src, 'brain-modes.json'), { schema_version: 1, skills: Object.fromEntries(fs.readdirSync(path.join(src, 'skills')).map((n) => [n, { brain_mode: 'none' }])) });
+    return src;
+  };
+  const meetings = ['fixture-meeting-prep', 'fixture-follow-up-chaser'], notes = ['fixture-since-last-time', 'fixture-save-learnings'];
+  const first = release('long', { default: { skills: ['fixture-plain-helper', 'fixture-recall-first'] }, meetings: { skills: meetings }, notes: { skills: notes } });
+  expect(install(first, ['--yes', '--harness', 'codex', '--set', 'meetings', '--set', 'notes'], env)).toMatchObject({ status: 0 });
+  expect(gskills(['remove', 'notes'], env).status).toBe(0);
+  expect(gskills(['skills', 'off', 'fixture-meeting-prep'], env).status).toBe(0);
+  const { default_left_out: _, ...before } = readJson(paths.state);
+  writeJson(paths.state, before);
+  const has = () => Object.keys(readJson(paths.state).skills).filter((n) => n !== 'fixture-meeting-prep').sort();
+  const had = ['fixture-follow-up-chaser', 'fixture-plain-helper', 'fixture-recall-first'];
+  expect(has()).toEqual(had);
+
+  const second = release('short', {
+    default: { skills: ['fixture-plain-helper'], without_gbrain: ['fixture-since-last-time', 'fixture-meeting-prep'] },
+    meetings: { skills: meetings }, notes: { skills: notes }, reading: { skills: ['fixture-recall-first'] },
+  });
+  for (const pass of [1, 2]) {
+    const up = install(second, ['--yes', '--harness', 'codex'], env);
+    expect(up.status, up.out).toBe(0);
+    if (pass === 1) expect(up.stdout).toContain('Kept "fixture-recall-first": it moved from the default set to the "reading" set in this release.');
+    expect(has()).toEqual(had);
+    expect(readJson(paths.state).disabled_skills).toEqual(['fixture-meeting-prep']);
+    expect(fs.existsSync(path.join(paths.skills, 'fixture-meeting-prep'))).toBe(false);
+  }
+  expect(JSON.parse(gskills(['more', '--json'], env).stdout).skills.map((s) => s.name)).toEqual(['fixture-save-learnings', 'fixture-since-last-time']);
+  expect(gskills(['skills', 'on', 'fixture-meeting-prep'], env).status).toBe(0);
+  expect(fs.existsSync(path.join(paths.skills, 'fixture-meeting-prep'))).toBe(true);
+  expect(gskills(['add', 'notes'], env).status).toBe(0);
+  expect(has()).toEqual([...had, ...notes].sort());
+
+  const fresh = machine('standalone-shorter-fresh');
+  expect(install(second, ['--yes', '--harness', 'codex'], fresh.env).status).toBe(0);
+  expect(Object.keys(readJson(fresh.paths.state).skills).sort()).toEqual(['fixture-meeting-prep', 'fixture-plain-helper', 'fixture-since-last-time']);
+  expect(defaultLeftOut(second, fresh.paths.app, null)).toEqual([]);
+});
+
+test('three or more skills that moved to one set share a line, and linking GBrain says where a skill is now', () => {
+  const move = { from: 'default', to: 'reading', release: null };
+  expect(keptLines(['a', 'b', 'c'].map((name) => ({ name, ...move })))).toEqual([
+    'Kept a, b, c: they moved from the default set to the "reading" set in this release. They stay installed and keep getting updates. To remove them: gskills remove reading. To adopt the set: gskills add reading.',
+  ]);
+  expect(keptLines(['a', 'b'].map((name) => ({ name, ...move })))).toHaveLength(2);
+  expect(keptLines([{ name: 'a', ...move, gbrain_linked: true }])).toEqual([
+    'Kept "a": with GBrain it is in the "reading" set. It stays installed and keeps getting updates. To remove it: gskills remove reading. To adopt the set: gskills add reading.',
+  ]);
+});
+
 test('a copy install indexes and routes every standalone skill without GBrain or dependencies', async () => {
   const { env, paths } = machine('standalone');
-  const result = install(REPO, ['--yes'], env);
+  const result = install(REPO, ['--yes', ...EVERY_SET], env);
   expect(result.status, result.out).toBe(0);
   expect(result.out).toContain('45 brain-backed skills');
   expect(result.out).toContain('Codex /hooks');
@@ -52,12 +169,12 @@ test('a copy install indexes and routes every standalone skill without GBrain or
   expect(names).toContain('product-brief');
   expect(names).toContain('brain-backup');
   expect(names).toContain('brain-restore');
-  expect(names).toHaveLength(118);
+  expect(names).toHaveLength(119);
   expect(Object.keys(state.skills).sort()).toEqual(names);
   const runtime = resolverRuntime(paths, state, env);
   const { catalogStatus, resolveSkills } = await import(path.join(paths.app, 'lib/core/resolver.js'));
   for (const [harness, { catalog }] of Object.entries(state.harnesses)) {
-    expect((await catalogStatus(catalog, { runtime })).receipt.skill_count).toBe(118);
+    expect((await catalogStatus(catalog, { runtime })).receipt.skill_count).toBe(119);
     for (const name of names) {
       const { output } = await resolveSkills({ message: 'Use /' + name, harness }, { runtime, catalogs: [catalog], router: false });
       expect(output.suggestions.map((s) => s.id), name).toContain(harness === 'codex' ? name : 'gsk:' + name);
@@ -69,7 +186,7 @@ test('a copy install indexes and routes every standalone skill without GBrain or
   expect(config().pins['codex-user']).toEqual([]);
   const rebuilt = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--json'], env);
   expect(rebuilt.status, rebuilt.out).toBe(0);
-  expect(JSON.parse(rebuilt.stdout).receipt.skill_count).toBe(118);
+  expect(JSON.parse(rebuilt.stdout).receipt.skill_count).toBe(119);
   const hook = readJson(paths.codexHooks).hooks.UserPromptSubmit[0].hooks[0].command;
   for (const rt of ['bun', 'node']) {
     const command = rt === 'bun' ? hook : ['node', shellQuote(path.join(paths.app, 'hooks/gskills-hook.mjs')), 'user-prompt --harness codex'].join(' ');
@@ -102,7 +219,8 @@ test('a binary alone never links; linking a configured brain unlocks the full pr
   expect(linked.status, linked.out).toBe(0);
   expect(linked.out).not.toContain('it moved');
   expect(readJson(paths.state)).toMatchObject({ install_profile: 'gbrain', resolver_state_root: paths.gbrainDir });
-  expect(Object.keys(readJson(paths.state).skills)).toHaveLength(163);
+  expect(Object.keys(readJson(paths.state).skills)).toHaveLength(60);
+  expect(Object.keys(JSON.parse(before).skills).filter((n) => !readJson(paths.state).skills[n])).toEqual([]);
   const moved = paths.gbrainHome + '-moved';
   fs.renameSync(paths.gbrainHome, moved);
   const relinked = gskills(['--json', 'link-brain'], { ...env, GBRAIN_HOME: moved });
@@ -159,19 +277,19 @@ test('uninstall clears its default resolver and saves edited settings', () => {
 });
 
 for (const harness of ['claude-code', 'codex']) {
-  test('standalone ' + harness + ': check --installed verifies all 118 bundled skills and still catches tampered bundled files, third-party pins and broken third-party refs', () => {
+  test('standalone ' + harness + ': check --installed verifies all 119 bundled skills and still catches tampered bundled files, third-party pins and broken third-party refs', () => {
     const { env, paths, root } = machine('standalone-check-' + harness);
-    const inst = install(REPO, ['--yes', '--harness', harness], env);
+    const inst = install(REPO, ['--yes', '--harness', harness, ...EVERY_SET], env);
     expect(inst.status, inst.out).toBe(0);
 
-    // 1. Clean standalone install scans exact 118 bundled skills (excluding opt_in_only drafting-reference and hardware), 0 refused, 0 path warnings.
+    // 1. Clean standalone install scans exact 119 bundled skills (excluding opt_in_only drafting-reference and hardware), 0 refused, 0 path warnings.
     const clean = gskills(['check', '--installed', '--json'], env);
     expect(clean.status, clean.out).toBe(0);
     const cleanJson = JSON.parse(clean.stdout);
     expect(cleanJson.complete).toBe(true);
-    expect(cleanJson.skills).toHaveLength(118);
-    expect(cleanJson.loads).toBe(118);
-    expect(cleanJson.bundled).toBe(118);
+    expect(cleanJson.skills).toHaveLength(119);
+    expect(cleanJson.loads).toBe(119);
+    expect(cleanJson.bundled).toBe(119);
     expect(cleanJson.refused).toEqual([]);
     expect(cleanJson.skills.flatMap((s) => s.may_not_work)).toEqual([]);
     expect(cleanJson.skills.every((s) => s.bundled === true && s.harness === harness)).toBe(true);
@@ -189,8 +307,8 @@ for (const harness of ['claude-code', 'codex']) {
     const withThirdParty = gskills(['check', '--installed', '--json'], env);
     expect(withThirdParty.status, withThirdParty.out).toBe(4);
     const tpJson = JSON.parse(withThirdParty.stdout);
-    expect(tpJson.skills).toHaveLength(120);
-    expect(tpJson.bundled).toBe(118);
+    expect(tpJson.skills).toHaveLength(121);
+    expect(tpJson.bundled).toBe(119);
     expect(tpJson.refused).toEqual(['live-state-check']);
     const tpPin = tpJson.skills.find((s) => s.scope === 'personal' && s.name === 'live-state-check');
     expect(tpPin.bundled).toBeUndefined();
@@ -243,19 +361,19 @@ for (const harness of ['claude-code', 'codex']) {
 
 test('standalone sets, follow --help, standalone follow --dry-run wording, and doctor after mine add', () => {
   const { env, paths, root } = machine('standalone-ux');
-  expect(install(REPO, ['--yes', '--harness', 'codex'], env).status).toBe(0);
+  expect(install(REPO, ['--yes', '--harness', 'codex', ...EVERY_SET], env).status).toBe(0);
 
   // Item #4: gskills sets separates catalog, installed, and available-after-link counts.
   const setsJson = JSON.parse(gskills(['sets', '--json'], env).stdout);
-  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 194, installed_skills: 118, available_after_link: 45 });
+  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 195, installed_skills: 119, available_after_link: 45 });
   expect(setsJson.sets.find((s) => s.name === 'drafting-reference')).toMatchObject({ skills: 2, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'hardware')).toMatchObject({ skills: 22, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'research-workflows')).toMatchObject({ skills: 1, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
-  expect(setsJson.sets.find((s) => s.name === 'default')).toMatchObject({ skills: 62, selected: true, installed_skills: 25, available_after_link: 37, installed: true });
+  expect(setsJson.sets.find((s) => s.name === 'default')).toMatchObject({ skills: 54, selected: true, installed_skills: 27, available_after_link: 27, installed: true });
   expect(setsJson.sets.find((s) => s.name === 'comms')).toMatchObject({ skills: 2, selected: true, installed_skills: 0, available_after_link: 2, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'meetings')).toMatchObject({ skills: 1, selected: true, installed_skills: 0, available_after_link: 1, installed: false });
   const setsText = gskills(['sets'], env).stdout;
-  expect(setsText).toContain('25 installed / 62 in set, 37 after link-brain');
+  expect(setsText).toContain('27 installed / 54 in set, 27 after link-brain');
 
   // Standalone credential readiness in gskills status --json and gskills doctor (secret-free, no export VAR=... traps).
   const canarySecret = ['standalone', 'secret', 'exa', 'canary', '9a8b7c'].join('-');
@@ -263,7 +381,7 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
   expect(statusMissing.status, statusMissing.out).toBe(0);
   const stMissingJson = JSON.parse(statusMissing.stdout);
   expect(stMissingJson.credentials.backend).toBe('env');
-  expect(stMissingJson.credentials.summary.total_installed).toBe(118);
+  expect(stMissingJson.credentials.summary.total_installed).toBe(119);
   expect(stMissingJson.credentials.summary.missing).toBeGreaterThan(0);
   const exaMissing = stMissingJson.credentials.skills.find((s) => s.skill === 'exa');
   expect(exaMissing).toMatchObject({ skill: 'exa', readiness: 'missing' });
@@ -433,7 +551,7 @@ test('standalone hardening: Anthropic endpoint hold, missing plugin dep warning,
   // 2. Missing plugin-relative dependency (config/models.json) still produces a may_not_work warning on model-bakeoff.
   {
     const { env, paths } = machine('ov-plugin-dep');
-    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
+    expect(install(REPO, ['--yes', '--harness', 'claude-code', '--set', 'agent-upkeep'], env).status).toBe(0);
     const ip = readJson(path.join(paths.claudePlugins, 'installed_plugins.json'));
     const pluginDir = ip.plugins['gsk@gsk-local'][0].installPath;
     fs.rmSync(path.join(pluginDir, 'config', 'models.json'));

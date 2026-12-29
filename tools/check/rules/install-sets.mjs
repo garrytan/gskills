@@ -1,7 +1,7 @@
 import { finding } from "../lib.mjs";
 
 export const id = "install-sets";
-export const description = "sets.json puts every skill in exactly one set, names only skills that exist, and keeps pinned skills and skills copied from GBrain in the default set";
+export const description = "sets.json puts every skill in exactly one set, names only skills that exist, keeps pinned skills in the default set with and without GBrain, and keeps skills copied from GBrain there unless a set says holds_gbrain_copies";
 
 const FILE = "sets.json";
 
@@ -33,15 +33,21 @@ export function run(ctx) {
     if (!in_.length) add(null, "skill " + skill + " is in no set");
     else if (in_.length > 1) add('"' + skill + '"', "skill " + skill + " is in more than one set: " + in_.join(", "));
   }
+  const withoutGbrain = new Map();
+  for (const [name, set] of Object.entries(sets)) for (const skill of set?.without_gbrain ?? []) {
+    if (!where.has(skill)) add('"' + skill + '"', "set " + name + " names a skill that does not exist: " + skill);
+    if (withoutGbrain.has(skill)) add('"' + skill + '"', "skill " + skill + " is in more than one without_gbrain list: " + withoutGbrain.get(skill) + ", " + name);
+    withoutGbrain.set(skill, name);
+  }
   const outside = (skill) => (where.get(skill) ?? []).some((s) => s !== "default");
   let pinned = new Set();
   try { pinned = new Set(Object.values(JSON.parse(ctx.text("levels.json")).levels).flatMap((l) => l.pin_classes ?? [])); } catch {}
   for (const skill of skills) {
     const cls = /^proactive:\s*["']?([\w-]+)/m.exec(ctx.text("skills/" + skill + "/SKILL.md") ?? "")?.[1];
-    if (cls && pinned.has(cls) && outside(skill)) add('"' + skill + '"', "skill " + skill + " is pinned by levels.json (class " + cls + ") and must be in the default set");
+    if (cls && pinned.has(cls) && (outside(skill) || (withoutGbrain.get(skill) ?? "default") !== "default")) add('"' + skill + '"', "skill " + skill + " is pinned by levels.json (class " + cls + ") and must be in the default set");
   }
   let moved = [];
   try { moved = Object.entries(JSON.parse(ctx.text("coverage/gbrain-skills.json")).skills).filter(([, v]) => v.disposition === "move").map(([k]) => k); } catch {}
-  for (const skill of moved) if (outside(skill)) add('"' + skill + '"', "skill " + skill + " is copied from GBrain and must be in the default set");
+  for (const skill of moved) if (outside(skill) && !where.get(skill).some((s) => sets[s].holds_gbrain_copies === true)) add('"' + skill + '"', "skill " + skill + " is copied from GBrain and must be in the default set");
   return out;
 }
