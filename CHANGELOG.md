@@ -16,6 +16,8 @@ Six new skills in a new set, `extras`. A normal install leaves them out; add the
 
 - New `build-travel-taste-skill` skill. Tell it places you loved and didn't, and it writes a private travel skill for you that explains why a new place would or wouldn't suit you.
 
+- `page-layout`'s letter-spacing check now gives a real answer for a PDF that is all fixed-pitch text, such as code or a diff, instead of skipping it.
+
 - A job that couldn't do its work now says so. From level 2 up, Claude Code and Codex refuse a call that sends, spends, deletes or publishes when nobody is there to approve it, as in `claude -p` or `codex exec`, and the job still ended as a success. Now the job's answer begins with what was refused and the command that allows it, such as `gskills guard allow send_email`, and your next session tells you once. What is refused hasn't changed. `check-run.mjs` also knows the words Codex 0.180.0 uses for a refusal.
 
 ## 1.6.0 (2026-12-29)
