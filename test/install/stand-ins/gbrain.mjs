@@ -55,7 +55,7 @@ else if (args[0] === 'config' && args[1] === 'get') {
   if (process.env.FAKE_GBRAIN_FAIL === 'setup') { process.stderr.write('stand-in: setup failed\n'); process.exit(1); }
   const h = args[1];
   const indexOnly = args.includes('--skills-index-only');
-  if (!indexOnly && args.includes('--skill-loading')) {
+  if (args.includes('--skill-loading')) {
     const doc = config();
     set(doc, 'skills.resolver.enabled', true);
     const cur = get(doc, 'skills.resolver.harnesses');

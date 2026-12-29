@@ -35,6 +35,18 @@ Following other people's skills, and later sharing your own, use one set of exit
 
 `gskills follow fetch` and `gskills follow review` use the same codes: fetch exits 0 when every source was checked, 4 when some couldn't be, and the code of the failure when none could; review exits 0 after your yes, 5 after a no and 6 when it needs a terminal. None of these failures touches the install, so their fixes never point at `install.mjs`; a follow that stops part way has a journal of its own (see gskills_follow_incomplete). [Following other people's skills](../../docs/following.md) explains following.
 
+## Exit codes when GBrain starts the install
+
+`install.mjs --from-gbrain <new|upgrade> --harness <claude-code,codex> [--usage-counts <on|ask|off>] [--time-limit <seconds>]` is the call GBrain makes when it connects an agent for the first time. Standard output is one JSON document whatever happens, with `status`, `reason`, `message` and, after a failure, `error` with a code from the table below:
+
+| Exit | `status` | What happened |
+| --- | --- | --- |
+| 0 | `installed` | The skills are there now. |
+| 10 | `current` | gskills was installed already. Nothing was changed. |
+| 11 | `skipped` | Nothing was changed. `reason` is `earlier_gskills` (gskills was here before, for example before an uninstall), `other_program` (it is installed, but not for this agent), `withdrawn` (this release was called back), `unsupported_system` (Windows) or `called_by_gskills` (gskills is being installed right now). |
+| 1 | `failed` | It didn't finish. The same call can be made again. |
+| 2 | `failed` | The call itself was wrong (`GSKILLS_USAGE`). Nothing was changed. |
+
 ## Exit codes for skill scripts
 
 Skill CLI scripts built on [lib/skill-cli.mjs](../skill-cli.mjs) use one uniform exit-code contract, separate from runtime errors and findings, and emit structured error JSON strictly on `stderr` (with zero success payload on `stdout`):
@@ -76,6 +88,7 @@ While an install runs, `~/.gskills/install-unfinished.json` says which step it i
 | GSKILLS_PARTIAL_INSTALL | 1 | partial | 1 |
 | GSKILLS_UPGRADE_CONFLICT | 3 | none | 0 |
 | GSKILLS_PLUGIN_EDIT_CONFLICT | 3 | none | 0 |
+| GSKILLS_FROM_GBRAIN_STOPPED | 1 | partial | 3 |
 | GSKILLS_NOT_INSTALLED | 1 | none | 0 |
 | GSKILLS_RESOLVER_CONFIG_INVALID | 2 | none | 0 |
 | GSKILLS_USAGE | 2 | none | 0 |
@@ -375,6 +388,10 @@ You edited a skill and the new release changes it too, and that edit isn't saved
 ## gskills_plugin_edit_conflict
 
 You edited the same skill in `~/.gskills/skills/<skill>` and in a plugin host's installed copy (Claude Code's `~/.gskills/claude-marketplace/plugins/gsk/skills/<skill>`, Grok Build's `~/.grok/installed-plugins/gsk-*/skills/<skill>`, or Muse Code's cached `gsk` plugin copy), or edited a host plugin's bundled `lib/` or `config/`, and the copies differ. The error names each file that differs. gskills can't tell which edit to keep, so it changes no installed skill, even with `--keep-mine` or `--take-upstream`; other skills of yours that the save before it kept are named in the recovery line, and changes made then reads `partial`. Copy the version you want over the other (the fix line gives the command), then run the same command again.
+
+## gskills_from_gbrain_stopped
+
+GBrain started the install that comes with it, and the install ran into its time limit or was told to stop. Everything it had started was stopped too. GBrain is not affected, and usage counts are off. **Fix:** start the same install again; it finishes what the first one began. To take away what is there, run the uninstaller.
 
 ## gskills_not_installed
 
