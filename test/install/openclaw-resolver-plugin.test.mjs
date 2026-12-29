@@ -900,8 +900,12 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     writeJson(h.paths.state, { schema_version: 1, harnesses: { openclaw: {} } });
     writeJson(path.join(h.gskillsHome, 'sync', 'state.json'), { schema_version: 1 });
     fs.writeFileSync(path.join(h.gskillsHome, 'sync', 'disabled'), '');
-    let hook;
-    (await import(pathToFileURL(path.join(dir, 'index.js')).href)).default.register({ config: {}, on: (name, fn) => { expect(name).toBe('before_prompt_build'); hook = fn; } });
+    const hooks = {};
+    (await import(pathToFileURL(path.join(dir, 'index.js')).href)).default.register({ config: {}, on: (name, fn) => { hooks[name] = fn; } });
+    expect(Object.keys(hooks)).toEqual(['before_prompt_build', 'resolve_exec_env']);
+    const hook = hooks.before_prompt_build;
+    expect(hooks.resolve_exec_env({ toolName: 'exec', host: 'gateway' })).toEqual({ GSKILLS_HOME: h.gskillsHome });
+    for (const host of ['sandbox', 'node']) expect(hooks.resolve_exec_env({ toolName: 'exec', host })).toBeUndefined();
     const dm = { agentId: 'main', sessionKey: 'agent:main:main', messageProvider: 'telegram', trigger: 'user' };
     expect(await hook({ prompt: 'hi' }, { ...dm, senderId: '55' })).toBeUndefined();
     expect((await hook({ prompt: 'hi' }, { ...dm, senderId: '42' })).appendContext).toContain('updates are off: ');

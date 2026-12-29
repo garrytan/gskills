@@ -104,6 +104,14 @@ describe('OpenClaw', () => {
     expect(stdout).toContain('only a stand-in: a confirmed delivery. Nobody checked whether it helped.');
   });
 
+  test('the database of an older OpenClaw, without compressed events or a role column, is read', () => {
+    one([user(), billed('a', 0.02)]);
+    const agent = new DatabaseSync(path.join(home, '.openclaw/agents/main/agent/openclaw-agent.sqlite'));
+    agent.exec('alter table transcript_events drop column event_zstd; alter table transcript_events drop column message_role; drop table session_usage_models; drop table session_usage_tools; drop table session_usage_sources');
+    agent.close();
+    expect(json().jobs[0]).toMatchObject({ job: 'digest', runs: 1, missing: null, cost_usd: 0.02 });
+  });
+
   test('a call that is in two logs counts once', () => {
     openclaw({ jobs: [{ id: J, name: 'digest' }], runs: [1, 2].map((i) => ({ job: J, session: uuid(i), at: at() })), sessions: [1, 2].map((i) => own(J, i, [user(), billed('same', 0.02)])) });
     expect(json().jobs[0].cost_usd).toBeCloseTo(0.02, 10);

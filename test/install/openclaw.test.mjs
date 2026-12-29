@@ -178,6 +178,9 @@ describe('--harness openclaw', () => {
     expect(ran.slice(set + 3).sort()).toEqual(asks);
     expect(h.extra()).toEqual([skills]);
     expect(fs.existsSync(h.env.GBRAIN_HOME)).toBe(false);
+    const own = path.join(h.env.GSKILLS_HOME, 'bin', 'gskills');
+    expect(r.stdout).toContain(own + ' updates off');
+    expect(run(own, ['status'], { ...h.env, GSKILLS_HOME: path.join(h.root, 'another-home') }).stdout).toContain('openclaw: skills in ' + skills);
     expect(r.stdout).toContain('Set GSKILLS_HOME=' + h.env.GSKILLS_HOME + ' in the OpenClaw gateway\'s environment');
   });
 
