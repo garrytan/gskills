@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 (2026-12-29)
 
 A new install starts with a shorter list of skills: 49 with GBrain instead of 63, and 27 without GBrain instead of 118. **An install you already have keeps every skill**, also the ones you never used, and a skill you switched off stays off. A short list costs less of your agent's context, and Claude Code no longer has to cut the descriptions your agent chooses by.
 
