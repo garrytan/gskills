@@ -69,3 +69,4 @@
 {"intent":"Write a job description for a support agent","expected_skill":null}
 {"intent":"My laptop died, recommend a replacement under $1500","expected_skill":null}
 {"intent":"My laptop is slow, what is using the CPU?","expected_skill":null}
+{"intent":"My computer got stolen, how do I get my agent back","expected_skill":"brain-restore"}
