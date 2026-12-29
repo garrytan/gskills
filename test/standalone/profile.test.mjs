@@ -304,7 +304,7 @@ for (const harness of ['claude-code', 'codex']) {
     const withThirdParty = gskills(['check', '--installed', '--json'], env);
     expect(withThirdParty.status, withThirdParty.out).toBe(4);
     const tpJson = JSON.parse(withThirdParty.stdout);
-    expect(tpJson.skills).toHaveLength(120);
+    expect(tpJson.skills).toHaveLength(121);
     expect(tpJson.bundled).toBe(119);
     expect(tpJson.refused).toEqual(['live-state-check']);
     const tpPin = tpJson.skills.find((s) => s.scope === 'personal' && s.name === 'live-state-check');
