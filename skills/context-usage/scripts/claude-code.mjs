@@ -78,7 +78,7 @@ function ownSkills(dir, cwd) {
     }
     for (const [pack, inner] of packs) for (const name of found.keys()) if (name === pack || inner.has(name) || inner.has(name.replace(new RegExp(`^${pack}-`), '')) || name.startsWith(`${pack}-`)) found.set(name, pack);
   }
-  return { found, broken };
+  return { found, broken: broken.sort() };
 }
 
 export async function readClaudeCode({ dir, home, folder, since, now, pinned }) {
