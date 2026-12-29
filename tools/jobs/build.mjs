@@ -7,6 +7,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listFiles, parseFrontmatter } from "../check/lib.mjs";
 import { CATALOG } from "../catalog/build.mjs";
+import { setsFor } from "../../lib/install/sets.mjs";
 
 export const JOBS = "docs/jobs.md";
 export const SOURCE = "tools/jobs/jobs.json";
@@ -52,9 +53,11 @@ export function renderJobs({ files, text }) {
   if (!Array.isArray(source?.jobs)) throw new JobsError(SOURCE + " needs a jobs list");
   const sets = json(text("sets.json") ?? "")?.sets ?? {};
   const modes = json(text("brain-modes.json") ?? "")?.skills ?? null;
-  const optInSkills = new Set(Object.values(sets).filter((s) => s?.opt_in_only === true).flatMap((s) => s?.skills ?? []));
+  const setWithoutGbrain = new Map();
+  for (const [name, set] of Object.entries(setsFor(sets, "standalone"))) for (const s of set?.skills ?? []) setWithoutGbrain.set(s, name);
+  const optInSkills = new Set([...setWithoutGbrain].filter(([, set]) => set !== "default").map(([name]) => name));
   const standaloneCount = modes ? Object.entries(modes).filter(([name, m]) => m?.brain_mode !== "required" && !optInSkills.has(name)).length : null;
-  const standalonePhrase = standaloneCount == null ? "all standalone skills" : "all " + standaloneCount + " standalone skills";
+  const standalonePhrase = standaloneCount == null ? "the default standalone skills" : "the " + standaloneCount + " default standalone skills";
   const standaloneLabel = standaloneCount == null ? "standalone" : standaloneCount + "-skill standalone";
   const setOf = new Map();
   for (const [name, set] of Object.entries(sets)) for (const s of set?.skills ?? []) if (!setOf.has(s)) setOf.set(s, name);
@@ -123,7 +126,7 @@ export function renderJobs({ files, text }) {
     "",
     "## Install",
     "",
-    "Without a configured GBrain, a plain `install.mjs --yes` installs " + standalonePhrase + " across the default-enabled sets, including every job marked **standalone** below (jobs marked **standalone (opt-in)** are excluded unless you pass `--set <set>` or run `gskills add <set>`). Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of " + (standaloneCount == null ? "the full standalone catalog" : String(standaloneCount)) + ". Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.",
+    "Without a configured GBrain, a plain `install.mjs --yes` installs " + standalonePhrase + ", including every job marked **standalone** below. Jobs marked **standalone (opt-in)** need one more word: pass `--set <set>`, or run `gskills add <set>` or `gskills add <skill>` later. `--all` installs every set. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.",
     "",
     "Each job shows the command for a new install. It installs for every harness it finds (Claude Code, Codex or both); add `--harness claude-code` or `--harness codex` to pick one. [Install and upgrade](install.md) says what it changes.",
     "",
@@ -138,11 +141,12 @@ export function renderJobs({ files, text }) {
     "Then start a new Claude Code or Codex session: skills load when a session starts.",
   ];
   const pushJob = (j) => {
-    const optional = j.set !== "default";
     const optIn = optInSkills.has(j.skill);
+    const set = j.mode === "standalone" && optIn ? setWithoutGbrain.get(j.skill) : j.set;
+    const optional = set !== "default";
     const worksLine = j.mode === "standalone"
       ? optIn
-        ? ["- **Works:** standalone opt-in (no GBrain needed; excluded from a default " + standaloneLabel + " install — add with `--set " + j.set + "` or `gskills add " + j.set + "`)."]
+        ? ["- **Works:** standalone opt-in (no GBrain needed; excluded from a default " + standaloneLabel + " install — add with `--set " + set + "` or `gskills add " + set + "`)."]
         : ["- **Works:** standalone (no GBrain needed; included in a default " + standaloneLabel + " install)."]
       : j.mode === "linked"
         ? ["- **Works:** requires a linked [GBrain](install.md#install) (not installed by a standalone install until you configure GBrain and run `gskills link-brain`)."]
@@ -150,43 +154,43 @@ export function renderJobs({ files, text }) {
     const alreadyLine = j.already_installed
       ? flat(j.already_installed)
       : j.mode === "standalone" && optIn
-        ? "upgrade, then run `gskills add " + j.set + "`."
+        ? "upgrade, then run `gskills add " + set + "`."
         : j.mode === "standalone" && optional
-          ? "included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add " + j.set + "`."
+          ? "upgrade; with GBrain, or if you removed the set, then run `gskills add " + set + "`."
           : j.mode === "linked" && optional
-            ? "upgrade, link GBrain (`gskills link-brain`), then run `gskills add " + j.set + "`."
+            ? "upgrade, link GBrain (`gskills link-brain`), then run `gskills add " + set + "`."
             : j.mode === "linked"
               ? "upgrade; with a linked GBrain it is in the default set (on a standalone install, run `gskills link-brain`)."
               : optional
-                ? "upgrade, then run `gskills add " + j.set + "`."
+                ? "upgrade, then run `gskills add " + set + "`."
                 : "upgrade; it is in every install.";
     const installBlock = j.mode === "standalone" && optIn
       ? [
-          "# Opt-in standalone install (default + " + j.set + " standalone skills):",
-          INSTALL + " --set " + j.set,
+          "# Opt-in standalone install (default + " + set + " standalone skills):",
+          INSTALL + " --set " + set,
           "# Or add to an existing install:",
-          "gskills add " + j.set,
+          "gskills add " + set,
         ]
       : j.mode === "standalone" && optional
         ? [
-            "# Full standalone install (" + standalonePhrase + ", includes " + j.skill + "):",
+            "# Without GBrain (" + standalonePhrase + ", includes " + j.skill + "):",
             INSTALL,
-            "# Or narrower standalone first install (only default + " + j.set + " standalone skills):",
-            INSTALL + " --set " + j.set,
+            "# With GBrain:",
+            INSTALL + " --set " + set,
           ]
         : j.mode === "linked"
         ? [
-            "# Requires a configured GBrain (on an existing standalone install, run: gskills link-brain" + (optional ? " && gskills add " + j.set : "") + "):",
-            INSTALL + (optional ? " --set " + j.set : ""),
+            "# Requires a configured GBrain (on an existing standalone install, run: gskills link-brain" + (optional ? " && gskills add " + set : "") + "):",
+            INSTALL + (optional ? " --set " + set : ""),
           ]
-        : [INSTALL + (optional ? " --set " + j.set : "")];
+        : [INSTALL + (optional ? " --set " + set : "")];
     out.push(
       "",
       "### " + j.title,
       "",
       "Say something like: \"" + flat(j.say) + "\"",
       "",
-      "- **Skill:** [" + j.skill + "](../skills/" + j.skill + "/SKILL.md), in the " + (optional ? j.set + " set. " : "default set. ") + j.what,
+      "- **Skill:** [" + j.skill + "](../skills/" + j.skill + "/SKILL.md), in the " + (optional ? set + " set. " : "default set. ") + j.what,
       ...worksLine,
       "- **It needs:** " + flat(j.needs),
       "- **Saves to your brain:** " + j.label,

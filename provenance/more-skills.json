@@ -1,0 +1,12 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human",
+  "updated_at": "2026-12-28",
+  "do_not_use_when": [
+    "Find out which installed skills are never used (use context-usage instead).",
+    "Write a new skill (use skill-author instead).",
+    "Update gskills itself (use gskills-sync instead).",
+    "Do a job that a skill in the list already does."
+  ]
+}
