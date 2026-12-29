@@ -12,6 +12,10 @@ A new install starts with a shorter list of skills: 49 with GBrain instead of 63
 
 - `--set <name>` now always adds to the default list. Without GBrain it used to leave out all other sets.
 
+- Taking GSkills away works to the end when you have no other skills. `gskills uninstall` used to stop with a command for you to run that failed too, and `gskills uninstall --harness codex` left GBrain suggesting skills that were gone. Now GBrain's skill suggestions go off for a program with no skills left, and the message says how to turn them on again. Your own skills, your brain and GBrain's memory hooks stay as they are.
+
+- When GBrain is killed while it adds GSkills, the usage counts now stay off, because nobody got to see the notice about them.
+
 ## 1.7.0 (2026-12-29)
 
 - GSkills can now come with GBrain. When a coming GBrain release connects Claude Code or Codex for the first time, it can add GSkills in the same step, without a question. Every skill is there when you ask for it, nothing speaks up by itself, and GBrain works even when this step fails. Whoever has GSkills already, or removed it, is left alone. Connect a second program later, and `gbrain setup codex --gskills` adds GSkills there too. Usage counts start only for somebody new to both, and never for somebody who only updates GBrain. Each release now also has a small install archive with its checksum for this.

@@ -64,6 +64,7 @@ function person(label, { edit } = {}) {
   };
   return p;
 }
+const until = async (ok) => { while (!ok()) await new Promise((r) => setTimeout(r, 50)); };
 const settings = (p, doc) => { const f = path.join(p.paths.gbrainDir, 'telemetry', 'settings.json'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(doc)); };
 // PGlite dates the files of a new brain in seconds where milliseconds belong.
 const made = (p, ms) => { const f = path.join(p.paths.gbrainDir, 'brain.pglite', 'PG_VERSION'); fs.mkdirSync(path.dirname(f)); fs.writeFileSync(f, '17'); fs.utimesSync(f, ms / 1e6, ms / 1e6); };
@@ -230,6 +231,16 @@ describe('when it can\'t finish', () => {
   const pids = (p) => fs.readFileSync(path.join(p.root, 'pids'), 'utf8').trim().split('\n').map(Number);
   const hanging = async (p) => { for (let i = 0; i < 300 && !(fs.existsSync(path.join(p.root, 'pids')) && pids(p).length === 2); i++) await Bun.sleep(100); };
 
+  test('GBrain is killed while GSkills installs: nobody shows the notice, so the counts stay off', async () => {
+    const p = person('fg-orphan');
+    const command = [process.execPath, path.join(p.src, 'install.mjs'), ...NEW].map(shellQuote).join(' ');
+    const gbrain = spawn('sh', ['-c', command + ' & wait'], { env: p.env, cwd: p.env.HOME, stdio: 'ignore' });
+    await until(() => p.choice());
+    gbrain.kill('SIGKILL');
+    await until(() => fs.existsSync(p.paths.state) && !fs.existsSync(fromGbrainFile(p.paths)));
+    await offForGood(p);
+  }, 60_000);
+
   test('it stops at the time limit, leaves no process, and the next call finishes the job with the counts off', async () => {
     const p = person('fg-hang');
     const { code, doc } = await p.call([...NEW, '--time-limit', '15'], { ...p.env, FAKE_SETUP: hang(p) });
@@ -371,6 +382,45 @@ describe('a second program, when somebody asks GBrain for it', () => {
     expect(Object.keys(readJson(p.paths.state).harnesses).sort()).toEqual(['claude-code', 'codex']);
     expect((await p.gskills(['doctor'], p.env)).status).toBe(0);
     await offForGood(p);
+  });
+});
+
+describe('taking the skills away again', () => {
+  const index = (p, name) => { const f = path.join(p.paths.gbrainDir, 'skill-index', name, 'receipt.json'); return fs.existsSync(f) ? readJson(f) : null; };
+  const on = (p) => readJson(p.paths.gbrainConfig).skills.resolver.harnesses;
+  const both = async (label) => {
+    const p = person(label);
+    expect((await p.call(['--from-gbrain', 'upgrade', '--harness', 'claude-code,codex'])).code).toBe(0);
+    expect(index(p, 'codex-user').skills.length).toBeGreaterThan(0);
+    return p;
+  };
+
+  test('ends well for somebody with no other skills, and GBrain stops suggesting them', async () => {
+    const p = await both('fg-remove');
+    const r = await p.gskills(['uninstall', '--yes'], { ...p.env, FAKE_GBRAIN_FAIL: 'no-skills' });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).not.toContain('finish them yourself');
+    expect([on(p), index(p, 'claude-code-plugins'), index(p, 'codex-user')]).toEqual([[], null, null]);
+  });
+
+  test('from one program stops the suggestions there and nowhere else', async () => {
+    const p = await both('fg-remove-one');
+    const r = await p.gskills(['uninstall', '--harness', 'codex', '--yes'], { ...p.env, FAKE_GBRAIN_FAIL: 'no-skills' });
+    expect(r.status, r.out).toBe(0);
+    expect([on(p), index(p, 'codex-user')]).toEqual([['claude-code'], null]);
+    expect(index(p, 'claude-code-plugins').skills.length).toBeGreaterThan(0);
+  });
+
+  test('keeps the suggestions for skills of the person\'s own', async () => {
+    const p = await both('fg-remove-own');
+    const own = path.join(p.root, 'own');
+    fs.mkdirSync(path.join(own, 'mine'), { recursive: true });
+    fs.writeFileSync(path.join(own, 'mine', 'SKILL.md'), '---\nname: mine\n---\n');
+    const config = readJson(p.paths.gbrainConfig);
+    config.skills.resolver.per_harness.codex.dirs.push(own);
+    fs.writeFileSync(p.paths.gbrainConfig, JSON.stringify(config));
+    expect((await p.gskills(['uninstall', '--harness', 'codex', '--yes'], { ...p.env, FAKE_GBRAIN_FAIL: 'no-skills' })).status).toBe(0);
+    expect([on(p), index(p, 'codex-user').skills.map((s) => s.id)]).toEqual([['claude-code', 'codex'], ['mine']]);
   });
 });
 
