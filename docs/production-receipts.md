@@ -63,7 +63,7 @@ Installing `gskills` at Level 0 alongside `375` existing host skills automatical
 
 ## Measurement boundary and local verification
 
-The raw `3.57`-day telemetry log comes from a personal production agent and is not committed to this public repository (see [History and evaluation provenance](../README.md#history-and-evaluation-provenance)). The production routing numbers above come from GBrain's OpenClaw skill resolver plugin (Rust BM25F ranking, `100 ms` deadline, user-tail injection; requires GBrain `0.60.774.0+` to index `skills.load.extraDirs`), so those live latency and prompt-size numbers are not replayed directly from this repository.
+The raw `3.57`-day telemetry log comes from a personal production agent and is not committed to this public repository (see [History and evaluation provenance](routing-bench.md#history-and-evaluation-provenance)). The production routing numbers above come from GBrain's OpenClaw skill resolver plugin (Rust BM25F ranking, `100 ms` deadline, user-tail injection; requires GBrain `0.60.774.0+` to index `skills.load.extraDirs`), so those live latency and prompt-size numbers are not replayed directly from this repository.
 
 From this repository you can verify gskills' offline standalone word matcher, additive OpenClaw config plan, `oss-radar-compendium` validator, and static vault-schema checks directly:
 
@@ -102,4 +102,4 @@ GSKILLS_HOME=~/.gskills-openclaw ./install.mjs --harness openclaw --config-plan
 - [Install and upgrade](install.md#openclaw) — OpenClaw Level-0 extra directory placement and host-skill precedence
 - [Levels](levels.md#on-openclaw) — Level 0 vs. Levels 1–3 on OpenClaw and other harnesses
 - [Supported harnesses and reproducible proof matrix](harnesses.md) — 4-harness containerized and native OAuth proofs
-- [What the routing bench measured](../README.md#what-the-routing-bench-measured) — archived offline word-matching baseline (`pub-7`)
+- [What the routing bench measured](routing-bench.md#what-the-routing-bench-measured) — archived offline word-matching baseline (`pub-7`)

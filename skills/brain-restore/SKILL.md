@@ -4,6 +4,7 @@ version: 1.0.0
 description: "Restore an entire AI agent on a fresh machine after its original host died, was wiped, or was lost. Rebuilds it from the recovery kit with no original files present, verifies the result, and stops before going live."
 triggers:
   - "restore my agent"
+  - "computer stolen, agent back"
   - "restore my agent's brain on a fresh host"
   - "my laptop died with my agent on it, bring my agent back"
   - "recover my agent on a clean machine from its recovery kit"
