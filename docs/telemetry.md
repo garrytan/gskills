@@ -42,6 +42,8 @@ Send these counts? [y/N]
 
 When an agent runs the installer, it is told to show you this text. In Europe it is also told to ask you and to turn the counts on only if you say yes.
 
+With `--yes`, as in the command in the README, the installer does not wait for an answer. In Europe the question then ends without "[y/N]", followed by "Usage counts are off. Turn them on: gskills telemetry anonymous".
+
 gskills goes by your computer's time zone. "Europe" covers every `Europe/` zone, so also the UK, Switzerland, Norway and Turkey, and the European places filed elsewhere, such as Iceland, the Canaries, Madeira, the Azores, the Faroes, Cyprus, Ceuta and the French overseas regions. The list is in [one file](../lib/install/telemetry-where.mjs).
 
 ## Commands
