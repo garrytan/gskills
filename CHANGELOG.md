@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In Europe, `install.mjs --yes`, as in the command in the README, no longer ends on a "[y/N]" question that nothing waits for. It now says that usage counts are off and that `gskills telemetry anonymous` turns them on.
+
 - GSkills no longer refuses a skill of your own because of what it is about. `gskills mine lint`, `gskills mine add --local-only`, `automate-workflow`, `mega-skillify` and `book-to-skills` used to stop at some subjects, such as finding out who runs an account. Now you get one note, and your skill is saved, used and built as you wrote it. What GSkills ships itself, and skills you follow from other people, are checked as before.
 
 - `gbrain setup claude-code --gskills` brings GSkills back after you uninstalled it. It used to say that GSkills was here before, and did nothing. Your earlier answer about usage counts stays.

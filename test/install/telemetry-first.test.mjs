@@ -12,6 +12,7 @@ import { machine } from './telemetry-helpers.mjs';
 
 setDefaultTimeout(300_000);
 const today = () => new Date().toISOString().slice(0, 10);
+const UNASKED = QUESTION.replace('Send these counts? [y/N]', 'Send these counts?\nUsage counts are off. Turn them on: gskills telemetry anonymous');
 
 // What a person does in the days after an install, on a day it could be sent.
 async function useIt(m, e = m.env) {
@@ -227,11 +228,33 @@ describe('Europe is asked', () => {
     const e = { ...m.env, TZ: tz };
     if (tz === undefined) { delete e.TZ; if (!asksFirst(Intl.DateTimeFormat('en', { timeZone: undefined }).resolvedOptions().timeZone)) return; }
     const r = await m.install(['--yes'], e);
-    expect(r.out).toContain('\n' + QUESTION + '\n');
+    expect(r.out).toContain('\n' + UNASKED + '\n');
+    expect(r.out).not.toContain('[y/N]');
     expect(r.out.trimEnd().endsWith(AGENT_QUESTION)).toBe(true);
     expect(m.choice()).toMatchObject({ choice: 'off', by: 'install' });
     await useIt(m, e);
     await nothing(m);
+  });
+
+  test('a person who types the command with --yes is not asked, and reads how to turn the counts on', async () => {
+    const m = machine('telemetry-ask-yes');
+    const e = { ...m.env, TZ: 'Europe/Berlin' };
+    const r = await m.person('y', ['--yes'], e);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('\n' + UNASKED + '\n');
+    expect(r.out).not.toContain('[y/N]');
+    expect(m.choice()).toMatchObject({ choice: 'off', by: 'install' });
+    await useIt(m, e);
+    await nothing(m);
+  });
+
+  test('without --yes an agent gets the question as it was', async () => {
+    const m = machine('telemetry-ask-agent-terminal');
+    const r = await m.person('', [], { ...m.env, TZ: 'Europe/Berlin', CLAUDECODE: '1' });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('\n' + QUESTION + '\n');
+    expect(r.out.trimEnd().endsWith(AGENT_QUESTION)).toBe(true);
+    expect(m.choice()).toMatchObject({ choice: 'off', by: 'install' });
   });
 
   test('counts that started by themselves stop when the home moves to Europe or into a container', async () => {
