@@ -82,9 +82,9 @@ export interface RankResult {
    * Lazy per-doc gate stats computed only for top candidates (avoids per-doc Set allocations in hot ranking loop).
    * directMatches counts the message's words the skill shares. Unless one of them is in its name, common words found
    * only in its body are left out. wholeTrigger: the message's only word that counts is all of one of its triggers,
-   * and few skills have that word.
+   * and few skills have that word. namedByCue: an intent cue's name word is in the skill's name.
    */
-  gateStats(doc: number): { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean; wholeTrigger: boolean };
+  gateStats(doc: number): { directMatches: number; bodyOnly: boolean; nameHit: boolean; namedByCue: boolean; nameOrTrigger: boolean; wholeTrigger: boolean };
   /** Materialized n-gram cosine similarity for doc (0 on v3 or non-matching doc). */
   ngramSimOf(doc: number): number;
 }
@@ -296,6 +296,7 @@ interface ActiveQueryTerm {
   ti: number;
   idf: number;
   localIdf: number;
+  cueName?: boolean;
   parents?: number[];
 }
 
@@ -359,6 +360,22 @@ function collectQueryHits(
       set.add(docs[k]!);
     }
   }
+  for (const { cue } of qAll) {
+    const named = cue?.confirm && cueDocs.get(cue.group);
+    if (!named) continue;
+    const confirmed = new Set<number>();
+    for (const term of cue.confirm!) {
+      const ti = ix.termIndex(term);
+      if (ti < 0) continue;
+      const { docs, tfs } = ix._postingsView(ti);
+      for (let k = 0; k < docs.length; k++) {
+        if ((k & 4095) === 4095) check();
+        if (tfs[k * 3 + 1]) confirmed.add(docs[k]!);
+      }
+      for (const u of ix._phrasePostingsView(ti)) confirmed.add(ix.phraseDoc[u]!);
+    }
+    for (const d of named) if (!confirmed.has(d)) named.delete(d);
+  }
   const cueSets: Array<Set<number> | undefined> = [];
   for (const q of qAll) {
     const ti = ix.termIndex(q.term);
@@ -371,7 +388,7 @@ function collectQueryHits(
     const idf = q.cue?.name ? maxIdf(totalN) : Math.log(1 + (totalN - globalDf + 0.5) / (globalDf + 0.5));
     idfSum += q.weight * idf;
     termToQi.set(q.term, qIx.length);
-    qIx.push({ term: q.term, weight: q.weight, direct: q.direct, ti, idf, localIdf });
+    qIx.push({ term: q.term, weight: q.weight, direct: q.direct, ti, idf, localIdf, ...(q.cue?.name ? { cueName: true } : {}) });
     expandedSources.push(q.expandedFrom);
     cueSets.push(only);
   }
@@ -838,7 +855,7 @@ export function rankIndex(
     return {
       ranked: [], idfSum: 0, nDirect, nameHits,
       matchedFields: () => ({ fields: {}, strong: false }),
-      gateStats: () => ({ directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false, wholeTrigger: false }),
+      gateStats: () => ({ directMatches: 0, bodyOnly: false, nameHit: false, namedByCue: false, nameOrTrigger: false, wholeTrigger: false }),
       ngramSimOf: () => 0,
     };
   }
@@ -1021,7 +1038,7 @@ export function rankIndex(
   const tie = byName(ix);
   ranked.sort(ix.hasNgrams ? (a, b) => b.ratio - a.ratio || tie(a, b) : (a, b) => b.norm - a.norm || tie(a, b));
   const fieldCache = new Map<number, { fields: Record<string, string[]>; strong: boolean }>();
-  const gateCache = new Map<number, { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean; wholeTrigger: boolean }>();
+  const gateCache = new Map<number, { directMatches: number; bodyOnly: boolean; nameHit: boolean; namedByCue: boolean; nameOrTrigger: boolean; wholeTrigger: boolean }>();
   return {
     ranked, idfSum, nDirect, nameHits,
     matchedFields(doc: number) {
@@ -1037,7 +1054,7 @@ export function rankIndex(
       if (res) return res;
       const win = winByDoc.get(doc);
       if (!win) {
-        res = { directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false, wholeTrigger: false };
+        res = { directMatches: 0, bodyOnly: false, nameHit: false, namedByCue: false, nameOrTrigger: false, wholeTrigger: false };
         gateCache.set(doc, res);
         return res;
       }
@@ -1092,7 +1109,8 @@ export function rankIndex(
         const q = qIx[qi]!;
         if (q.direct && isActive(qi) && (nameHit || outsideBody.has(qi) || q.idf >= BODY_WORD_MIN_IDF * denom)) directMatches++;
       }
-      res = { directMatches, bodyOnly: !hasNonBody, nameHit, nameOrTrigger, wholeTrigger: wholeTriggerDocs.has(doc) };
+      const namedByCue = coreEntries?.some(e => e.nameT > 0 && qIx[e.qi]!.cueName) ?? false;
+      res = { directMatches, bodyOnly: !hasNonBody, nameHit, namedByCue, nameOrTrigger, wholeTrigger: wholeTriggerDocs.has(doc) };
       gateCache.set(doc, res);
       return res;
     },

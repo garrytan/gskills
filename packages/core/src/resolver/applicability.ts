@@ -16,6 +16,7 @@ import { formatCliPrefix, ResolverError } from './errors.js';
 import { catalogFile, logsDir } from './paths.js';
 import type { Harness } from './block.js';
 import { cued, type CuedPattern } from './cue.js';
+import { asksIfJobsDelivered } from './intent-cues.js';
 import { classifyTurnActWith, type TurnActResult } from './turn-act.js';
 
 export const APPLICABILITY_SIDECAR_FILE = 'skills-applicability.json' as const;
@@ -1325,7 +1326,7 @@ function matchesOpenSubjectStatusInterrogative(
   hasKnownSlug?: (slug: string) => boolean,
 ): boolean {
   if (norm.length > 320 || !norm.endsWith('?')) return false;
-  if (REQUEST_TO_ACT_RE.test(norm) || QUALITY_EVAL_QUESTION_RE.test(norm) || STANDING_JOBS_RE.test(norm) || OUTCOME_DOUBT_RE.test(norm)) return false;
+  if (REQUEST_TO_ACT_RE.test(norm) || QUALITY_EVAL_QUESTION_RE.test(norm) || STANDING_JOBS_RE.test(norm) || OUTCOME_DOUBT_RE.test(norm) || asksIfJobsDelivered(norm.toLowerCase())) return false;
   const coreQ = norm.replace(CONVERSATIONAL_PREFACE_RE, '').trim() || norm;
   if (NON_STATUS_QUESTION_LEAD_RE.test(norm) || NON_STATUS_QUESTION_LEAD_RE.test(coreQ)) return false;
   const wordCount = coreQ.split(/\s+/).length;

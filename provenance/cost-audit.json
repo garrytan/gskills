@@ -7,6 +7,7 @@
     "Find out which scheduled jobs fail, went silent or have stale output (use cron-doctor instead).",
     "Put a cheap check in front of a scheduled job so the model starts only when there is work (use cron-script-first instead).",
     "Decide whether a task should be a scheduled job at all (use cronify instead).",
-    "Find out why the machine is slow or out of memory (use system-load instead)."
+    "Find out why the machine is slow or out of memory (use system-load instead).",
+    "Plan a household budget."
   ]
 }

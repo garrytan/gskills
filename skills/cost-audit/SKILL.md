@@ -14,6 +14,10 @@ triggers:
   - "did any of the scheduled runs do nothing"
   - "how much money do my cron jobs burn"
   - "what am I paying for my nightly runs"
+  - "where is my agent wasting money"
+  - "what is my agent wasting money on"
+anti_triggers:
+  - "household budget"
 tools:
   - exec
   - read

@@ -27,6 +27,8 @@ export interface IntentCue {
   names: readonly string[];
   /** Words that tell such skills apart. */
   words: readonly string[];
+  /** The name words also name other kinds of skills, so such a skill gains only when its description or a trigger has one of `words`. */
+  confirm?: true;
 }
 
 // Small expressions on purpose: a new process compiles them on its first turn, and nested repeats multiply that cost.
@@ -59,6 +61,12 @@ const PERSON_KEPT_RES = [
 const asksForOwnNotes = (t: string): boolean =>
   namesOwnKept(t) || NOTES_ON_RE.test(t) || (PERSON_RE.test(t) && PERSON_KEPT_RES.some(re => re.test(t)));
 
+const JOBS = String.raw`(?:jobs?|crons?|automations?|agents?|scripts?|workflows?|pipelines?|(?:scheduled|nightly|overnight|daily|weekly) (?:tasks?|runs?))`;
+const DELIVERED_RE = new RegExp(String.raw`\b(?:did|do|does|have|has|are|is)\b[^.!?]{0,40}\b${JOBS}\b(?! (?:applications?|offers?|interviews?|adverts?|ads?))[^.!?]{0,20}\b(?:(?:do|done|doing) (?:what (?:it|they|that|those) (?:is|are|was|were) (?:(?:supposed|meant|made|built|intended|set up|there) )?(?:for|to (?:do|be))\b|(?:its|their) jobs?\b|anything (?:useful|real|worthwhile)\b)|(?:achiev(?:e|ed|ing)|accomplish(?:ed|ing)?) (?:anything|something|what)\b)`);
+
+/** "Did my jobs do what they were for?": whether work that ran left its result. */
+export const asksIfJobsDelivered = (t: string): boolean => DELIVERED_RE.test(t);
+
 const CUES: ReadonlyArray<IntentCue & { re: { test(t: string): boolean } }> = [
   // Looking something up in what the person already keeps.
   {
@@ -73,8 +81,10 @@ const CUES: ReadonlyArray<IntentCue & { re: { test(t: string): boolean } }> = [
   // Tasks and reminders.
   {
     re: /\b(?:remind me|don['’]t let me forget|mark (?:[\w'’-]+ ){1,6}(?:done|complete|completed|finished|handled)|(?:on|to|from|off) my (?:to-?do )?list|(?:still|do i|i) owe|due (?:on|by|date)|(?:push|postpone|snooze|bump) (?:[\w'’-]+ ){1,6}(?:to|back|until|till)|follow up (?:on|with)|(?:check|checked|cross|crossed|tick|ticked) (?:[\w'’-]+ ){0,4}off|put it back in front of me|waiting on|close out|deadlines?|what(?:['’]s| is) (?:left|next) (?:to do|for me)|still (?:have|need) to do)\b/,
-    names: ['task', 'todo', 'reminder'], words: ['add', 'complete', 'defer', 'list'],
+    names: ['task', 'todo', 'reminder'], words: ['add', 'complete', 'defer', 'list'], confirm: true,
   },
+  // Checking that jobs left the result they were set up for.
+  { re: { test: asksIfJobsDelivered }, names: ['outcome'], words: ['check', 'agent', 'done'] },
   // Looking for outside evidence.
   {
     re: /\b(?:find|look for|look into|search for|track down|dig up|gather|(?:are|is) there(?: any)?|what do|compare)\b[^.!?]{0,60}\b(?:stud(?:y|ies)|cases?|examples?|evidence|research|reporting|sources?|estimates?|papers?|data|products?|independent work|counterexamples?|statistics|reports|experts?|companies|competitors)\b/,
