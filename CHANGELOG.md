@@ -4,6 +4,12 @@
 
 - In Europe, `install.mjs --yes`, as in the command in the README, no longer ends on a "[y/N]" question that nothing waits for. It now says that usage counts are off and that `gskills telemetry anonymous` turns them on.
 
+- On OpenClaw with GBrain, plain questions about your agent find the right skill, in your chat and in timed jobs: "What is filling up your context?", "Where is my agent wasting money?", "Which of my scheduled jobs are failing?" and "Did my jobs do what they were for?". When GBrain suggests nothing and your message clearly asks for one of GSkills' skills, your agent gets one line that names it. Level 0 stays quiet. "Remind me on Thursday to call the plumber" no longer brings up `task-keeper`. If GBrain makes the suggestions for you, that part reaches you with a later GBrain release.
+
+- On OpenClaw without GBrain, a timed job gets the skills that fit what you asked it to do. Until now nearly every job got the same five, about scheduled jobs and costs, because of the text OpenClaw puts around a job.
+
+- On OpenClaw, your agent tells you again when a new version is out or updates are paused. Since usage counts came in, that note never arrived there.
+
 - GSkills no longer refuses a skill of your own because of what it is about. `gskills mine lint`, `gskills mine add --local-only`, `automate-workflow`, `mega-skillify` and `book-to-skills` used to stop at some subjects, such as finding out who runs an account. Now you get one note, and your skill is saved, used and built as you wrote it. What GSkills ships itself, and skills you follow from other people, are checked as before.
 
 - `gbrain setup claude-code --gskills` brings GSkills back after you uninstalled it. It used to say that GSkills was here before, and did nothing. Your earlier answer about usage counts stays.

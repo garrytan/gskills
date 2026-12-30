@@ -15,6 +15,8 @@ triggers:
   - "find the moment this went wrong"
   - "incident replay"
   - "replay the incident step by step"
+  - "did my jobs do what they were for"
+  - "did my scheduled jobs achieve anything"
 tools:
   - exec
   - read

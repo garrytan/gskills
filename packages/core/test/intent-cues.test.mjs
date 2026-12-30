@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { buildSkillIndex, resolveSkills } from '../dist/resolver/index.js';
+import { buildSkillIndex, resolveSkills, scheduledJobRequest } from '../dist/resolver/index.js';
 
 const skill = (slug, description, triggers = []) =>
   [slug, `---\nname: ${slug}\ndescription: ${description}\n${triggers.length ? `triggers:\n${triggers.map((t) => `  - ${t}`).join('\n')}\n` : ''}---\n# ${slug}\n${description}\n`];
@@ -23,12 +23,16 @@ const NAMED = [
   skill('capture', 'Save any thought.', ['capture this']),
   skill('web-research', 'Research a topic on the web with citations.', ['web research']),
 ];
+const AGENT = [
+  skill('outcome-audit', 'Check whether an agent really finished what it says is done.', ['did it really work']),
+  skill('task-keeper', 'Keep a big piece of work in one folder.', ['one folder for this work']),
+];
 
 let root;
 const runtime = (name) => ({ hostVersion: '1.0.0', rebuildCommandPrefix: ['gskills'], paths: { stateRoot: path.join(root, `${name}-home`), configFile: path.join(root, `${name}-home`, 'config.json') } });
 before(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-intent-cues-'));
-  for (const [name, skills] of [['with', [...COMMON, ...NAMED]], ['without', COMMON]]) {
+  for (const [name, skills] of [['with', [...COMMON, ...NAMED]], ['without', COMMON], ['agent', [...COMMON, ...NAMED, ...AGENT]]]) {
     fs.mkdirSync(path.join(root, `${name}-home`), { recursive: true });
     for (const [slug, text] of skills) {
       fs.mkdirSync(path.join(root, name, slug), { recursive: true });
@@ -72,6 +76,32 @@ for (const message of ['Log into the staging site.', 'Read this and add it to my
     assert.ok(!got.includes('capture') && !got.includes('knowledge-query'), got.join(', '));
   });
 }
+
+for (const message of ['Did my jobs do what they were for?', 'Did my nightly tasks do what they were supposed to do?', 'Are my automations achieving anything?']) {
+  test(`about what an agent's jobs left: ${message}`, async () => {
+    assert.equal((await ids('agent', message))[0], 'outcome-audit');
+    assert.deepEqual(await ids('without', message), []);
+  });
+}
+
+for (const message of ['Did the kids do what they were supposed to do?', 'Did the plumber do what he was paid for?', 'Did my job applications do anything useful?']) {
+  test(`not about an agent's jobs: ${message}`, async () => {
+    assert.ok(!(await ids('agent', message)).includes('outcome-audit'));
+  });
+}
+
+test("a timed job on OpenClaw is matched by its request, not by the text around it", async () => {
+  const job = (text) => `[cron:3b359bac-6ed3 my [daily] agent task] ${text}\nCurrent time: Tuesday\nReference UTC: 2026-12-29 12:00 UTC\n\nThis is an unattended scheduled run. Report the outcome of the task.`;
+  assert.equal(scheduledJobRequest(job('Build a guide\nfor our festival.')), 'Build a guide\nfor our festival.');
+  assert.deepEqual(await ids('agent', job('Build a guide for our festival.')), await ids('agent', 'Build a guide for our festival.'));
+  for (const text of ['Current time: now', '[cron: x] hi', 'plain\nCurrent time: now']) assert.equal(scheduledJobRequest(text), text);
+});
+
+test('a reminder brings no skill that only has "task" in its name', async () => {
+  const got = await ids('agent', 'Remind me on Thursday to call the plumber');
+  assert.equal(got[0], 'daily-task-manager');
+  assert.ok(!got.includes('task-keeper'));
+});
 
 test('a question about words needs a stronger match than work on the same words', async () => {
   assert.deepEqual(await ids('with', "What does 'festival' mean?"), []);

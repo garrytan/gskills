@@ -140,7 +140,7 @@ export function lexTerms(text: string): string[] {
   return lexWithWhole(text);
 }
 
-export interface QueryTerm { term: string; weight: number; direct: boolean; passive?: boolean; expandedFrom?: readonly string[]; cue?: { group: number; name: boolean } }
+export interface QueryTerm { term: string; weight: number; direct: boolean; passive?: boolean; expandedFrom?: readonly string[]; cue?: { group: number; name: boolean; confirm?: readonly string[] } }
 
 export const EXPANSION_WEIGHT = 0.55;
 /** An intent cue's word in a skill's name, as a share of the most one query word can weigh. */
@@ -480,7 +480,7 @@ export function withIntentCues(query: { terms: QueryTerm[]; intentText: string }
       const term = stem(word);
       const prev = byTerm.get(term);
       if (prev && !prev.passive) return;
-      byTerm.set(term, { term, weight: name ? CUE_NAME_WEIGHT : EXPANSION_WEIGHT, direct: false, cue: { group, name } });
+      byTerm.set(term, { term, weight: name ? CUE_NAME_WEIGHT : EXPANSION_WEIGHT, direct: false, cue: { group, name, ...(name && cue.confirm ? { confirm: cue.words.map(w => stem(w)) } : {}) } });
       added = true;
     };
     for (const w of cue.names) add(w, true);

@@ -8,6 +8,7 @@ triggers:
   - "which cron jobs are broken"
   - "which of my cron jobs say they are fine but nothing comes out"
   - "did my nightly job run"
+  - "did any scheduled job fail last night"
   - "do all my automations still work"
   - "which of my scheduled tasks stopped"
   - "is anything that runs on a schedule failing"

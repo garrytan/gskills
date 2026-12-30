@@ -715,6 +715,13 @@ export function capUtf8(s: string, max: number): string {
   return b.length <= max ? s : b.subarray(0, max).toString('utf8').replace(/\uFFFD+$/, '');
 }
 
+/** OpenClaw puts `[cron:<id> <name>] ` before a timed job's request, and the time and its own instructions after it; those words would bring up skills about jobs. Any other text comes back as it is. */
+export function scheduledJobRequest(message: string): string {
+  const start = /^\[cron:(?:[^[\]\n]|\[[^\]\n]*\])*\] /.exec(message);
+  const end = message.indexOf('\nCurrent time: ');
+  return start && end >= start[0].length ? message.slice(start[0].length, end).trim() || message : message;
+}
+
 export function normalizeTurnInput(raw: unknown): Required<Pick<TurnInput, 'message' | 'top_k' | 'exclude' | 'shadow' | 'reset_session'>> & TurnInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('The turn input must be a JSON object.', 'Send {"message": "..."} (see docs/schemas/skill-resolver.v1.turn-input.json).');
   const o = raw as Record<string, unknown>;
@@ -737,7 +744,7 @@ export function normalizeTurnInput(raw: unknown): Required<Pick<TurnInput, 'mess
   if (o.task_lifecycle !== undefined && o.task_lifecycle !== 'pause' && o.task_lifecycle !== 'cancel' && o.task_lifecycle !== 'retry') throw invalid('task_lifecycle must be pause, cancel, or retry.', 'Omit it or pass pause, cancel, or retry.');
   if (o.active_task_ttl_ms !== undefined && (typeof o.active_task_ttl_ms !== 'number' || !Number.isFinite(o.active_task_ttl_ms) || o.active_task_ttl_ms <= 0)) throw invalid('active_task_ttl_ms must be a positive number of milliseconds.', 'Omit it for the 30-minute default.');
   return {
-    message: capUtf8(o.message, MESSAGE_CAP_BYTES),
+    message: capUtf8(scheduledJobRequest(o.message), MESSAGE_CAP_BYTES),
     ...(typeof o.previous_user_message === 'string' ? { previous_user_message: capUtf8(o.previous_user_message, MESSAGE_CAP_BYTES) } : {}),
     ...(o.session_id !== undefined ? { session_id: o.session_id as string } : {}),
     ...(o.harness !== undefined ? { harness: o.harness as string } : {}),
@@ -1609,7 +1616,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ratio: number,
       ngramSim: number,
       nDirect: number,
-      { directMatches, bodyOnly, nameHit, wholeTrigger }: ReturnType<RankResult['gateStats']>,
+      { directMatches, bodyOnly, nameHit, namedByCue, wholeTrigger }: ReturnType<RankResult['gateStats']>,
     ): boolean => {
       if (input.top_gate === undefined || input.top_gate <= 0) return true;
       const gate = input.top_gate * (aside ? ASIDE_GATE_SCALE : 1);
@@ -1621,7 +1628,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (directMatches === 1) {
         if (nDirect >= V4_GATE_SINGLE_TERM_LONG_LEN) {
           if (ratio < V4_GATE_SINGLE_TERM_LONG_FLOOR * scale) return false;
-        } else if (!(nameHit && nDirect <= 3) && ratio < V4_GATE_SINGLE_TERM_FLOOR * scale) {
+        } else if (!((nameHit || namedByCue) && nDirect <= 3) && ratio < V4_GATE_SINGLE_TERM_FLOOR * scale) {
           return false;
         }
       }
