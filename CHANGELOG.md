@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The installer works when Claude Code or Codex already reaches GBrain over HTTP, for example through `gbrain serve --http`. It used to stop at the step `claude-resolver` or `codex-resolver`. Your GBrain connection stays as it is. If GBrain refuses for another reason, the error now shows that reason.
+
 ## 1.9.0 (2026-12-30)
 
 - In Europe, `install.mjs --yes`, as in the command in the README, no longer ends on a "[y/N]" question that nothing waits for. It now says that usage counts are off and that `gskills telemetry anonymous` turns them on.
