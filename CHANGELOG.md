@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 (2026-12-30)
 
 - In Europe, `install.mjs --yes`, as in the command in the README, no longer ends on a "[y/N]" question that nothing waits for. It now says that usage counts are off and that `gskills telemetry anonymous` turns them on.
 
@@ -12,13 +12,13 @@
 
 - GSkills no longer refuses a skill of your own because of what it is about. `gskills mine lint`, `gskills mine add --local-only`, `automate-workflow`, `mega-skillify` and `book-to-skills` used to stop at some subjects, such as finding out who runs an account. Now you get one note, and your skill is saved, used and built as you wrote it. What GSkills ships itself, and skills you follow from other people, are checked as before.
 
-- `gbrain setup claude-code --gskills` brings GSkills back after you uninstalled it. It used to say that GSkills was here before, and did nothing. Your earlier answer about usage counts stays.
+- `gbrain setup claude-code --gskills` brings GSkills back after you uninstalled it. It used to say that GSkills was here before, and did nothing. Your earlier answer about usage counts stays. This reaches you once GBrain installs this version of GSkills.
 
 ## 1.8.0 (2026-12-29)
 
 A new install starts with a shorter list of skills: 49 with GBrain instead of 63, and 27 without GBrain instead of 118. **An install you already have keeps every skill**, also the ones you never used, and a skill you switched off stays off. A short list costs less of your agent's context, and Claude Code no longer has to cut the descriptions your agent chooses by.
 
-- GSkills no longer locks your tools. Since version 1.0 it made about 30 kinds of connected tools, such as the ones that send email, ask you first in Claude Code and Codex, and a job with nobody there was refused. That was wrong. A new install writes no such rule, and your next update takes out exactly the ones GSkills had added and says so; your own rules, comments and order stay as they were. Only a lock you set yourself with `gskills guard` stays. The agent still gets one line that reminds it to ask before something that can't be undone, unless you asked for it or set up the job that does it.
+- GSkills no longer locks your tools. Since version 1.0 it made about 30 kinds of connected tools, such as the ones that send email, ask you first in Claude Code and Codex, and a job with nobody there was refused. That was wrong. A new install writes no such rule, and your next update takes out exactly the ones GSkills had added; your own rules, comments and order stay as they were. `gskills sync` prints nothing about it: that one run ends with exit code 4 and lists `gskills-doctor`, and the next one is clean. Only a lock you set yourself with `gskills guard` stays. The agent still gets one line that reminds it to ask before something that can't be undone, unless you asked for it or set up the job that does it.
 
 - The note about calls refused in a run nobody watched now covers every connected tool and says what to change in the job itself.
 
