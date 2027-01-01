@@ -64,13 +64,15 @@ describe("running test files side by side", () => {
     const { root, run } = fixture({
       "test/a.test.mjs": TESTS + 'test("slow", () => {});\ntest("renamed", () => {});\ntest("added", () => {});\ndescribe("g", () => test("nested", () => {}));\n',
       "test/skips.test.mjs": TESTS + 'test.skip("slow skip", () => {});\ntest("other", () => {});\n',
-    }, { "test/a.test.mjs": { rest: 1, slow: { slow: 30, "old name": 30, "g > nested": 30 } }, "test/skips.test.mjs": { rest: 1, slow: { "slow skip": 30 } } });
+      "test/rest.test.mjs": TESTS + 'test("timed", () => {});\ntest.skip("skipped rest", () => {});\n',
+      "test/long.test.mjs": TESTS + 'test("longer than five seconds", () => Bun.sleep(5200));\n',
+    }, { "test/a.test.mjs": { rest: 1, slow: { slow: 30, "old name": 30, "g > nested": 30 } }, "test/skips.test.mjs": { rest: 1, slow: { "slow skip": 30 } }, "test/rest.test.mjs": { rest: 1, slow: { timed: 30 } } });
     try {
       const r = run("test");
       expect(r.status, r.stdout + r.stderr).toBe(0);
-      for (const name of ["slow", "renamed", "added", "g > nested", "other"]) expect([name, r.stdout.split("\n").filter((l) => l.startsWith("(pass) " + name)).length]).toEqual([name, 1]);
+      for (const name of ["slow", "renamed", "added", "g > nested", "other", "timed", "longer than five seconds"]) expect([name, r.stdout.split("\n").filter((l) => l.startsWith("(pass) " + name)).length]).toEqual([name, 1]);
       const shards = ["1/2", "2/2"].map((s) => run("--shard", s, "test").stdout).join("\n");
-      expect(shards.split("\n").filter((l) => l.startsWith("(pass)"))).toHaveLength(5);
+      expect(shards.split("\n").filter((l) => l.startsWith("(pass)"))).toHaveLength(7);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
