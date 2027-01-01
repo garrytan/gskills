@@ -1105,4 +1105,21 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     const uClosure = resolveSetClosure(uCatalog, [uCatalog[0]], { kept: [{ name: 'u-parent', dir: keptParent }] });
     expect(uClosure.skills.map((s) => s.name).sort()).toEqual(['child-kept', 'child-rel', 'u-parent']);
   });
+
+  test('a missing section in the person\'s own or edited child is only named, while one in an unedited child is work', () => {
+    const home = testDir('compose-own-copy');
+    const env = makeHarnessEnv(home, 'codex');
+    const paths = gskillsPaths(env);
+    const skill = (name, fm) => {
+      fs.mkdirSync(path.join(paths.skills, name), { recursive: true });
+      fs.writeFileSync(path.join(paths.skills, name, 'SKILL.md'), '---\nname: ' + name + '\ndescription: Unit.\n' + fm + '---\n\n# My notes\n');
+    };
+    const children = ['own-child', 'edited-child', 'later-child', 'shipped-child'];
+    for (const name of children) skill(name, '');
+    skill('parent', 'composes:\n' + children.map((c) => '  - skill: ' + c + '\n    sections:\n      - "Section 1"\n').join(''));
+    const state = { install_profile: 'standalone', harnesses: { codex: {} }, skills: { parent: {}, 'own-child': { base: null }, 'edited-child': { base: 'abc' }, 'shipped-child': {} } };
+    const res = checkInstalledComposeClosure(paths, state, { env });
+    expect(Object.fromEntries(res.warnings.map((w) => [w.child, w.advisory === true]))).toEqual({ 'own-child': true, 'edited-child': true, 'later-child': true, 'shipped-child': false });
+    expect(res.ok).toBe(false);
+  });
 });
