@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// Decides what the install workflow runs, before any test machine starts.
+// Decides what the install workflow runs. A pull request's shards start together
+// with the plan, so that nothing waits, and each asks for its own GBrain version
+// with --for floor, --for stable or --for none. Every other event's shards start
+// once the plan is made.
 //
 // Pull requests: a change limited to human-facing docs or isolated non-installer
 // subsystems runs nothing; a change to the installer, its manifest, its checks
@@ -16,8 +19,8 @@
 // without re-running required floor and stable shards or writing pass markers.
 // Manual runs: every GBrain version (floor, stable and advisory newest), always.
 //
-// GBrain's tags and branches are resolved to commits once, here, so every
-// shard tests the same GBrain and the caches are keyed by commit. Newest is
+// GBrain's tags and branches are resolved to commits here, and the caches are
+// keyed by commit. Newest is
 // advisory and emitted into its own matrix/job outside the required result
 // gate: when its branch can't be resolved its job is skipped, and floor and
 // stable still run.
@@ -31,7 +34,7 @@ import { parts, readTimes, share } from "./run-tests.mjs";
 
 export const WORKFLOW = ".github/workflows/install.yml";
 // Machines for each GBrain version, and for the tests that never use GBrain.
-export const SHARDS = 8;
+export const SHARDS = 12;
 export const SHARDS_WITHOUT_GBRAIN = 3;
 export const MAX_PARENT_HOPS = 10;
 export const LOOKUP_TIMEOUT_MS = 30_000;
@@ -273,7 +276,15 @@ export function decide({ event, tree = "", changed = null, found = null, gbrain 
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
 
-async function main() {
+// What one shard of a pull request does, from decide's outputs.
+export function shardOf(out, gbrain) {
+  const mine = out.run === "true" ? JSON.parse(out.matrix).include.find((m) => m.gbrain === gbrain) : null;
+  return { run: String(Boolean(mine)), ref: mine?.ref ?? "", commit: mine?.commit ?? "", floor: mine?.floor ?? "" };
+}
+
+async function main([option, version]) {
+  const shard = option === "--for" && [...REQUIRED_GBRAIN, "none"].includes(version) ? version : null;
+  if (option && !shard) throw new Error("usage: node tools/ci/install-plan.mjs [--for floor|stable|none]");
   const event = process.env.GITHUB_EVENT_NAME;
   const times = readTimes();
   for (const [group, count] of [["floor", SHARDS], ["stable", SHARDS], ["none", SHARDS_WITHOUT_GBRAIN]]) {
@@ -351,16 +362,17 @@ async function main() {
       found = { error: e.message };
     }
   }
-  const { out, note } = decide({ event, tree, changed, found, gbrain, floor });
+  const { out: whole, note } = decide({ event, tree, changed, found, gbrain, floor });
+  const out = shard ? shardOf(whole, shard) : whole;
   console.log(note);
   const lines = Object.entries(out).map(([k, v]) => k + "=" + v).join("\n") + "\n";
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, lines);
   else process.stdout.write(lines);
-  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "Install tests: " + note + ".\n");
+  if (process.env.GITHUB_STEP_SUMMARY && !shard) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "Install tests: " + note + ".\n");
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await main().catch((e) => {
+  await main(process.argv.slice(2)).catch((e) => {
     console.error("install-plan: " + e.message);
     process.exit(1);
   });
