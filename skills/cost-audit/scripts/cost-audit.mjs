@@ -78,7 +78,6 @@ export function priceRuns(runs, prices) {
     once.add(key);
     const r = { ...run, cost: 0, bases: new Set(), why: run.missing ? [run.missing] : [], helpers: 0, input: 0, output: 0, callCount: 0, promptTokens: 0, split: true, atLeast: Boolean(run.partial) && sessionGap(run.session, prices) !== 0 };
     for (const call of run.calls) {
-      if (seen.has(call.id)) continue;
       seen.add(call.id);
       const p = priceCall(call, prices);
       r.callCount += call.count ?? 1;
