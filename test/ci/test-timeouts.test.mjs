@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { discover } from "../../tools/ci/install-shards.mjs";
+import { discover } from "../../tools/ci/install-files.mjs";
 
 setDefaultTimeout(120_000);
 
@@ -274,7 +274,7 @@ describe("subprocess test timeout coverage", () => {
     expect(checkedSubprocess).toContain("test/install/hook.test.mjs");
     expect(checkedSubprocess).toContain("test/install/harnesses.test.mjs");
     expect(checkedSubprocess).toContain("test/ci/install-plan.test.mjs");
-    expect(checkedSubprocess).toContain("test/ci/install-shards.test.mjs");
+    expect(checkedSubprocess).toContain("test/ci/install-files.test.mjs");
     expect(checkedSubprocess).toContain("test/skills/composable-evals-parity.test.mjs");
   });
 

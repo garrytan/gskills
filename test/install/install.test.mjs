@@ -89,6 +89,9 @@ function gbrainPins(env, catalog) {
 
 for (const h of ['claude-code', 'codex']) {
   const catalog = h === 'claude-code' ? 'claude-code-plugins' : 'codex-user';
+  // Each of these tests starts from what the one before it installed.
+  // run-tests keeps together: install for claude-code
+  // run-tests keeps together: install for codex
   describe('install for ' + h, () => {
     let root; let env; let v1; let v2;
     beforeAll(() => {

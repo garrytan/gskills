@@ -105,6 +105,10 @@ jobs:
           gbrain --version | grep -F "$want"
       - name: Unit tests for the checks
         run: bun test test/check
+      # One of these machines is enough: nothing here reads GBrain.
+      - name: Unit tests for the CI and release tools
+        if: matrix.gbrain == 'stable'
+        run: bun test test/ci
       - name: Run the checks
         run: node tools/check/run.mjs --require-gbrain
       - name: Build a release manifest from this tree and check it against the tree
