@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.9.1 (2027-01-01)
 
 - The skills GSkills copies from GBrain now have the text of GBrain 0.60.896.0. Nineteen descriptions are much shorter, so they take less of your agent's context, and many have new trigger phrases, so everyday requests find them more often.
 
 - The installer works when Claude Code or Codex already reaches GBrain over HTTP, for example through `gbrain serve --http`. It used to stop at the step `claude-resolver` or `codex-resolver`. Your GBrain connection stays as it is. If GBrain refuses for another reason, the error now shows that reason.
 
-- `gskills sync` no longer ends every run with exit code 4 when a skill that another one builds on is your own, or one you changed, with other headings. Nothing waits for you there; `gskills status` still names it. Your skill stays as it is.
+- `gskills sync` no longer ends every run with exit code 4 when a skill that another one builds on is your own, or one you changed, with other headings. Nothing waits for you there; `gskills status` still names it. Your skill stays as it is. The update that brings this fix may still end with exit code 4 once; the next run is clean.
 
 ## 1.9.0 (2026-12-30)
 
