@@ -47,68 +47,68 @@ This table is for installs with GBrain. Without GBrain, the skills that need GBr
 
 | Skill | Set | What it does | Acts unasked |
 |---|---|---|---|
-| [article-enrichment](../skills/article-enrichment/SKILL.md) | default | Transform raw article text dumps in the brain into structured pages with executive summary, verbatim quotes, key insights, why-it-matters, and cross-references. | no |
-| [ask-user](../skills/ask-user/SKILL.md) | default | Reusable pattern for presenting the user with explicit choices and gating execution until they respond. | no |
+| [article-enrichment](../skills/article-enrichment/SKILL.md) | default | Turn raw article text saved in the brain into a page worth rereading: summary, exact quotes, key insights and why it matters. | no |
+| [ask-user](../skills/ask-user/SKILL.md) | default | Give the user clear choices and wait for the answer before going on. | no |
 | [atom-keep-delete](../skills/atom-keep-delete/SKILL.md) | default | Go through the content atoms in your brain (saved quotes, stories and insights) and decide which to keep, merge, rewrite or delete. | no |
-| [blog-ingest](../skills/blog-ingest/SKILL.md) | default | Feed and whole-publication ingestion: turn an entire blog, newsletter, or RSS/Atom archive into brain source pages. | no |
+| [blog-ingest](../skills/blog-ingest/SKILL.md) | default | Save a whole blog, newsletter or RSS feed into the brain, every post once, and fill gaps on a rerun. | no |
 | [book-mirror](../skills/book-mirror/SKILL.md) | default | Take any book (EPUB/PDF) you own and get a personalized chapter-by-chapter analysis: each chapter summarized with brief quotes and mirrored back to your actual life using brain... | no |
 | [book-mirror-synthesis](../skills/book-mirror-synthesis/SKILL.md) | default | After a book-mirror is done, get a synthesis of what the book revealed when read against your life: patterns that run across chapters, each tied to a specific moment, person or... | no |
 | [book-to-skills](../skills/book-to-skills/SKILL.md) | default | Convert an EPUB or PDF book into checked notes with their chapter as the source and, if you like, a personal skill. | no |
 | [brain-enrichment-pipeline](../skills/brain-enrichment-pipeline/SKILL.md) | default | Log a useful lookup now and add it to the right brain pages later, in one batch. | no |
 | [brain-export](../skills/brain-export/SKILL.md) | default | Get a folder or selection of your brain notes as a zip to share or open in another editor, with a privacy check first. | no |
 | [brain-librarian](../skills/brain-librarian/SKILL.md) | default | Check your brain for uncommitted notes, pages missing from the index and pages with the wrong folder or title, and get them fixed. | no |
-| [brain-pdf](../skills/brain-pdf/SKILL.md) | default | Generate a publication-quality PDF from any brain page via the gstack make-pdf binary. | no |
+| [brain-pdf](../skills/brain-pdf/SKILL.md) | default | Make a print-ready PDF from a brain page, with running headers and without its private sections. | no |
 | [brain-plan](../skills/brain-plan/SKILL.md) | default | Write a feature spec or implementation plan that Claude Code or Codex can build from. | no |
 | [brain-storage](../skills/brain-storage/SKILL.md) | default | Decide where a large file should live (git, database or a cloud bucket), and upload, fetch or link it. | no |
 | [briefing](../skills/briefing/SKILL.md) | default | Compile daily briefing with meeting context, active deals, and citation tracking | no |
-| [bulk-ingestion](../skills/bulk-ingestion/SKILL.md) | default | End-to-end discipline for turning any large data source (audio libraries, email takeouts, document corpora, chat exports, API dumps) into brain pages at scale. | no |
+| [bulk-ingestion](../skills/bulk-ingestion/SKILL.md) | default | Import a large archive (audio, email, documents, chats) into brain pages in batches that can resume after a crash. | no |
 | [catch-up](../skills/catch-up/SKILL.md) | default | What you missed since you were last here: who is waiting on you, today's and tomorrow's calendar, promises due and brain changes. | at session start, level 2 (proactive) and up |
 | [citation-gate](../skills/citation-gate/SKILL.md) | default | Research write-ups where every citation is real: record each source URL as soon as you find it, use short labels in the draft, and get the footnotes at the end. | on a matching input, any level |
-| [cold-start](../skills/cold-start/SKILL.md) | default | Day-one data bootstrapping for a new brain. | no |
+| [cold-start](../skills/cold-start/SKILL.md) | default | Fill a new, empty brain with the basics on day one: Gmail, calendar, contacts, X archive, chats and files, most useful first. | no |
 | [content-atom-extractor](../skills/content-atom-extractor/SKILL.md) | default | Pull the best stories, quotes, insights and numbers out of an article, essay, book chapter, talk transcript or thread, and keep them as note cards. | no |
 | [context-now](../skills/context-now/SKILL.md) | default | Check the real clock and your calendar before stating the current time or date, your next call or the countdown to it. | every turn, level 1 (assist) and up |
 | [context-usage](../skills/context-usage/SKILL.md) | default | Measured token counts of what fills up your context before I type, and which unused skills, servers and files can go. | no |
-| [conversation-archive](../skills/conversation-archive/SKILL.md) | default | Import AI-assistant chat exports (ChatGPT, Claude, Perplexity) and agent session transcripts into the brain as one dated page per conversation under conversations/, validate each... | no |
+| [conversation-archive](../skills/conversation-archive/SKILL.md) | default | Import ChatGPT, Claude, Perplexity and agent conversations as one dated page each, and fill gaps. | no |
 | [cost-audit](../skills/cost-audit/SKILL.md) | default | What your agents' scheduled jobs (cron, automations, /loop, claude -p) cost in dollars, which runs did nothing, and what to change. | no |
 | [cron-doctor](../skills/cron-doctor/SKILL.md) | default | Finds scheduled jobs that fail, stopped, or say ok while nothing came out: cron, OpenClaw, timers, GitHub Actions. | no |
-| [daily-task-manager](../skills/daily-task-manager/SKILL.md) | default | Task lifecycle management with stable task IDs. | no |
-| [daily-task-prep](../skills/daily-task-prep/SKILL.md) | default | Morning preparation. | no |
+| [daily-task-manager](../skills/daily-task-manager/SKILL.md) | default | Keep the user's task list: add, finish, defer, remove and review tasks, each with a fixed ID. | no |
+| [daily-task-prep](../skills/daily-task-prep/SKILL.md) | default | Prepare the day: calendar, context for each meeting, yesterday's open threads and active tasks. | no |
 | [exa](../skills/exa/SKILL.md) | default | Search the web by meaning: find a study, paper, essay, article or piece of documentation when you know the idea but not the title, find writing that makes the same argument as a... | no |
-| [fact-check](../skills/fact-check/SKILL.md) | default | Systematic claim-by-claim verification for any content before it ships. | no |
+| [fact-check](../skills/fact-check/SKILL.md) | default | Check a text line by line against live sources before it ships, rate each statement, and correct what's wrong. | no |
 | [file-archive-ingestion](../skills/file-archive-ingestion/SKILL.md) | default | Turn an old hard drive, a cloud-storage folder, a mail export or a social-site export into organized brain pages. | no |
 | [firecrawl](../skills/firecrawl/SKILL.md) | default | Get web pages as clean Markdown, also when a plain fetch returns an empty page: one page, a whole site, the full text of search results, or structured fields pulled from pages. | no |
 | [interview-prep](../skills/interview-prep/SKILL.md) | default | Prepare a crux-first guest or attendee prep brief from the user's brain notes and public sources before an upcoming podcast interview, conference panel, customer, investor, or... | no |
 | [live-state-check](../skills/live-state-check/SKILL.md) | default | Before telling the user to act on a digest, summary, report or older note, check the live source to see whether it's still open. | every turn, level 1 (assist) and up |
 | [meeting-feedback-loop](../skills/meeting-feedback-loop/SKILL.md) | default | Find out which of your calendar meetings were worth it, and which to cut, shorten or handle without a call. | on a matching input, any level |
-| [meeting-ingestion](../skills/meeting-ingestion/SKILL.md) | default | Ingest meeting transcripts from ANY meeting recorder into brain pages with attendee enrichment, entity propagation, and timeline merge. | no |
+| [meeting-ingestion](../skills/meeting-ingestion/SKILL.md) | default | Turn a meeting transcript or recording from any recorder into a brain page with the right speakers, and update the people and companies in it. | no |
 | [meeting-signal-pass](../skills/meeting-signal-pass/SKILL.md) | default | Follow up after a meeting: what you promised, the action items others asked of you, what was decided, and a follow-up draft for each person. | on a matching input, any level |
 | [message-enrichment](../skills/message-enrichment/SKILL.md) | default | Decide what to do with a message someone sent you: who it is, what they want, whether it's worth your time, and a draft reply. | at session start, level 3 (chief of staff) |
 | [more-skills](../skills/more-skills/SKILL.md) | default | The skills GSkills has that aren't installed here yet, over a hundred for all kinds of work, each added with one command. | no |
 | [outcome-audit](../skills/outcome-audit/SKILL.md) | default | Checks what your agent called done against what is really there now, and finds the step where a job went wrong, from its logs of earlier sessions. | no |
 | [page-layout](../skills/page-layout/SKILL.md) | default | Design a poster, flyer, brochure, menu, programme or other print page, checked for print problems, as a print-ready PDF. | no |
-| [perplexity-research](../skills/perplexity-research/SKILL.md) | default | Brain-augmented web research. | no |
+| [perplexity-research](../skills/perplexity-research/SKILL.md) | default | Search the web for what's new on a topic, compared with what the brain already knows, from credible sources with citations. | no |
 | [report-quality-gate](../skills/report-quality-gate/SKILL.md) | default | Before a report, brief or digest goes out, check that every link opens the exact post, article or video, not a homepage or a dead page. | on a matching input, any level |
-| [research-compendium](../skills/research-compendium/SKILL.md) | default | Deep-research a topic end to end and produce a permanent, reusable knowledge asset: archive every primary source verbatim (gated by the user's privacy/retention posture), write... | no |
+| [research-compendium](../skills/research-compendium/SKILL.md) | default | Research a topic in depth and keep it: every source archived and summarized, plus one page that brings them together. | no |
 | [skill-library-cleanup](../skills/skill-library-cleanup/SKILL.md) | default | Thin out a large set of skills without losing what they do. | no |
 | [task-hygiene](../skills/task-hygiene/SKILL.md) | default | Clean up your task list: what's done, stale or overtaken by events, and which promises never made it onto the list. | at session start, level 3 (chief of staff) |
 | [task-keeper](../skills/task-keeper/SKILL.md) | default | Keep how a task was done and the files it made, find how an earlier one was done to repeat it, and clear old task files once their copies are checked. | no |
 | [tool-loop-breaker](../skills/tool-loop-breaker/SKILL.md) | default | When the same tool call or command fails the same way twice in a row: stop retrying, see what was really sent, and change it. | every turn, level 1 (assist) and up |
-| [voice-note-ingest](../skills/voice-note-ingest/SKILL.md) | default | Ingest a voice note with exact-phrasing preservation (never paraphrased), for when the user recorded themself saying or talking through something and wants their exact words and... | no |
+| [voice-note-ingest](../skills/voice-note-ingest/SKILL.md) | default | Save a voice note in the user's exact words, never paraphrased, and file it where it belongs. | no |
 | [web-archive](../skills/web-archive/SKILL.md) | default | Save a lasting copy of a web page before it changes or disappears: one self-contained HTML file, a screenshot, and proof of when it was saved. | no |
 | [web-screenshot](../skills/web-screenshot/SKILL.md) | default | Take a clean, readable screenshot of a web page or online dashboard from its URL. | no |
 | [missed-message-recovery](../skills/missed-message-recovery/SKILL.md) | comms | When the user says a message of theirs went unanswered ("you missed my message", "you didn't answer that", "process my follow-ups"), find every unanswered message and do the work,... | on a matching input, any level |
 | [slack-scan](../skills/slack-scan/SKILL.md) | comms | A digest of the Slack channels the user follows: what needs them (a question to them, a decision waiting on them, their name mentioned), what was decided, and what is worth... | at session start, level 3 (chief of staff) |
 | [meeting-gold-standard](../skills/meeting-gold-standard/SKILL.md) | meetings | The quality bar for meeting pages in the brain. | on a matching input, any level |
-| [academic-verify](../skills/academic-verify/SKILL.md) | brain-extras | Verify a research claim or academic citation by tracing it through publication → methodology → raw data → independent replication. | no |
+| [academic-verify](../skills/academic-verify/SKILL.md) | brain-extras | Check whether a study or citation is real: trace it to the paper, its method, its data and any replication, and save a cited page. | no |
 | [brain-image-embed](../skills/brain-image-embed/SKILL.md) | brain-extras | Put images and screenshots on a page so they show inline and keep working, and fix broken images or weak alt text. | on a matching input, any level |
 | [brainstorm-lsd](../skills/brainstorm-lsd/SKILL.md) | brain-extras | Find new ideas by colliding two or three of your saved concepts with your own experience. | no |
-| [citation-graph-ingest](../skills/citation-graph-ingest/SKILL.md) | brain-extras | Build a TYPED citation/reference graph over an ingested corpus — not just embeddings. | no |
-| [company-brainify](../skills/company-brainify/SKILL.md) | brain-extras | Extract a sanitized shared team/company brain from a personal brain. | no |
+| [citation-graph-ingest](../skills/citation-graph-ingest/SKILL.md) | brain-extras | Map how documents cite each other, with the kind of each link: overrules, distinguishes, relies on. | no |
+| [company-brainify](../skills/company-brainify/SKILL.md) | brain-extras | Make a team brain that is safe to share from a personal brain: takes out ratings, pay, performance and politics, then checks the result. | no |
 | [idea-miner](../skills/idea-miner/SKILL.md) | brain-extras | Find buildable ideas (skills, scripts, agents, workflows) in the last 48 hours of your meetings and journal entries. | no |
 | [idea-registry](../skills/idea-registry/SKILL.md) | brain-extras | Keep a project's numbered list of feature ideas and see which are planned, in progress, shipped or rejected, checked against its releases. | no |
 | [post-ingestion-enrichment](../skills/post-ingestion-enrichment/SKILL.md) | brain-extras | Link newly saved articles to the concept pages in your brain, many at once. | no |
-| [two-tier-extraction](../skills/two-tier-extraction/SKILL.md) | brain-extras | Tiered LLM extraction pattern for large corpus processing (email archives, document dumps, transcript libraries). | no |
-| [webhook-transforms](../skills/webhook-transforms/SKILL.md) | brain-extras | Generic framework for converting external events (SMS, meetings, social mentions) into brain-ingestible signals. | no |
+| [two-tier-extraction](../skills/two-tier-extraction/SKILL.md) | brain-extras | Read a large archive at lower cost: a cheap model sorts, better models read what matters. | no |
+| [webhook-transforms](../skills/webhook-transforms/SKILL.md) | brain-extras | Turn outside events (texts, meetings, social mentions) into brain pages through a webhook. | no |
 | [business-hours-lookup](../skills/business-hours-lookup/SKILL.md) | work-habits | Verify live venue, museum, store, or attraction operating schedules directly from the operator's official website or reservation page rather than search snippets or directories,... | on a matching input, any level |
 | [exec-output-discipline](../skills/exec-output-discipline/SKILL.md) | work-habits | Keep big command output out of the tool result. | on a matching input, any level |
 | [outbound-link-unwrap](../skills/outbound-link-unwrap/SKILL.md) | work-habits | Fix a file path that is really a link. | on a matching input, any level |

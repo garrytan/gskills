@@ -9,6 +9,7 @@ triggers:
   - "markdown to pdf"
   - "typeset markdown report to print-ready pdf"
   - "export markdown notes as pdf"
+  - "make a pdf of my list, plan or notes file I can print"
 tools:
   - exec
   - read

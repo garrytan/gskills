@@ -2,14 +2,7 @@
 name: conversation-archive
 version: 1.0.0
 audience: owner
-description: >
-  Import AI-assistant chat exports (ChatGPT, Claude, Perplexity) and agent
-  session transcripts into the brain as one dated page per conversation under
-  conversations/, validate each page against the native conversation parser,
-  extract facts via the native conversation-facts flow, and keep the archive
-  gap-free with a detect-and-backfill loop. Then answer archive questions:
-  "when did I first discuss X", trace how an idea evolved across past
-  conversations, pull a specific thread.
+description: Import ChatGPT, Claude, Perplexity and agent conversations as one dated page each, and fill gaps. Use for chat exports, or to find when an idea first came up in a past chat.
 triggers:
   - "chatgpt export"
   - "claude export"
@@ -20,6 +13,8 @@ triggers:
   - "when did I first discuss"
   - "archive my session transcripts"
   - "backfill missing conversations"
+  - "find my chat about"
+  - "my earliest chat about"
 mutating: true
 writes_pages: true
 writes_to:
@@ -112,9 +107,9 @@ separate `--since last` checkpoint.
 Native-vs-manual delta to know: the native lane redacts SECRETS by FORMAT
 (vendor key prefixes, JWTs, cloud/API key shapes, `Bearer` headers,
 connection strings carrying inline passwords, PEM private keys, and
-high-entropy `KEY=`/`TOKEN=`/`PASSWORD=` assignments), email addresses, one built-in private name and your
+high-entropy `KEY=`/`TOKEN=`/`PASSWORD=` assignments) and your
 `~/.gbrain/harvest-private-patterns.txt` regexes, and counts agent-directed
-imperatives into frontmatter. Names, phone numbers and street addresses are saved
+imperatives into frontmatter. Names, email addresses, phone numbers and street addresses are saved
 as written; leave something out only when the user asks. Preview what will be scrubbed with
 `--dry-run` before a bulk `--all`. If a secret still reached a page, rotate
 it first, then remove the page immediately with
@@ -147,7 +142,7 @@ import on the brain host). Limits and costs:
 ## Contract
 
 - **Inputs:** exported AI chat files (`conversations.json`, ZIP archives) or local agent session logs.
-- **Guarantees:** checks personal-vs-shared visibility, saves what was said unmasked except what `gbrain transcripts ingest` replaces before writing (passwords, keys and tokens it recognizes by shape or label, email addresses, one built-in private name, and your `harvest-private-patterns.txt` matches; the Manual Lane masks nothing on its own), discloses real paid-flow eligibility (`auto_chronicle`, backfill, `facts.extraction_enabled`), verifies a canary write receipt before bulk waves, and keeps one page per conversation up to 24 MiB.
+- **Guarantees:** checks personal-vs-shared visibility, saves what was said unmasked except what `gbrain transcripts ingest` replaces before writing (passwords, keys and tokens it recognizes by shape or label, and your `harvest-private-patterns.txt` matches; the Manual Lane masks nothing on its own), discloses real paid-flow eligibility (`auto_chronicle`, backfill, `facts.extraction_enabled`), verifies a canary write receipt before bulk waves, and keeps one page per conversation up to 24 MiB.
 
 ## Output Format
 

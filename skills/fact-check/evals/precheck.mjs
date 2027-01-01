@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 const SKILL = "fact-check";
 const REQUIRED_FILES = ["hardening.md"];
-const STATIC_NEEDLES = ["Never use AI training data","Fact-Check Summary","PRODUCER"];
+const STATIC_NEEDLES = ["Never use AI training data","Fact-Check Summary","re-derived via an independent query path"];
 
 function emit(exitCode, payload) {
   process.stdout.write(JSON.stringify(payload) + "\n");
