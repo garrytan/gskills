@@ -76,6 +76,16 @@ describe("running test files side by side", () => {
     }
   });
 
+  test("what comes after -- goes to bun", () => {
+    const { root, run } = fixture({ "test/a.test.mjs": TESTS + 'test("told", () => { if (TOLD !== "yes") throw new Error("not told"); });\n' }, {});
+    try {
+      expect(run("test").status).toBe(1);
+      expect(run("test", "--", '--define=TOLD="yes"').status).toBe(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a failing test, a file that doesn't load, a file without tests and a wrong name each fail the run and are named", () => {
     const { root, run } = fixture({
       "test/bad/fails.test.mjs": TESTS + 'test("fine", () => {});\ntest("broken", () => expect(1).toBe(2));\n',
