@@ -26,6 +26,9 @@ export const TEST_FILE = /[._](test|spec)\.[cm]?[jt]sx?$/;
 // A file nobody has timed yet, and the longest a part of several tests should take.
 export const UNKNOWN_SECONDS = 20;
 export const PART_SECONDS = 12;
+// bun stops a test after 5 seconds unless its file says otherwise. A test that
+// starts several programs can need longer next to others on a busy machine.
+export const TEST_TIMEOUT_MS = 30_000;
 
 export function discover(places, root = ROOT) {
   const out = new Set();
@@ -100,7 +103,8 @@ export function read(part, code, text) {
   if (none && pattern(part)) return { ok: true, ran: 0, total: Number(none[1]) };
   const left = /^ (\d+) filtered out$/m.exec(text);
   // bun doesn't say how many it left out when the ones it ran are all marked skip.
-  return { ok: code === 0 && ran > 0, ran, total: part.only && !left ? null : ran + Number(left?.[1] ?? 0) };
+  const unsaid = !left && pattern(part) && (part.only || ran === count(text, /^ (\d+) skip$/m));
+  return { ok: code === 0 && ran > 0, ran, total: unsaid ? null : ran + Number(left?.[1] ?? 0) };
 }
 
 const clean = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
@@ -111,7 +115,7 @@ function runPart(part, { bun, flags, log, env }) {
     const only = pattern(part);
     const out = fs.openSync(log, "w");
     const began = Date.now();
-    const child = spawn(bun, [...flags, "test", "./" + part.file, ...(only ? ["-t", only] : [])], { cwd: ROOT, env, stdio: ["ignore", out, out] });
+    const child = spawn(bun, [...flags, "test", "--timeout=" + TEST_TIMEOUT_MS, "./" + part.file, ...(only ? ["-t", only] : [])], { cwd: ROOT, env, stdio: ["ignore", out, out] });
     const end = (code, signal, error) => {
       fs.closeSync(out);
       const text = clean(fs.readFileSync(log, "utf8"));
