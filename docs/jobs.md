@@ -253,7 +253,7 @@ gskills add media
 
 Say something like: "Fact-check this post before I publish it."
 
-- **Skill:** [fact-check](../skills/fact-check/SKILL.md), in the default set. Systematic claim-by-claim verification for any content before it ships.
+- **Skill:** [fact-check](../skills/fact-check/SKILL.md), in the default set. Check a text line by line against live sources before it ships, rate each statement, and correct what's wrong.
 - **Works:** requires a linked [GBrain](install.md#install) (not installed by a standalone install until you configure GBrain and run `gskills link-brain`).
 - **It needs:** The draft, pasted in or as a file.
 - **Saves to your brain:** no.
