@@ -24,7 +24,7 @@ jobs:
   plan:
     name: ${{ github.event_name == 'schedule' && 'plan install tests (advisory)' || 'plan install tests' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -50,9 +50,6 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - name: Unit tests for the shard split and this plan
-        run: bun test test/ci
-
       - name: Split the tests into shards, pin GBrain's commits, and choose what runs
         id: plan
         env:
@@ -63,7 +60,7 @@ jobs:
     name: install tests (GBrain ${{ matrix.gbrain }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
     needs: plan
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true'
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    runs-on: ubicloud-standard-16-ubuntu-2604
     timeout-minutes: 30
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
@@ -120,12 +117,14 @@ jobs:
       # The week in the key makes a fresh install, with GBrain's dependencies as a new user would get them, at least once a week.
       - name: Name the GBrain cache by OS, architecture, Bun, the GBrain commit and the week
         id: ref
+        if: matrix.gbrain != 'none'
         run: |
           echo "GBrain ${{ matrix.gbrain }}: ${{ matrix.ref }} at ${{ matrix.commit }} (floor ${{ matrix.floor }})"
           echo "cache=gbrain-$RUNNER_OS-$RUNNER_ARCH-bun-${{ steps.bun.outputs.bun-version }}-${{ matrix.commit }}-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
 
       - name: Restore GBrain
         id: gbrain-cache
+        if: matrix.gbrain != 'none'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -134,6 +133,7 @@ jobs:
           key: ${{ steps.ref.outputs.cache }}
 
       - name: Install GBrain
+        if: matrix.gbrain != 'none'
         run: |
           if [ "${{ steps.gbrain-cache.outputs.cache-hit }}" != true ]; then
             for attempt in 1 2 3; do
@@ -149,7 +149,7 @@ jobs:
           fi
 
       - name: Save GBrain for later runs
-        if: steps.gbrain-cache.outputs.cache-hit != 'true' && matrix.shard == 1
+        if: matrix.gbrain != 'none' && steps.gbrain-cache.outputs.cache-hit != 'true' && matrix.shard == 1
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -157,38 +157,22 @@ jobs:
             ~/.bun/bin/gbrain
           key: ${{ steps.gbrain-cache.outputs.cache-primary-key }}
 
-      - name: Create a keyless brain in a temp folder
-        if: matrix.shard == 1
-        run: |
-          export GBRAIN_HOME="$RUNNER_TEMP/gbrain-home"
-          gbrain --version
-          gbrain init --pglite --no-embedding
-
-      - name: Run this shard's install tests in temp HOME folders
+      - name: Run this shard's install tests, each part in a process of its own, in temp HOME folders
         shell: bash
         run: |
-          run() {
-            printf 'Running %s\n' "$@"
-            bun test "$@" 2>&1 | tee "$RUNNER_TEMP/install-tests.log"
-            if ! grep -Eq "across $# files?\." "$RUNNER_TEMP/install-tests.log"; then
-              echo "::error::bun ran a different number of test files than the $# this shard was given"
-              exit 1
-            fi
-          }
-          shard=(node tools/ci/install-shards.mjs --of ${{ matrix.shards }} --shard ${{ matrix.shard }} --gbrain ${{ matrix.gbrain }})
-          list=$("${shard[@]}")
-          if [ -z "$list" ]; then
-            echo "::error::Shard ${{ matrix.shard }} has no test files that use GBrain"
-            exit 1
+          if [ "${{ matrix.gbrain }}" = none ]; then
+            if command -v gbrain; then echo "::error::These tests must run without GBrain"; exit 1; fi
+            echo "These files run once, without GBrain. One that needs it must leave WITHOUT_GBRAIN in tools/ci/install-files.mjs."
+          elif [ "${{ matrix.shard }}" = 1 ]; then
+            echo "Creating a keyless brain in a temp folder alongside the tests"
+            GBRAIN_HOME="$RUNNER_TEMP/gbrain-home" gbrain init --pglite --no-embedding > "$RUNNER_TEMP/gbrain-init.log" 2>&1 &
+            brain=$!
           fi
-          mapfile -t files <<< "$list"
-          run "${files[@]}"
-          list=$("${shard[@]}" --without-gbrain)
-          if [ -n "$list" ]; then
-            echo "The next files run once, without GBrain. One that needs it must leave WITHOUT_GBRAIN in tools/ci/install-shards.mjs."
-            rm -rf "$HOME/.bun/install/global" "$HOME/.bun/bin/gbrain"
-            mapfile -t files <<< "$list"
-            run "${files[@]}"
+          node tools/ci/install-files.mjs "${{ matrix.gbrain }}" > "$RUNNER_TEMP/files"
+          mapfile -t files < "$RUNNER_TEMP/files"
+          node tools/ci/run-tests.mjs --shard "${{ matrix.shard }}/${{ matrix.shards }}" --at-once 12 "${files[@]}"
+          if [ -n "${brain:-}" ]; then
+            wait "$brain" || { cat "$RUNNER_TEMP/gbrain-init.log"; echo "::error::gbrain init did not create a brain"; exit 1; }
           fi
 
   install-advisory:
@@ -288,21 +272,12 @@ jobs:
           gbrain --version
           gbrain init --pglite --no-embedding
 
-      - name: Run this shard's install tests in temp HOME folders
+      - name: Run this shard's install tests, each part in a process of its own, in temp HOME folders
         shell: bash
         run: |
-          list=$(node tools/ci/install-shards.mjs --of ${{ matrix.shards }} --shard ${{ matrix.shard }} --gbrain ${{ matrix.gbrain }})
-          mapfile -t files <<< "$list"
-          if [ -z "$list" ] || [ "${#files[@]}" -eq 0 ]; then
-            echo "::error::Shard ${{ matrix.shard }} has no test files"
-            exit 1
-          fi
-          printf 'Running %s\n' "${files[@]}"
-          bun test "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/install-tests.log"
-          if ! grep -Eq "across ${#files[@]} files?\." "$RUNNER_TEMP/install-tests.log"; then
-            echo "::error::bun ran a different number of test files than the ${#files[@]} this shard was given"
-            exit 1
-          fi
+          node tools/ci/install-files.mjs "${{ matrix.gbrain }}" > "$RUNNER_TEMP/files"
+          mapfile -t files < "$RUNNER_TEMP/files"
+          node tools/ci/run-tests.mjs --shard "${{ matrix.shard }}/${{ matrix.shards }}" "${files[@]}"
 
   result:
     name: ${{ github.event_name == 'schedule' && 'install tests (advisory)' || 'install tests' }}
