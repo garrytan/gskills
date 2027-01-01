@@ -758,7 +758,7 @@ describe("the outputs the workflow reads", () => {
     expect(doc.jobs.result["runs-on"]).toBe("ubuntu-latest");
     expect(doc.jobs.install["continue-on-error"]).toBeUndefined();
     expect(doc.jobs.install["timeout-minutes"]).toBe(30);
-    expect(doc.jobs.install.strategy["fail-fast"]).toBe("${{ github.event_name == 'pull_request' }}");
+    expect(doc.jobs.install.strategy["fail-fast"]).toBe(false);
     expect(doc.jobs.install.strategy.matrix).toBe("${{ fromJSON(needs.plan.outputs.matrix) }}");
 
     const advisory = doc.jobs["install-advisory"];
