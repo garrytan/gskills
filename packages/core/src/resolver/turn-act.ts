@@ -98,7 +98,6 @@ function splitJoined(sentence: string, taskVerbs: CuedPattern): string[] {
     const comma = m[1]!.startsWith(',');
     // "The digest is useless so I can decide whether to buy one": what follows "so I can" is the reason, not the request.
     const reason = /\bso\s+$/i.test(m[0]) && REASON_RE.test(rest);
-    if (reason && asksToAcquire(sentence.slice(from, m.index))) continue;
     if (!reason && !PLAIN_VERB_RE.test(rest) && !(taskVerbs.test(rest) && (comma || !PRODUCT_WORD_RE.test(rest)))
       && (!comma || LIST_ITEM_RE.test(rest) || !/^(?:\S+\s+){3}\S/.test(rest))) continue;
     parts.push(sentence.slice(from, m.index));
