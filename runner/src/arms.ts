@@ -14,9 +14,9 @@
 //                   the original cannot stand in for the edit: the after arm of an edit.
 //   unmasked        target-absent without the GBrain mask: calibration's negative control, which must fail NONE_LEAK
 //                   when GBrain ships its own copy of the target.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, posix, relative } from "node:path";
 import { HERE, REPO } from "./runner.ts";
 
@@ -216,6 +216,16 @@ export const MASKER = join(HERE, "arms", "mask-gbrain.mjs");
 
 const run = (cmd: string, args: string[], o: { input?: string; cwd?: string } = {}) => spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 << 20, ...o });
 
+/** run() without holding up the other arms that build at the same time. */
+const runBeside = (cmd: string, args: string[]) => new Promise<{ status: number | null; stdout: string; stderr: string }>((done) => {
+  const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "", stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (t) => (stdout += t));
+  child.stderr.setEncoding("utf8").on("data", (t) => (stderr += t));
+  child.on("error", (e) => done({ status: null, stdout, stderr: stderr + e.message }));
+  child.on("close", (status) => done({ status, stdout, stderr }));
+});
+
 export function imageId(docker: string, tag: string): string | null {
   const r = run(docker, ["image", "inspect", "--format", "{{.Id}}", tag]);
   return r.status === 0 ? r.stdout.trim() : null;
@@ -238,19 +248,26 @@ export function hostImage(o: { trialImage: string; docker?: string; state: strin
   return tag;
 }
 
+/** The docker build that puts a folder's files over the HOME the host image sets, and what to do with its result. */
+function layerBuild(base: string, layer: string, tag: string, uid: string) {
+  const file = layer + ".Dockerfile";
+  writeFileSync(file, "FROM " + base + "\nCOPY --chown=" + uid + " . $HOME/\n");
+  return {
+    args: ["build", "-q", "-f", file, "-t", tag, layer],
+    done(r: { status: number | null; stdout: string; stderr: string }) {
+      rmSync(file, { force: true });
+      if (r.status !== 0) throw new Error("E_IMAGE_BUILD: docker build of " + tag + " failed: " + (r.stderr || r.stdout).trim().split("\n").slice(-2).join(" "));
+    },
+  };
+}
+
 export function imageFrom(docker: string, base: string, layer: string, tag: string, uid: string): void {
-  const ctx = layer + ".ctx";
-  rmSync(ctx, { recursive: true, force: true });
-  mkdirSync(ctx, { recursive: true });
-  cpSync(layer, join(ctx, "home"), { recursive: true, verbatimSymlinks: true });
-  writeFileSync(join(ctx, "Dockerfile"), "FROM " + base + "\nCOPY --chown=" + uid + " home/ /home/agent/\n");
-  const r = run(docker, ["build", "-q", "-t", tag, ctx]);
-  rmSync(ctx, { recursive: true, force: true });
-  if (r.status !== 0) throw new Error("E_IMAGE_BUILD: docker build of " + tag + " failed: " + (r.stderr || r.stdout).trim().split("\n").slice(-2).join(" "));
+  const b = layerBuild(base, layer, tag, uid);
+  b.done(run(docker, b.args));
 }
 
 /** Installs a loadout into a fresh HOME and builds its arm image and calibration copy; reuses an identical earlier build. */
-export function build(loadout: Loadout, o: { state: string; hostImage: string; skill: string; docker?: string; log?: (line: string) => void }): ArmBuild {
+export async function build(loadout: Loadout, o: { state: string; hostImage: string; skill: string; docker?: string; log?: (line: string) => void }): Promise<ArmBuild> {
   const docker = o.docker ?? "docker";
   const log = o.log ?? (() => {});
   const uid = (process.getuid?.() ?? 1000) + ":" + (process.getgid?.() ?? 1000);
@@ -276,7 +293,7 @@ export function build(loadout: Loadout, o: { state: string; hostImage: string; s
   log("building arm " + loadout.arm + " for " + loadout.host + " (" + key + ")");
   const env = { GBRAIN_TAG: loadout.gbrain, HARNESS: HARNESS[loadout.host], GSKILLS: loadout.gskills ? "1" : "0", SETS: loadout.sets.join(" "), TARGET_SKILL: o.skill, REMOVE: loadout.remove.join(" "), MASK: loadout.mask.join(" "), REPLACE: loadout.replace?.skill ?? "", TOLD: loadout.told ?? "", LEVEL: String(loadout.level) };
   const args = ["run", "--rm", "--user", uid, "-v", home + ":/home/agent", "-v", src + ":/src/gskills:ro", "-v", loadout.seed + ":/seed:ro", "-v", BUILDER + ":/build-home.sh:ro", "-v", MASKER + ":/mask-gbrain.mjs:ro", ...(loadout.replace ? ["-v", loadout.replace.dir + ":/replace:ro"] : []), ...Object.entries(env).flatMap(([k, v]) => ["-e", k + "=" + v]), o.hostImage, "sh", "/build-home.sh"];
-  const built = run(docker, args);
+  const built = await runBeside(docker, args);
   writeFileSync(join(dir, "build.log"), built.stdout + built.stderr);
   rmSync(src, { recursive: true, force: true });
   if (built.status !== 0) throw new Error("E_IMAGE_BUILD: installing arm " + loadout.arm + " failed (exit " + built.status + "): " + (built.stderr || built.stdout).trim().split("\n").slice(-3).join(" | ") + " (log: " + join(dir, "build.log") + ")");
@@ -286,7 +303,8 @@ export function build(loadout: Loadout, o: { state: string; hostImage: string; s
   const plugins = loadout.host === "claude" && pluginRoot(home) ? [pluginRoot(home)!] : [];
   const skill = loaded ? { roots: copies.map((c) => c.dir), skillMd: loaded.dir + "/SKILL.md", dir: join(home, loaded.dir), file: join(home, loaded.dir, "SKILL.md") } : null;
   const image = armImage(o.state, key);
-  imageFrom(docker, o.hostImage, home, image, uid);
+  const layer = layerBuild(o.hostImage, home, image, uid);
+  layer.done(await runBeside(docker, layer.args));
   const gbrainTree = built.stdout.match(/^build-home: gbrain-tree ([0-9a-f]{64})$/m)?.[1];
   if (!gbrainTree) throw new Error("E_IMAGE_BUILD: the builder printed no gbrain-tree hash for arm " + loadout.arm + " (log: " + join(dir, "build.log") + ")");
   const out: ArmBuild = { schema_version: 1, key, loadout, inputs, gbrain_version: version, gbrain_tree_sha256: gbrainTree, home, home_tree_sha256: treeSha256(home), copies, skill, plugins, image };
