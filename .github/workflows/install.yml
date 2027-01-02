@@ -7,15 +7,13 @@ on:
   schedule:
     # Daily: every test with the oldest, the stable and the newest GBrain. A change leaves some out with the oldest.
     - cron: "17 5 * * *"
-    # Hourly: only install-tools. GBrain's stable tag moves about once a day.
-    - cron: "41 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: install-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
+  group: install-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -27,8 +25,8 @@ env:
 
 jobs:
   plan:
-    name: ${{ github.event_name == 'schedule' && 'plan install tests (advisory)' || 'plan install tests' }}
-    if: github.event.schedule != '41 * * * *' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    name: plan install tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubicloud-premium-2-ubuntu-2604
     timeout-minutes: 5
     permissions:
@@ -364,102 +362,12 @@ jobs:
           mapfile -t files < "$RUNNER_TEMP/files"
           node tools/ci/run-tests.mjs --shard "${{ matrix.shard }}/${{ matrix.shards }}" "${files[@]}"
 
-  # A pull request can only read a cache that main saved. After a new week, a new
-  # GBrain or a version bump, a push whose tests are reused would leave every pull
-  # request to install these programs on each of its machines. The hourly run does
-  # the same when GBrain or the week changes and nobody pushes to main.
-  install-tools:
-    name: tools for the install tests, GBrain ${{ matrix.gbrain }} (advisory)
-    if: github.event_name != 'pull_request'
-    runs-on: ubicloud-premium-2-ubuntu-2604
-    timeout-minutes: 10
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        gbrain: [floor, stable]
-    steps:
-      - name: Give up on a broken connection after 10 seconds, not 30
-        run: sudo sysctl -w net.ipv4.tcp_retries2=4
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            /*
-            !/bench/results/
-          sparse-checkout-cone-mode: false
-          filter: blob:limit=1g # every file in one download; without this, a second one asks for them and at times takes half a minute
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          package-manager-cache: false
-
-      - name: Find the GBrain commit a pull request would test now
-        id: shard
-        run: |
-          GITHUB_EVENT_NAME=workflow_dispatch node tools/ci/install-plan.mjs --for "${{ matrix.gbrain }}"
-          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
-
-      - name: Look for Claude Code and Codex
-        id: clis-cache
-        if: matrix.gbrain == 'stable'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          lookup-only: true
-          path: ~/.cache/gskills-agent-clis
-          key: agent-clis-${{ runner.os }}-${{ runner.arch }}-node-v${{ env.NODE_VERSION }}-claude-code-${{ env.CLAUDE_CODE_VERSION }}-codex-${{ env.CODEX_VERSION }}
-
-      - name: Look for GBrain
-        id: gbrain-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          lookup-only: true
-          path: |
-            ~/.bun/install/global
-            ~/.bun/bin/gbrain
-          key: gbrain-${{ runner.os }}-${{ runner.arch }}-bun-${{ env.BUN_VERSION }}-${{ steps.shard.outputs.commit }}-${{ steps.shard.outputs.week }}
-
-      - name: Install Claude Code and Codex
-        if: matrix.gbrain == 'stable' && steps.clis-cache.outputs.cache-hit != 'true'
-        run: |
-          npm install -g --prefix "$HOME/.cache/gskills-agent-clis" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" "@openai/codex@$CODEX_VERSION"
-          "$HOME/.cache/gskills-agent-clis/bin/claude" --version | grep -F "$CLAUDE_CODE_VERSION"
-          "$HOME/.cache/gskills-agent-clis/bin/codex" --version | grep -F "$CODEX_VERSION"
-
-      - name: Save Claude Code and Codex
-        if: matrix.gbrain == 'stable' && steps.clis-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/gskills-agent-clis
-          key: ${{ steps.clis-cache.outputs.cache-primary-key }}
-
-      - name: Install GBrain
-        if: steps.gbrain-cache.outputs.cache-hit != 'true'
-        run: |
-          bun install -g "github:garrytan/gbrain#${{ steps.shard.outputs.commit }}"
-          "$HOME/.bun/bin/gbrain" --version
-
-      - name: Save GBrain
-        if: steps.gbrain-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.bun/install/global
-            ~/.bun/bin/gbrain
-          key: ${{ steps.gbrain-cache.outputs.cache-primary-key }}
-
   # Starts with the plan's answer and watches the shards itself. A job that needs
   # them would only be given a machine after the last one, 15 to 25 seconds later.
   result:
-    name: ${{ github.event_name == 'schedule' && 'install tests (advisory)' || 'install tests' }}
+    name: install tests
     needs: plan
-    if: ${{ !cancelled() && github.event.schedule != '41 * * * *' }}
+    if: ${{ !cancelled() }}
     # An outside fork's code never gets one of our machines.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'ubicloud-premium-2-ubuntu-2604' }}
     timeout-minutes: 40

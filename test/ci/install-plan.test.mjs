@@ -726,7 +726,7 @@ describe("the outputs the workflow reads", () => {
     "custody.yml:test",
     "gate.yml:test",
     "hermes-wire-proof.yml:hermes-wire-proof",
-    "install.yml:plan", "install.yml:install", "install.yml:install-pull-request", "install.yml:install-tools", "install.yml:result",
+    "install.yml:plan", "install.yml:install", "install.yml:install-pull-request", "install-tools.yml:install-tools", "install.yml:result",
     "lib.yml:test",
     "research-freshness.yml:test",
     "resolver-evals.yml:harness", "resolver-evals.yml:baseline-and-scale", "resolver-evals.yml:critical-violation-gate",
@@ -785,8 +785,8 @@ describe("the outputs the workflow reads", () => {
         seen.push(key);
         expect(job["runs-on"], key + " runs-on").toBe(paid ? LARGE[key] ?? UBICLOUD : key === "windows.yml:start" ? "windows-latest" : "ubuntu-latest");
         if (paid) {
-          expect(hasPr, key + " runs on pull requests").toBe(true);
-          if (key !== "install.yml:result") expect([guard, PULL_REQUEST, "${{ !cancelled() && (" + guard + ") }}", "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")", "github.event.schedule != '41 * * * *' && (" + guard + ")", "github.event_name != 'pull_request'"], key + " fork guard").toContain(job.if);
+          expect(hasPr, key + " runs on pull requests").toBe(key !== "install-tools.yml:install-tools");
+          if (hasPr && key !== "install.yml:result") expect([guard, PULL_REQUEST, "${{ !cancelled() && (" + guard + ") }}", "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")"], key + " fork guard").toContain(job.if);
           expect(job["timeout-minutes"], key + " time limit").toBeGreaterThan(0);
           expect(job.steps[0].run, key + " gives up on a broken connection early").toBe("sudo sysctl -w net.ipv4.tcp_retries2=4");
         }
@@ -808,8 +808,7 @@ describe("the outputs the workflow reads", () => {
   test("install.yml isolates install-advisory outside result, uses PR fail-fast and the expected machines, guards forks, and preserves the required install tests check", () => {
     const doc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8"));
     const guard = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository";
-    const hourly = "github.event.schedule != '" + doc.on.schedule[1].cron + "'";
-    expect(doc.jobs.plan.if).toBe(hourly + " && (" + guard + ")");
+    expect(doc.jobs.plan.if).toBe(guard);
     expect(doc.jobs.plan.permissions).toMatchObject({ contents: "read", actions: "read", "pull-requests": "read" });
     const checkout = doc.jobs.plan.steps.find((s) => String(s.uses || "").startsWith("actions/checkout@"));
     expect(checkout?.with?.["persist-credentials"]).toBe(false);
@@ -844,10 +843,13 @@ describe("the outputs the workflow reads", () => {
     expect(doc.jobs.install.strategy.matrix).toBe("${{ fromJSON(needs.plan.outputs.matrix) }}");
 
     // main saves what a pull request's shards restore, under the same keys.
-    const tools = doc.jobs["install-tools"];
+    const toolsDoc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/install-tools.yml"), "utf8"));
+    const tools = toolsDoc.jobs["install-tools"];
+    expect(toolsDoc.env).toEqual(doc.env);
+    expect(Object.keys(toolsDoc.on).sort()).toEqual(["push", "schedule", "workflow_dispatch"]);
     const shardSteps = doc.jobs["install-pull-request"].steps;
     expect(tools.name).toEndWith("(advisory)");
-    expect(tools.if).toBe("github.event_name != 'pull_request'");
+    expect(tools.if).toBeUndefined();
     expect(tools["continue-on-error"]).toBe(true);
     for (const id of ["clis-cache", "gbrain-cache"]) {
       const looks = tools.steps.find((s) => s.id === id);
@@ -870,19 +872,10 @@ describe("the outputs the workflow reads", () => {
     expect(doc.on.schedule.some((entry) => typeof entry?.cron === "string" && entry.cron.trim().split(/\s+/).length === 5)).toBe(true);
     expect(Object.prototype.hasOwnProperty.call(doc.on, "workflow_dispatch")).toBe(true);
     expect(doc.concurrency?.group).toContain("github.event_name");
-    expect(doc.concurrency.group).toContain("github.event.schedule"); // the hourly run never cancels the daily one
 
-    // Scheduled runs isolate plan/result check-run names with "(advisory)" so
-    // daily schedule runs never overwrite failed push check-runs on main HEAD
-    // (release-train.yml keeps max id per check-run name and excludes /(advisory)/i).
-    expect(doc.jobs.plan.name).toBe("${{ github.event_name == 'schedule' && 'plan install tests (advisory)' || 'plan install tests' }}");
-    expect(doc.jobs.result.name).toBe("${{ github.event_name == 'schedule' && 'install tests (advisory)' || 'install tests' }}");
-    const releaseIsAdvisory = (name) => /\bnewest\b/i.test(name) || /harness-proof-drift/i.test(name) || /\(advisory\)/i.test(name);
-    expect(releaseIsAdvisory("plan install tests (advisory)")).toBe(true);
-    expect(releaseIsAdvisory("install tests (advisory)")).toBe(true);
-    expect(releaseIsAdvisory("install tests (GBrain newest, shard 1/8)")).toBe(true);
-    expect(releaseIsAdvisory("plan install tests")).toBe(false);
-    expect(releaseIsAdvisory("install tests")).toBe(false);
+    // The daily run tests everything, so it counts for its commit like a run by hand.
+    expect(doc.jobs.plan.name).toBe("plan install tests");
+    expect(doc.jobs.result.name).toBe("install tests");
     expect(doc.jobs.result.needs).toBe("plan");
     expect(doc.jobs.result.permissions).toEqual({ actions: "read" });
     const [started, marker, upload, wait, decide] = doc.jobs.result.steps.slice(1);
@@ -896,7 +889,7 @@ describe("the outputs the workflow reads", () => {
     expect(wait.if).toBe("needs.plan.outputs.run == 'true'");
     expect(wait.env.MATRIX).toBe("${{ needs.plan.outputs.matrix }}");
     expect(decide.env.INSTALL).toBe("${{ steps.shards.outputs.install }}");
-    expect(doc.jobs.result.if).toBe("${{ !cancelled() && " + hourly + " }}");
+    expect(doc.jobs.result.if).toBe("${{ !cancelled() }}");
     expect(doc.jobs.result.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@"))).toBe(false);
     expect(String(decide.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');
     expect(String(marker.if ?? "")).toContain(guard);
