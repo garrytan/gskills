@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { finding } from "../lib.mjs";
+import { finding, judgeLines } from "../lib.mjs";
 import { RULES as PRIVATE } from "../../../lib/privacy-check.mjs";
 
 export const id = "sensitive-data";
@@ -14,8 +14,8 @@ const RULES = [
   { id: "ip-address", label: "an IP address", re: /(?<![\w.])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![\w.])/g, ok: (m, line, index) => /^(127\.|0\.0\.0\.0$|255\.255\.255\.255$|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(m) || /\bv(?:ersion)?\s*$/i.test(line.slice(Math.max(0, index - 9), index)) },
 ];
 
-// Each rule read over a whole text: a line that matches always makes the text
-// match, so only the rules that match read its lines. An email address is looked
+// Each rule read over many lines at once: a line that matches always makes the
+// whole match, so only the rules that match read the lines. An email address is looked
 // for from the last character before its @, which is much quicker.
 const WHOLE = new Map(RULES.map((r) => [r, new RegExp(r.id === "email" ? r.re.source.replace("{1,64}@", "@") : r.re.source, r.re.flags.replace(/[gm]/g, "") + "m")]));
 const possible = (text) => RULES.filter((r) => WHOLE.get(r).test(text));
@@ -33,23 +33,22 @@ export function scanLine(line, rules = RULES) {
 }
 
 export function run(ctx) {
-  const out = [];
+  const found = new Map();
+  const add = (rel, line, rules) => {
+    if (!found.has(rel)) found.set(rel, new Map());
+    for (const r of rules) found.get(rel).set(line + ":" + r.label, [line, r]);
+  };
+  const possibly = (text) => { const rules = possible(text); return rules.length ? rules : null; };
+  for (const [rel, line, rules] of judgeLines(ctx, (text, may) => { const hits = scanLine(text, may); return hits.length ? hits : null; }, { possible: possibly })) add(rel, line, rules);
   for (const rel of ctx.files) {
-    const text = ctx.text(rel);
-    const hits = new Map();
+    if (ctx.text(rel) != null) continue;
     const read = (body, secretsOnly) => {
       const rules = possible(body).filter((r) => !secretsOnly || r.id === "secret");
-      if (rules.length) body.split(/\r?\n/).forEach((line, i) => {
-        for (const r of scanLine(line, rules)) hits.set(i + ":" + r.label, [i + 1, r]);
-      });
+      if (rules.length) body.split(/\r?\n/).forEach((line, i) => add(rel, i + 1, scanLine(line, rules)));
     };
-    if (text != null) read(text, false);
-    else {
-      const buf = readFileSync(join(ctx.root, rel));
-      read(buf.toString("latin1"), true);
-      if (buf.includes(0)) for (const enc of ["utf-16le", "utf-16be"]) read(new TextDecoder(enc).decode(buf), false);
-    }
-    for (const [line, r] of hits.values()) out.push(finding(id + "/" + r.id, rel, line, "line contains " + r.label + "; use a reserved example value (example.com, 555-01xx, 192.0.2.x) or read it from the environment"));
+    const buf = readFileSync(join(ctx.root, rel));
+    read(buf.toString("latin1"), true);
+    if (buf.includes(0)) for (const enc of ["utf-16le", "utf-16be"]) read(new TextDecoder(enc).decode(buf), false);
   }
-  return out;
+  return ctx.files.flatMap((rel) => [...found.get(rel)?.values() ?? []].map(([line, r]) => finding(id + "/" + r.id, rel, line, "line contains " + r.label + "; use a reserved example value (example.com, 555-01xx, 192.0.2.x) or read it from the environment")));
 }
