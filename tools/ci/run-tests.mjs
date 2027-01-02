@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Runs test files side by side, each part in a process of its own, and the slow
 // tests of one file apart from each other. tools/ci/test-times.json holds the
-// measured seconds of each slow test; it only decides how the work is divided.
+// measured seconds of each slow test; it only decides how the work is divided,
+// and tools/ci/test-times.mjs renews it.
 // Every other test of a file, a new or a renamed one too, is in that file's last
 // part, which takes whatever the parts before it don't name. Tests that build on
 // each other stay together, in order, when their file has a line such as
@@ -19,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const TIMES = path.join(ROOT, "tools", "ci", "test-times.json");
 export const readTimes = (file = TIMES) => JSON.parse(fs.readFileSync(file, "utf8"));
 export const TEST_FILE = /[._](test|spec)\.[cm]?[jt]sx?$/;
@@ -183,6 +184,8 @@ async function main(args) {
     for (const name of failed) console.log("::error file=" + r.part.file + "::" + name);
   }
   for (const p of problems) console.log("::error::" + p);
+  const late = done.filter((r) => r.seconds > 2 * r.part.seconds + 10).map((r) => label(r.part) + " took " + r.seconds.toFixed(0) + "s, the table says " + r.part.seconds.toFixed(0) + "s");
+  if (late.length) console.log("::notice::The tests are divided unevenly; tools/ci/test-times.mjs renews the table. " + late.join("; "));
   const longest = [...done].sort((a, b) => b.seconds - a.seconds).slice(0, 5).map((r) => r.seconds.toFixed(0) + "s " + label(r.part));
   console.log("\n" + tests + " tests in " + done.length + " parts, " + seconds.toFixed(1) + "s; longest: " + longest.join("; "));
   if (problems.length) process.exitCode = 1;
