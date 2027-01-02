@@ -1,6 +1,8 @@
 // On Windows, gskills takes its settings and helper programs from its own
 // install, whatever folder it is started in. Run by .github/workflows/windows.yml:
 //   bun test ./test/windows/start.test.mjs
+// It runs on several machines there, each with its part, like 1/3, in
+// GSKILLS_TEST_PART. Without that, everything runs here.
 import { expect, setDefaultTimeout, test } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -9,6 +11,9 @@ import path from 'node:path';
 import { BUN_SAFE_FLAGS } from '../../lib/install/util.mjs';
 
 setDefaultTimeout(600_000);
+
+const [PART, PARTS] = (process.env.GSKILLS_TEST_PART ?? '1/1').split('/').map(Number);
+if (!(PART >= 1 && PART <= PARTS && PARTS <= 6)) throw new Error('GSKILLS_TEST_PART is not a part of up to 6: ' + process.env.GSKILLS_TEST_PART);
 
 const REPO = path.resolve(import.meta.dir, '..', '..');
 const BASH = path.join(process.env.ProgramFiles ?? '', 'Git', 'bin', 'bash.exe');
@@ -52,6 +57,8 @@ const built = spawnSync(process.execPath, ['build', '--compile', path.join(root,
 if (built.status !== 0) throw new Error(built.stderr);
 for (const name of PROGRAMS) fs.linkSync(path.join(root, 'program.exe'), path.join(folders[4], name + '.exe'));
 
+const here = folders.filter((_, i) => i % PARTS === PART - 1);
+
 // A program left running in the background can show up in a later start.
 const used = () => {
   const names = fs.readdirSync(ran);
@@ -92,14 +99,14 @@ test('gskills uses its own settings and programs in any folder', async () => {
   // Without gskills, the programs and settings in these folders do get used.
   const plain = path.join(root, 'plain.mjs');
   fs.writeFileSync(plain, 'require("node:child_process").spawnSync("git", ["--version"]); if (process.env.GSKILLS_HOME) require("node:fs").mkdirSync(process.env.GSKILLS_HOME);\n');
-  const plainly = folders.map((cwd) => start(cwd, process.execPath, [plain]).from);
-  expect(plainly.map((names) => names.length > 0)).toEqual(folders.map(() => true));
+  const plainly = here.map((cwd) => start(cwd, process.execPath, [plain]).from);
+  expect(plainly.map((names) => names.length > 0)).toEqual(here.map(() => true));
 
   // Each folder names what it was used for in its own way, so the folders go side by
   // side, each with a home of its own. One folder's starts come one after another, as
   // in one person's session, and its second install finds what the first one left.
   const installer = 'sh ' + word(path.join(REPO, 'install.mjs')) + ARGS;
-  const found = await Promise.all(folders.map(async (cwd, i) => {
+  const found = await Promise.all(here.map(async (cwd, i) => {
     const at = ' in ' + path.basename(cwd);
     const own = i ? path.join(root, 'home ' + path.basename(cwd)) : home;
     makeHome(own);
@@ -126,7 +133,7 @@ test('gskills uses its own settings and programs in any folder', async () => {
   expect(used()).toEqual([]);
   expect(failed).toEqual([]);
   for (const run of [inPowerShell, inCmd]) {
-    const answer = run(folders[0], found[0].codex.find((h) => h.event === 'UserPromptSubmit').command, input('UserPromptSubmit', path.join(root, run.name)));
+    const answer = run(here[0], found[0].codex.find((h) => h.event === 'UserPromptSubmit').command, input('UserPromptSubmit', path.join(root, run.name)));
     expect(answer.stdout, answer.out).toContain('hookSpecificOutput');
   }
 });
@@ -134,14 +141,14 @@ test('gskills uses its own settings and programs in any folder', async () => {
 test('gskills starts GBrain from the top of the disk', () => {
   const probe = path.join(root, 'probe.mjs');
   fs.writeFileSync(probe, 'const { runGbrain } = await import(' + JSON.stringify(path.join(REPO, 'lib', 'install', 'util.mjs')) + '); console.log(runGbrain(process.execPath, ["-e", "console.log(process.cwd())"]).stdout);\n');
-  for (const cwd of folders) {
+  for (const cwd of here) {
     const r = start(cwd, process.execPath, [...BUN_SAFE_FLAGS, probe]);
     expect(r.stdout.trim(), r.out).toBe(path.parse(home).root);
     expect(r.from).toEqual([]);
   }
 });
 
-test('an update replaces older hook commands, and removing gskills keeps your own', () => {
+if (PART === 1) test('an update replaces older hook commands, and removing gskills keeps your own', () => {
   const files = ['.claude/settings.json', '.codex/hooks.json'];
   const read = (file) => fs.readFileSync(path.join(home, file), 'utf8');
   const now = files.map(read);
@@ -174,7 +181,7 @@ test('an update replaces older hook commands, and removing gskills keeps your ow
   for (const file of files) for (const groups of Object.values(JSON.parse(read(file)).hooks)) expect(groups).toEqual([mine]);
 });
 
-test('copies of Claude Code hooks in Codex go away when gskills is only in Claude Code', () => {
+if (PART === PARTS) test('copies of Claude Code hooks in Codex go away when gskills is only in Claude Code', () => {
   const only = path.join(root, 'only claude');
   const file = path.join(only, '.codex', 'hooks.json');
   for (const dir of ['.claude', '.codex']) fs.mkdirSync(path.join(only, dir), { recursive: true });
