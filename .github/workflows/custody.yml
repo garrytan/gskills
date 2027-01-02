@@ -19,6 +19,7 @@ on:
       - "runner/src/**"
       - "runner/policy.json"
       - "runner/pin.json"
+      - "tools/ci/run-tests.mjs"
       - "cases/*/script-input.json"
       - "skills/*/script-input.json"
       - "skills/atom-keep-delete/**"
@@ -40,6 +41,7 @@ on:
       - "runner/src/**"
       - "runner/policy.json"
       - "runner/pin.json"
+      - "tools/ci/run-tests.mjs"
       - "cases/*/script-input.json"
       - "skills/*/script-input.json"
       - "skills/atom-keep-delete/**"
@@ -60,7 +62,7 @@ jobs:
   test:
     name: custody tests
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    runs-on: ubicloud-standard-8-ubuntu-2604
     timeout-minutes: 10
     env:
       AGE_VERSION: v1.3.2
@@ -79,4 +81,4 @@ jobs:
           tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
       - name: Custody tests, offline (a missing age fails them instead of skipping)
-        run: sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" CI=true bun test test/custody
+        run: sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" CI=true node tools/ci/run-tests.mjs test/custody

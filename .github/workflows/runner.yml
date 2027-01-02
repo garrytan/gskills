@@ -5,12 +5,14 @@ on:
     paths:
       - "runner/**"
       - "test/runner/**"
+      - "tools/ci/run-tests.mjs"
       - ".github/workflows/runner.yml"
   push:
     branches: [main]
     paths:
       - "runner/**"
       - "test/runner/**"
+      - "tools/ci/run-tests.mjs"
       - ".github/workflows/runner.yml"
   workflow_dispatch:
 
@@ -25,7 +27,7 @@ jobs:
   test:
     name: eval runner wrapper tests
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    runs-on: ubicloud-standard-8-ubuntu-2604
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,7 +41,7 @@ jobs:
         env:
           GSKILLS_EVAL_HOME: ${{ runner.temp }}/gskills-eval
       - name: Wrapper tests (no keys, no agent)
-        run: bun test test/runner
+        run: node tools/ci/run-tests.mjs test/runner
         env:
           GSKILLS_EVAL_HOME: ${{ runner.temp }}/gskills-eval
           GSKILLS_EVAL_REQUIRE_RUNNER: "1"

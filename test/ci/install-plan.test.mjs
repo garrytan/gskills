@@ -729,10 +729,11 @@ describe("the outputs the workflow reads", () => {
   const GITHUB_JOBS = [
     "check.yml:release-floor", "harness-proof-drift.yml:offline-drift", "hermes-wire-proof.yml:hermes-main-drift",
     "install.yml:plan", "install.yml:install-advisory", "install.yml:result",
+    "custody-docker.yml:test",
     "release-train.yml:plan-and-verify", "release-train.yml:publish-release",
     "research-freshness.yml:freshness-audit",
     "telemetry.yml:test",
-    "windows.yml:start",
+    "windows.yml:start", "windows.yml:result",
   ];
   const UBICLOUD_JOBS = [
     "brain-backup-drill.yml:real-restic-drill",
@@ -740,7 +741,7 @@ describe("the outputs the workflow reads", () => {
     "check.yml:checks",
     "core.yml:core",
     "coverage.yml:coverage", "coverage.yml:archive", "coverage.yml:scores",
-    "custody-docker.yml:test",
+    "custody-docker.yml:dry-run",
     "custody.yml:test",
     "gate.yml:test",
     "hermes-wire-proof.yml:hermes-wire-proof",
@@ -753,15 +754,28 @@ describe("the outputs the workflow reads", () => {
   ];
   const UBICLOUD = "ubicloud-standard-2-ubuntu-2604";
   const LARGE = {
+    "brain-backup-drill.yml:real-restic-drill": "ubicloud-standard-4-ubuntu-2604",
     "check.yml:checks": "ubicloud-standard-8-ubuntu-2604",
     "core.yml:core": "ubicloud-standard-8-ubuntu-2604",
     "coverage.yml:coverage": "ubicloud-standard-8-ubuntu-2604",
+    "custody-docker.yml:dry-run": "ubicloud-standard-16-ubuntu-2604",
+    "custody.yml:test": "ubicloud-standard-8-ubuntu-2604",
     "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-standard-8-ubuntu-2604",
     "install.yml:install": "ubicloud-standard-16-ubuntu-2604",
     "install.yml:install-pull-request": "ubicloud-standard-16-ubuntu-2604",
     "lib.yml:test": "ubicloud-standard-8-ubuntu-2604",
+    "runner.yml:test": "ubicloud-standard-8-ubuntu-2604",
     "skills.yml:test": "ubicloud-standard-16-ubuntu-2604",
   };
+
+  test("the Windows parts are all there, so every test folder is tested", () => {
+    const { jobs } = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "windows.yml"), "utf8"));
+    const parts = jobs.start.strategy.matrix.part;
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts).toEqual(parts.map((_, i) => i + 1 + "/" + parts.length));
+    expect(jobs.start.steps.at(-1).env.GSKILLS_TEST_PART).toBe("${{ matrix.part }}");
+    expect(jobs.result.needs).toBe("start");
+  });
 
   test("every job uses its expected machine, guards PR jobs against forks, and disables checkout credential persistence", () => {
     const dir = path.join(REPO_ROOT, ".github", "workflows");
@@ -857,21 +871,26 @@ describe("the outputs the workflow reads", () => {
     expect(releaseIsAdvisory("install tests (GBrain newest, shard 1/8)")).toBe(true);
     expect(releaseIsAdvisory("plan install tests")).toBe(false);
     expect(releaseIsAdvisory("install tests")).toBe(false);
-    expect(doc.jobs.result.needs).toEqual(["plan", "install-pull-request", "install"]);
-    expect(doc.jobs.result.steps[0].env.INSTALL).toBe("${{ github.event_name == 'pull_request' && needs.install-pull-request.result || needs.install.result }}");
+    expect(doc.jobs.result.needs).toBe("plan");
+    expect(doc.jobs.result.permissions).toEqual({ actions: "read" });
+    const [wait, decide, marker, upload] = doc.jobs.result.steps;
+    expect(wait.id).toBe("shards");
+    expect(wait.if).toBe("needs.plan.outputs.run == 'true'");
+    expect(wait.env.MATRIX).toBe("${{ needs.plan.outputs.matrix }}");
+    expect(decide.env.INSTALL).toBe("${{ steps.shards.outputs.install }}");
     expect(doc.jobs.result.if).toBe("${{ !cancelled() }}");
     expect(doc.jobs.result.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@"))).toBe(false);
-    expect(String(doc.jobs.result.steps[0]?.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');
-    expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain(guard);
-    expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
-    expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain("needs.plan.outputs.scope == 'full'");
-    expect(String(doc.jobs.result.steps[2]?.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
-    expect(String(doc.jobs.result.steps[2]?.if ?? "")).toContain("needs.plan.outputs.scope == 'full'");
+    expect(String(decide.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');
+    expect(String(marker.if ?? "")).toContain(guard);
+    expect(String(marker.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
+    expect(String(marker.if ?? "")).toContain("needs.plan.outputs.scope == 'full'");
+    expect(String(upload.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
+    expect(String(upload.if ?? "")).toContain("needs.plan.outputs.scope == 'full'");
   });
 
   test("negative controls: install.yml result aggregator allows advisory-only strictly on schedule and fails closed on PR, push, manual, or failed required shards", () => {
     const doc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8"));
-    const script = String(doc.jobs.result.steps[0]?.run ?? "");
+    const script = String(doc.jobs.result.steps[1]?.run ?? "");
     const runResultStep = (env) => spawnSync("bash", ["-c", script], {
       encoding: "utf8",
       env: {
@@ -905,6 +924,33 @@ describe("the outputs the workflow reads", () => {
       expect(shardFail.status, eventName + " must fail when required shards fail").not.toBe(0);
       const shardPass = runResultStep({ EVENT_NAME: eventName, RUN: "true", SCOPE: "full", INSTALL: "success" });
       expect(shardPass.status, shardPass.stdout + shardPass.stderr).toBe(0);
+    }
+  });
+
+  test("install.yml's result waits for every shard the plan names, passes only when all did, and fails as soon as one didn't", () => {
+    const doc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8"));
+    const { include } = matrix("stable");
+    const name = (m) => doc.jobs.install.name.replace(/\$\{\{ matrix\.(\w+) \}\}/g, (_, key) => m[key]);
+    const jobs = (state) => JSON.stringify({ jobs: [{ name: "plan install tests", status: "completed", conclusion: "success" }, { name: "install tests (GBrain floor, shard 1/12)", status: "completed", conclusion: "failure" }, ...include.flatMap((m, i) => state(i) ? [{ name: name(m), ...state(i) }] : [])] });
+    const passed = { status: "completed", conclusion: "success" };
+    const last = include.length - 1;
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gskills-result-"));
+    try {
+      const wait = (...answers) => {
+        fs.rmSync(path.join(dir, "asked"), { force: true });
+        answers.forEach((a, i) => fs.writeFileSync(path.join(dir, String(i + 1)), a));
+        fs.writeFileSync(path.join(dir, "gh"), '#!/bin/sh\necho x >> "$DIR/asked"\ncat "$DIR/$(grep -c x "$DIR/asked")"\n', { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, "output"), "");
+        const r = spawnSync("bash", ["-eo", "pipefail", "-c", doc.jobs.result.steps[0].run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, GITHUB_OUTPUT: path.join(dir, "output"), MATRIX: JSON.stringify({ include }), POLL_SECONDS: "0" } });
+        expect(r.status, r.stderr).toBe(0);
+        return [fs.readFileSync(path.join(dir, "output"), "utf8").trim(), fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n").length - 1];
+      };
+      const all = jobs(() => passed);
+      expect(wait(all)).toEqual(["install=success", 1]);
+      expect(wait(jobs((i) => i < last ? passed : { status: "in_progress", conclusion: null }), "", "no answer", jobs((i) => i < last ? passed : null), all)).toEqual(["install=success", 5]);
+      for (const conclusion of ["failure", "cancelled", "skipped", "timed_out"]) expect(wait(jobs((i) => i ? null : { status: "completed", conclusion }))).toEqual(["install=failure", 1]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 

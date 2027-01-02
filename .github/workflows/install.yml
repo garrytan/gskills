@@ -348,13 +348,36 @@ jobs:
           mapfile -t files < "$RUNNER_TEMP/files"
           node tools/ci/run-tests.mjs --shard "${{ matrix.shard }}/${{ matrix.shards }}" "${files[@]}"
 
+  # Starts with the plan's answer and watches the shards itself. A job that needs
+  # them would only be given a machine after the last one, 15 to 25 seconds later.
   result:
     name: ${{ github.event_name == 'schedule' && 'install tests (advisory)' || 'install tests' }}
-    needs: [plan, install-pull-request, install]
+    needs: plan
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 40
+    permissions:
+      actions: read
     steps:
+      - name: Wait for the plan's shards, until one fails or all have passed
+        id: shards
+        if: needs.plan.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?filter=latest&per_page=100
+        run: |
+          while true; do
+            install="$(gh api "$JOBS" | jq -r --argjson matrix "$MATRIX" '
+              .jobs as $jobs
+              | [$matrix.include[] | "install tests (GBrain \(.gbrain), shard \(.shard)/\(.shards))" as $name
+                | [$jobs[] | select(.name == $name)] | if length == 1 and .[0].status == "completed" then .[0].conclusion else "waiting" end]
+              | if length == 0 or any(. != "success" and . != "waiting") then "failure" elif any(. == "waiting") then "waiting" else "success" end')" || install=waiting
+            case "$install" in success | failure) break ;; esac
+            sleep "${POLL_SECONDS:-3}"
+          done
+          echo "install=$install" >> "$GITHUB_OUTPUT"
+
       - name: Every floor and stable shard passed, or the plan skipped them
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -363,7 +386,7 @@ jobs:
           PLAN: ${{ needs.plan.result }}
           RUN: ${{ needs.plan.outputs.run }}
           SCOPE: ${{ needs.plan.outputs.scope }}
-          INSTALL: ${{ github.event_name == 'pull_request' && needs.install-pull-request.result || needs.install.result }}
+          INSTALL: ${{ steps.shards.outputs.install }}
         run: |
           if [ "$EVENT_NAME" = pull_request ] && [ "$HEAD_REPO" != "$BASE_REPO" ]; then
             echo "::error::Outside fork pull requests are not tested in CI while outside code contributions are closed."
