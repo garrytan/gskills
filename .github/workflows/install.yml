@@ -7,13 +7,15 @@ on:
   schedule:
     # Daily advisory-only run against GBrain newest (master)
     - cron: "17 5 * * *"
+    # Hourly: only install-tools. GBrain's stable tag moves about once a day.
+    - cron: "41 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: install-${{ github.event_name }}-${{ github.ref }}
+  group: install-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -26,7 +28,7 @@ env:
 jobs:
   plan:
     name: ${{ github.event_name == 'schedule' && 'plan install tests (advisory)' || 'plan install tests' }}
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.schedule != '41 * * * *' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubicloud-premium-2-ubuntu-2604
     timeout-minutes: 5
     permissions:
@@ -373,7 +375,8 @@ jobs:
 
   # A pull request can only read a cache that main saved. After a new week, a new
   # GBrain or a version bump, a push whose tests are reused would leave every pull
-  # request to install these programs on each of its machines.
+  # request to install these programs on each of its machines. The hourly run does
+  # the same when GBrain or the week changes and nobody pushes to main.
   install-tools:
     name: tools for the install tests, GBrain ${{ matrix.gbrain }} (advisory)
     if: github.event_name != 'pull_request'
@@ -465,7 +468,7 @@ jobs:
   result:
     name: ${{ github.event_name == 'schedule' && 'install tests (advisory)' || 'install tests' }}
     needs: plan
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event.schedule != '41 * * * *' }}
     # An outside fork's code never gets one of our machines.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'ubicloud-premium-2-ubuntu-2604' }}
     timeout-minutes: 40
