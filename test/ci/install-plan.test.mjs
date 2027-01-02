@@ -84,7 +84,7 @@ describe("which GBrain versions a pull request runs", () => {
   });
 
   test("required and advisory matrices stay separate, pinned to one GBrain commit each", () => {
-    expect(SHARDS).toBe(14);
+    expect(SHARDS).toBe(16);
     const full = matrix("full", GBRAIN, "1.2.3").include;
     expect(full.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
     expect([...new Set(full.map((m) => m.gbrain))]).toEqual(["floor", "stable", "none"]);
@@ -163,7 +163,7 @@ describe("pinning GBrain", () => {
 
 describe("reusing an earlier pass of the same tree on main", () => {
   test("every floor and stable shard must have passed; newest does not count", () => {
-    for (const count of [4, 6, 12, SHARDS]) { // pregate-literal: SHARDS=4 older 4-shard, 6-shard and 12-shard runs remain reusable
+    for (const count of [4, 6, 12, 14, SHARDS]) { // pregate-literal: SHARDS=4 older 4-shard, 6-shard, 12-shard and 14-shard runs remain reusable
       expect(fullMatrixPassed(jobs(count))).toBe(true);
       expect(fullMatrixPassed(jobs(count, { ["install tests (GBrain newest, shard 2/" + count + ")"]: { conclusion: "failure" } }))).toBe(true);
       expect(fullMatrixPassed(jobs(count, { ["install tests (GBrain newest, shard 3/" + count + ")"]: { conclusion: "cancelled" } }))).toBe(true);
