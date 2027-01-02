@@ -839,7 +839,7 @@ describe("the outputs the workflow reads", () => {
     expect(now["runs-on"]).toBe(doc.jobs.install["runs-on"]);
     expect(now["continue-on-error"]).toBeUndefined();
     const chosen = now.steps.findIndex((s) => s.id === "shard");
-    expect(now.steps.slice(chosen + 1).every((s) => s.if.startsWith("steps.shard.outputs.run == 'true'"))).toBe(true);
+    expect(now.steps.slice(chosen + 1).every((s) => "wait-all" in s || s.if.startsWith("steps.shard.outputs.run == 'true'"))).toBe(true);
     expect(doc.jobs.install["runs-on"]).toBe(LARGE["install.yml:install"]);
     expect(doc.jobs.result["runs-on"]).toBe("ubuntu-latest");
     expect(doc.jobs.install["continue-on-error"]).toBeUndefined();
