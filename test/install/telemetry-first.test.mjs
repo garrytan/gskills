@@ -8,7 +8,7 @@ import { readChoice } from '../../lib/install/telemetry.mjs';
 import { asksFirst, shortLived } from '../../lib/install/telemetry-where.mjs';
 import { gskillsPaths } from '../../lib/install/util.mjs';
 import { REPO, run, testDir } from './helpers.mjs';
-import { machine } from './telemetry-helpers.mjs';
+import { machine, withinOneDay } from './telemetry-helpers.mjs';
 
 setDefaultTimeout(300_000);
 const today = () => new Date().toISOString().slice(0, 10);
@@ -24,6 +24,7 @@ async function useIt(m, e = m.env) {
 const nothing = async (m) => { expect(await m.settled()).toBe(0); expect(m.events()).toEqual([]); };
 
 test('a new install outside Europe shows the notice, sends nothing that day, and these exact bytes after it', async () => {
+  await withinOneDay();
   const m = machine('telemetry-new');
   const { origin } = m.release('v1.0.0');
   const r = await m.install(['--release', 'v1.0.0', '--origin', origin, '--yes']);
