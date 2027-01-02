@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOOKUP_TIMEOUT_MS, MACHINES, MARKER, MAX_PARENT_HOPS, SHARDS, SHARDS_FLOOR_SMALL, SHARDS_WITHOUT_GBRAIN, WORKFLOW, advisoryMatrix, changePassed, decide, findPassedRun, floorVersion, isDoc, isInstallSkip, markerName, matrix, resolveGbrain, scope } from "../../tools/ci/install-plan.mjs";
+import { LOOKUP_TIMEOUT_MS, MACHINES, MARKERS, MAX_PARENT_HOPS, SHARDS, SHARDS_FLOOR_SMALL, SHARDS_WITHOUT_GBRAIN, WORKFLOW, advisoryMatrix, decide, findPassedRun, floorVersion, isDoc, isInstallSkip, kindPassed, markerName, matrix, resolveGbrain, scope } from "../../tools/ci/install-plan.mjs";
 
 setDefaultTimeout(120_000);
 
@@ -162,23 +162,23 @@ describe("pinning GBrain", () => {
 describe("reusing an earlier pass of the same tree on main", () => {
   test("every shard a change runs must have passed; newest does not count", () => {
     const name = (g, k) => "install tests (GBrain " + g + ", shard " + k + "/" + MACHINES[g] + ")";
-    expect(changePassed(jobs())).toBe(true);
-    expect(changePassed(jobs().filter((j) => !j.name.includes("newest")))).toBe(true);
+    expect(kindPassed("change", jobs())).toBe(true);
+    expect(kindPassed("change", jobs().filter((j) => !j.name.includes("newest")))).toBe(true);
     const bad = [{ conclusion: "failure" }, { conclusion: "cancelled" }, { conclusion: "skipped" }, { status: "in_progress", conclusion: null }];
     for (const state of bad) {
-      expect(changePassed(jobs({ [name("newest", 2)]: state }))).toBe(true);
-      for (const g of ["floor-small", "stable", "none"]) for (const k of [1, MACHINES[g]]) expect([g, k, changePassed(jobs({ [name(g, k)]: state }))]).toEqual([g, k, false]);
+      expect(kindPassed("change", jobs({ [name("newest", 2)]: state }))).toBe(true);
+      for (const g of ["floor-small", "stable", "none"]) for (const k of [1, MACHINES[g]]) expect([g, k, kindPassed("change", jobs({ [name(g, k)]: state }))]).toEqual([g, k, false]);
     }
   });
 
   test("a missing group, a missing shard or mixed shard counts never count as a pass", () => {
     for (const g of ["floor-small", "stable", "none"]) {
-      expect(changePassed(jobs().filter((j) => !j.name.includes("GBrain " + g + ",")))).toBe(false);
-      expect(changePassed(jobs().filter((j) => j.name !== "install tests (GBrain " + g + ", shard 2/" + MACHINES[g] + ")"))).toBe(false);
+      expect(kindPassed("change", jobs().filter((j) => !j.name.includes("GBrain " + g + ",")))).toBe(false);
+      expect(kindPassed("change", jobs().filter((j) => j.name !== "install tests (GBrain " + g + ", shard 2/" + MACHINES[g] + ")"))).toBe(false);
     }
-    expect(changePassed([...jobs(), { name: "install tests (GBrain floor-small, shard 1/3)", status: "completed", conclusion: "success" }])).toBe(false);
-    expect(changePassed([{ name: "install tests (GBrain floor-small)", status: "completed", conclusion: "success" }])).toBe(false);
-    expect(changePassed([])).toBe(false);
+    expect(kindPassed("change", [...jobs(), { name: "install tests (GBrain floor-small, shard 1/3)", status: "completed", conclusion: "success" }])).toBe(false);
+    expect(kindPassed("change", [{ name: "install tests (GBrain floor-small)", status: "completed", conclusion: "success" }])).toBe(false);
+    expect(kindPassed("change", [])).toBe(false);
   });
 
   // The rule main used until a change left floor tests out, as it stood then.
@@ -194,9 +194,21 @@ describe("reusing an earlier pass of the same tree on main", () => {
   };
 
   test("a change's run and a complete run are never taken for each other, in either direction", () => {
-    expect([changePassed(jobs()), completeRunPassed(jobs())]).toEqual([true, false]);
-    expect([changePassed(jobs({}, COMPLETE)), completeRunPassed(jobs({}, COMPLETE))]).toEqual([false, true]);
+    expect([kindPassed("change", jobs()), completeRunPassed(jobs())]).toEqual([true, false]);
+    expect([kindPassed("change", jobs({}, COMPLETE)), completeRunPassed(jobs({}, COMPLETE))]).toEqual([false, true]);
     expect(markerName(TREE, FLOOR, STABLE)).not.toStartWith("install-passed-");
+  });
+
+  test("a pass with stable alone is never taken for a change's, and its marker has another name", async () => {
+    const alone = jobs().filter((j) => !j.name.includes("GBrain floor-small,"));
+    expect([kindPassed("stable", alone), kindPassed("change", alone)]).toEqual([true, false]);
+    for (const g of ["stable", "none"]) for (const k of [1, MACHINES[g]]) expect(kindPassed("stable", alone.filter((j) => j.name !== "install tests (GBrain " + g + ", shard " + k + "/" + MACHINES[g] + ")"))).toBe(false);
+    const name = markerName(TREE, FLOOR, STABLE, "stable");
+    expect(name).not.toBe(markerName(TREE, FLOOR, STABLE));
+    for (const [kind, marked, found] of [["stable", name, 7], ["change", name, null], ["change", markerName(TREE, FLOOR, STABLE), null]]) {
+      const { get } = api({ artifacts: [artifact(7, { name: marked })], runs: { 7: run() }, runJobs: { 7: alone }, compare: ahead });
+      expect([kind, marked, (await find(get, { kind })).run]).toEqual([kind, marked, found]);
+    }
   });
 
   const api = ({ artifacts, runs = {}, runJobs = {}, compare = {}, commitPulls = {} }) => {
@@ -225,7 +237,7 @@ describe("reusing an earlier pass of the same tree on main", () => {
   test("a passing pull request run whose head already held main and has this tree is reused", async () => {
     const { get, asked } = api({ artifacts: [artifact(7)], runs: { 7: run() }, runJobs: { 7: jobs() }, compare: ahead });
     expect((await find(get)).run).toBe(7);
-    expect(asked[0]).toBe("/repos/o/r/actions/artifacts?per_page=30&name=" + MARKER + TREE + "-" + FLOOR + "-" + STABLE);
+    expect(asked[0]).toBe("/repos/o/r/actions/artifacts?per_page=30&name=" + MARKERS.change + TREE + "-" + FLOOR + "-" + STABLE);
     expect(asked).toContain("/repos/o/r/compare/" + BEFORE + "..." + HEAD);
     expect(asked.some((p) => p.includes("/commits/"))).toBe(false);
     const same = api({ artifacts: [artifact(7)], runs: { 7: run() }, runJobs: { 7: jobs() }, compare: { [BEFORE + "..." + HEAD]: "identical" } });
@@ -335,7 +347,7 @@ describe("the outputs the workflow reads", () => {
     const reusedNoMaster = decide({ event: "push", found: { run: 42, reason: "run 42 passed" }, gbrain: { ...GBRAIN, newest: null }, floor: "1.2.3" });
     expect(reusedNoMaster.out).toMatchObject({ scope: "skip", run: "false", run_advisory: "false", advisory_matrix: emptyAdv, reused_run: "42" });
 
-    const unchanged = decide({ event: "push", found: { run: 42, unchangedInstall: true, reason: "non-install change" }, gbrain: GBRAIN, floor: "1.2.3" });
+    const unchanged = decide({ event: "push", found: { run: 42, reason: "non-install change" }, gbrain: GBRAIN, floor: "1.2.3" });
     expect(unchanged.out).toMatchObject({ scope: "skip", run: "false", run_advisory: "false", advisory_matrix: emptyAdv, reused_run: "42" });
 
     for (const found of [{ run: null, reason: "none" }, { error: "GitHub API 403" }, null]) {
@@ -511,10 +523,11 @@ describe("the outputs the workflow reads", () => {
     }
   });
 
-  async function runPushCli(s, { markedRef, beforeRef }) {
-    const markedSha = markedRef ? git(s.repo, "rev-parse", markedRef) : null;
-    const markedTree = markedRef ? git(s.repo, "rev-parse", markedRef + "^{tree}") : null;
-    const markedName = markedTree ? markerName(markedTree, s.commit, s.commit) : null;
+  async function runPushCli(s, { markedRef, beforeRef, stableRef, stableJobs = jobs().filter((j) => !j.name.includes("GBrain floor-small,")) }) {
+    const marks = [[99, markedRef, "change", jobs()], [98, stableRef, "stable", stableJobs]].filter(([, ref]) => ref).map(([id, ref, kind, passed]) => {
+      const tree = git(s.repo, "rev-parse", ref + "^{tree}");
+      return { id, sha: git(s.repo, "rev-parse", ref), tree, name: markerName(tree, s.commit, s.commit, kind), passed };
+    });
     const beforeSha = git(s.repo, "rev-parse", beforeRef);
     const eventPath = path.join(s.root, "event.json");
     fs.writeFileSync(eventPath, JSON.stringify({ before: beforeSha }));
@@ -523,16 +536,12 @@ describe("the outputs the workflow reads", () => {
       res.setHeader("content-type", "application/json");
       if (req.url.includes("/actions/artifacts?")) {
         const want = new URL("http://x" + req.url).searchParams.get("name");
-        const artifacts = markedName && want === markedName
-          ? [{ name: markedName, expired: false, created_at: "2026-12-04T00:00:00Z", workflow_run: { id: 99 } }]
-          : [];
+        const artifacts = marks.filter((m) => m.name === want).map((m) => ({ name: m.name, expired: false, created_at: "2026-12-04T00:00:00Z", workflow_run: { id: m.id } }));
         return res.end(JSON.stringify({ artifacts }));
       }
-      if (req.url === "/repos/o/r/actions/runs/99" && markedSha) {
-        return res.end(JSON.stringify({ path: WORKFLOW, event: "push", run_attempt: 1, repository: { id: 1 }, head_repository: { id: 1 }, head_sha: markedSha, head_commit: { tree_id: markedTree } }));
-      }
-      if (req.url.startsWith("/repos/o/r/actions/runs/99/attempts/1/jobs")) {
-        return res.end(JSON.stringify({ jobs: jobs() }));
+      const mark = marks.find((m) => req.url.startsWith("/repos/o/r/actions/runs/" + m.id));
+      if (mark) {
+        return res.end(JSON.stringify(req.url.includes("/attempts/1/jobs") ? { jobs: mark.passed } : { path: WORKFLOW, event: "push", run_attempt: 1, repository: { id: 1 }, head_repository: { id: 1 }, head_sha: mark.sha, head_commit: { tree_id: mark.tree } }));
       }
       res.statusCode = 404;
       res.end("{}");
@@ -632,6 +641,36 @@ describe("the outputs the workflow reads", () => {
       expect(noMarker).toMatchObject({ scope: "change", run: "true", run_advisory: "false" });
       expect(JSON.parse(noMarker.matrix).include.length).toBe(CHANGE);
       expect(noMarker.reused_run).toBeUndefined();
+    } finally {
+      fs.rmSync(s.root, { recursive: true, force: true });
+    }
+  });
+
+  test("main tests a skill change again only where no earlier run did: stable from that tree, the floor from before it", async () => {
+    const s = scratch({ "skills/a/SKILL.md": "1\n" }, [["skills/a/SKILL.md", "skills/b/SKILL.md"]]);
+    const push = async (marks) => {
+      const out = await runPushCli(s, { beforeRef: "HEAD^1", ...marks });
+      return [out.scope, out.run, out.reused_run, [...new Set(JSON.parse(out.matrix).include.map((m) => m.gbrain))].join(" ")];
+    };
+    const NOTHING = ["skip", "false", "98", ""], STABLE_ONLY = ["stable", "true", undefined, "stable none"], BOTH = ["change", "true", undefined, "floor-small stable none"];
+    try {
+      expect(await push({ markedRef: "HEAD^1", stableRef: "HEAD" })).toEqual(NOTHING);
+      expect(await push({ markedRef: "HEAD^1" })).toEqual(STABLE_ONLY);
+      expect(await push({ markedRef: "HEAD^1", stableRef: "HEAD", stableJobs: jobs({ ["install tests (GBrain stable, shard 1/" + SHARDS + ")"]: { conclusion: "failure" } }) })).toEqual(STABLE_ONLY);
+      expect(await push({ stableRef: "HEAD" })).toEqual(BOTH);
+      expect(await push({ markedRef: "HEAD^1", stableRef: "HEAD", beforeRef: "HEAD" })).toEqual(BOTH);
+
+      addCommit(s.repo, "README.md", "docs\n", "docs");
+      expect(await push({ markedRef: "HEAD~2", stableRef: "HEAD^1" })).toEqual(NOTHING);
+      expect(await push({ stableRef: "HEAD^1" })).toEqual(BOTH);
+      addCommit(s.repo, "skills/c/SKILL.md", "2\n", "another skill");
+      expect(await push({ markedRef: "HEAD~3", stableRef: "HEAD" })).toEqual(NOTHING);
+      expect(await push({ markedRef: "HEAD~3", stableRef: "HEAD~2" })).toEqual(STABLE_ONLY);
+      addCommit(s.repo, "lib/a.mjs", "3\n", "installer");
+      expect(await push({ markedRef: "HEAD~4", stableRef: "HEAD" })).toEqual(BOTH);
+      addCommit(s.repo, "skills/d/SKILL.md", "4\n", "skill after the installer");
+      expect(await push({ markedRef: "HEAD~5", stableRef: "HEAD" })).toEqual(BOTH);
+      expect(await push({ markedRef: "HEAD^1", stableRef: "HEAD" })).toEqual(NOTHING);
     } finally {
       fs.rmSync(s.root, { recursive: true, force: true });
     }
@@ -894,9 +933,9 @@ describe("the outputs the workflow reads", () => {
     expect(String(decide.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');
     expect(String(marker.if ?? "")).toContain(guard);
     expect(String(marker.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
-    expect(String(marker.if ?? "")).toContain("needs.plan.outputs.scope == 'change'");
+    expect(String(marker.if ?? "")).toContain("(needs.plan.outputs.scope == 'change' || needs.plan.outputs.scope == 'stable')");
     expect(String(upload.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
-    expect(String(upload.if ?? "")).toContain("needs.plan.outputs.scope == 'change'");
+    expect(String(upload.if ?? "")).toContain("(needs.plan.outputs.scope == 'change' || needs.plan.outputs.scope == 'stable')");
   });
 
   test("negative controls: install.yml result aggregator passes only a decision the plan can make, and fails closed on any other or when a shard failed", () => {

@@ -8,6 +8,7 @@ About 50 jobs start at once. A machine is ready after 15 seconds, has its progra
 
 - **The install tests are divided by time.** [`tools/ci/install-plan.mjs`](install-plan.mjs) gives each of 26 machines tests that take about the same time, longest first. Each machine makes the same choice by itself, from the same files. A test that isn't in the table of times still runs; it counts as an average one.
 - **With the oldest GBrain we support, a change skips the slow tests that only repeat others.** See below. Every test runs with GBrain's stable version.
+- **After landing, `main` runs only what no earlier run has passed.** What the pull request tested counts when `main` has exactly its files. After a skill change, the pull request's run with stable GBrain counts as that and no more; the oldest GBrain counts from the last commit before it that passed, as long as no installer file has changed since.
 - **The required `install tests` check starts at the same time and watches the others.** It is green when each has passed its tests.
 - **The code comes in one download.** A checkout that leaves out `bench/results/` has `filter: blob:limit=1g`. Without it, GitHub sends the files in a second answer, which at times took half a minute.
 - **The machines are Ubicloud's premium ones.** Its standard machines and GitHub's were at times all busy, and then a job waited one to two minutes for its start. Code from outside forks never runs on them.

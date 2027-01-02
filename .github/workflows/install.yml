@@ -382,7 +382,7 @@ jobs:
       # shards test, as soon as each of them has looked up its GBrain.
       - name: Wait until every shard has its GBrain
         id: started
-        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'change'
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true' && (needs.plan.outputs.scope == 'change' || needs.plan.outputs.scope == 'stable')
         env:
           GH_TOKEN: ${{ github.token }}
           MATRIX: ${{ needs.plan.outputs.matrix }}
@@ -395,7 +395,7 @@ jobs:
           do sleep "${POLL_SECONDS:-2}"; done
 
       - name: Record the tree these shards test
-        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'change'
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true' && (needs.plan.outputs.scope == 'change' || needs.plan.outputs.scope == 'stable')
         id: marker
         env:
           TREE: ${{ needs.plan.outputs.tree }}
@@ -412,7 +412,7 @@ jobs:
           echo "recorded=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload the marker that lets main reuse this pass
-        if: steps.marker.outputs.recorded == 'true' && needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'change'
+        if: steps.marker.outputs.recorded == 'true' && needs.plan.outputs.run == 'true' && (needs.plan.outputs.scope == 'change' || needs.plan.outputs.scope == 'stable')
         background: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
