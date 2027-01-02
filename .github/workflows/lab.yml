@@ -5,33 +5,160 @@ on:
 permissions:
   contents: read
 
+env:
+  CLAUDE_CODE_VERSION: 2.1.332
+  CODEX_VERSION: 0.172.0
+  BUN_VERSION: 1.4.4
+  # The version the machines already have, so nothing is downloaded.
+  NODE_VERSION: 24.24.0
+
 jobs:
   lab:
-    name: cut ${{ matrix.mode }} ${{ matrix.n }}
-    runs-on: ubicloud-premium-2-ubuntu-2604
+    name: shard ${{ matrix.shard }} once ${{ matrix.once }} ${{ matrix.tmp }}
+    runs-on: ubicloud-premium-8-ubuntu-2604
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        mode: [8, 4, 3]
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        include:
+          - { gbrain: stable, shard: 8, shards: 14, once: 8, tmp: disk }
+          - { gbrain: stable, shard: 8, shards: 14, once: 6, tmp: disk }
+          - { gbrain: stable, shard: 8, shards: 14, once: 10, tmp: disk }
+          - { gbrain: stable, shard: 8, shards: 14, once: 8, tmp: mem }
+          - { gbrain: stable, shard: 5, shards: 14, once: 8, tmp: disk }
+          - { gbrain: stable, shard: 5, shards: 14, once: 6, tmp: disk }
+          - { gbrain: stable, shard: 5, shards: 14, once: 10, tmp: disk }
+          - { gbrain: stable, shard: 5, shards: 14, once: 8, tmp: mem }
+          - { gbrain: stable, shard: 11, shards: 14, once: 8, tmp: disk }
+          - { gbrain: stable, shard: 11, shards: 14, once: 6, tmp: disk }
+          - { gbrain: stable, shard: 11, shards: 14, once: 10, tmp: disk }
+          - { gbrain: stable, shard: 11, shards: 14, once: 8, tmp: mem }
     steps:
-      - name: Give up on a dead connection sooner
-        run: sudo sysctl -w net.ipv4.tcp_retries2=${{ matrix.mode == 8 && 15 || matrix.mode }}
-      - name: Print as the tests do
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
+
+      # What a shard needs is fetched at the same time. Steps that run in the
+      # background give their outputs and programs only after wait-all.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        background: true
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        background: true
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Restore Claude Code and Codex
+        id: clis-cache
+        background: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gskills-agent-clis
+          key: agent-clis-${{ runner.os }}-${{ runner.arch }}-node-v${{ env.NODE_VERSION }}-claude-code-${{ env.CLAUDE_CODE_VERSION }}-codex-${{ env.CODEX_VERSION }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request's merge commit and its base, to list the changed files.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          # 700 MB of archived benchmark results, which no install test reads and
+          # four of them would copy into a repository of their own.
+          sparse-checkout: |
+            /*
+            !/bench/results/
+          sparse-checkout-cone-mode: false
+
+      - name: Choose whether this shard runs, and with which GBrain commit
+        id: shard
+        env:
+          PLANNED: |
+            run=true
+            ref=${{ matrix.ref }}
+            commit=${{ matrix.commit }}
+            floor=${{ matrix.floor }}
         run: |
-          for i in $(seq 12); do echo "::group::part $i"; seq -f "(pass) a test with a long name that says what it checks %g [12.34ms]" 100; echo "::endgroup::"; sleep 1; done
-      - name: Cut the connections that carry the logs
-        run: |
-          cat > /tmp/cut.sh <<'W'
-          for i in $(seq 400); do
-            sudo ss -tnpH state established | grep Runner.Worker | grep -v '140\.82\.\|:20\.85\.\|:20\.96\.' | while read -r _ _ me peer _; do
-              port=${me##*:}; grep -qx "$port" /tmp/was && continue; echo "$port" >> /tmp/was
-              [ "$(wc -l < /tmp/was)" -le 1 ] && sudo iptables -I OUTPUT -p tcp --sport "$port" -j DROP && echo "$(date -u +%T) cut $me $peer"
+          if true; then
+            for attempt in 1 2 3; do
+              GITHUB_EVENT_NAME=workflow_dispatch node tools/ci/install-plan.mjs --for "${{ matrix.gbrain }}" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
             done
-            sleep 0.1
-          done
-          W
-          touch /tmp/was; RUNNER_TRACKING_ID= setsid nohup bash /tmp/cut.sh > /tmp/cut.log 2>&1 < /dev/null &
-          sleep 2; cat /tmp/cut.log
-          for i in $(seq 5); do seq -f "(pass) a test with a long name that says what it checks %g [12.34ms]" 100; sleep 0.5; done
+          else
+            echo "$PLANNED" >> "$GITHUB_OUTPUT"
+          fi
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      # The key names the commit GBrain's tag names now. If a tag moves during a pull request's run, result leaves no marker, so main tests again.
+      # The week in it makes a fresh install, with GBrain's dependencies as a new user would get them, at least once a week.
+      - name: Restore GBrain
+        id: gbrain-cache
+        if: steps.shard.outputs.run == 'true' && matrix.gbrain != 'none'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: gbrain-${{ runner.os }}-${{ runner.arch }}-bun-${{ env.BUN_VERSION }}-${{ steps.shard.outputs.commit }}-${{ steps.shard.outputs.week }}
+
+      - name: Wait for Bun, Node, Claude Code and Codex
+        wait-all:
+
+      - name: Install Claude Code and Codex (no sign-in; the tests use a local stand-in for the model API)
+        if: steps.shard.outputs.run == 'true'
+        run: |
+          AGENT_CLIS="$HOME/.cache/gskills-agent-clis"
+          if [ "${{ steps.clis-cache.outputs.cache-hit }}" != true ]; then
+            for attempt in 1 2 3; do
+              npm install -g --prefix "$AGENT_CLIS" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" "@openai/codex@$CODEX_VERSION" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+          fi
+          export PATH="$AGENT_CLIS/bin:$PATH"
+          echo "$AGENT_CLIS/bin" >> "$GITHUB_PATH"
+          claude --version | grep -F "$CLAUDE_CODE_VERSION"
+          codex --version | grep -F "$CODEX_VERSION"
+
+
+      - name: Install GBrain
+        if: steps.shard.outputs.run == 'true' && matrix.gbrain != 'none'
+        run: |
+          echo "GBrain ${{ matrix.gbrain }}: ${{ steps.shard.outputs.ref }} at ${{ steps.shard.outputs.commit }} (floor ${{ steps.shard.outputs.floor }})"
+          if [ "${{ steps.gbrain-cache.outputs.cache-hit }}" != true ]; then
+            for attempt in 1 2 3; do
+              bun install -g "github:garrytan/gbrain#${{ steps.shard.outputs.commit }}" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+          fi
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          "$HOME/.bun/bin/gbrain" --version
+          if [ "${{ matrix.gbrain }}" = floor ]; then
+            "$HOME/.bun/bin/gbrain" --version | awk -v want="${{ steps.shard.outputs.floor }}" '{ for (i = 1; i <= NF; i++) if ($i == want) found = 1 } END { exit !found }' || { echo "::error::GBrain does not report the floor version ${{ steps.shard.outputs.floor }}"; exit 1; }
+          fi
+
+
+      - name: Run this shard's install tests, each part in a process of its own, in temp HOME folders
+        if: steps.shard.outputs.run == 'true'
+        shell: bash
+        run: |
+          if [ "${{ matrix.tmp }}" = mem ]; then sudo mkdir -p /mnt/mem; sudo mount -t tmpfs -o size=14g,mode=1777 tmpfs /mnt/mem; export TMPDIR=/mnt/mem; fi
+          head -1 /proc/stat > /tmp/stat0; grep ctxt /proc/stat; cat /proc/pressure/io /proc/pressure/cpu; free -m | head -2
+          trap 'paste /tmp/stat0 <(head -1 /proc/stat) | awk "{b=(\$13-\$2)+(\$14-\$3)+(\$15-\$4)+(\$18-\$7)+(\$19-\$8);i=\$16-\$5;w=\$17-\$6;s=\$20-\$9;printf \"LAB busy %.0f idle %.0f iowait %.0f steal %.0f sys %.0f\\n\",b/100,i/100,w/100,s/100,(\$15-\$4)/100}"; cat /proc/pressure/io /proc/pressure/cpu; df -h /mnt/mem 2>/dev/null; free -m | head -2' EXIT
+          if [ "${{ matrix.gbrain }}" = none ]; then
+            if command -v gbrain; then echo "::error::These tests must run without GBrain"; exit 1; fi
+            echo "These files run once, without GBrain. One that needs it must leave WITHOUT_GBRAIN in tools/ci/install-files.mjs."
+          elif [ "${{ matrix.shard }}" = 1 ]; then
+            echo "Creating a keyless brain in a temp folder alongside the tests"
+            GBRAIN_HOME="$RUNNER_TEMP/gbrain-home" gbrain init --pglite --no-embedding > "$RUNNER_TEMP/gbrain-init.log" 2>&1 &
+            brain=$!
+          fi
+          node tools/ci/install-files.mjs "${{ matrix.gbrain }}" > "$RUNNER_TEMP/files"
+          mapfile -t files < "$RUNNER_TEMP/files"
+          node tools/ci/run-tests.mjs --shard "${{ matrix.shard }}/${{ matrix.shards }}" --at-once ${{ matrix.once }} "${files[@]}"
+          if [ -n "${brain:-}" ]; then
+            wait "$brain" || { cat "$RUNNER_TEMP/gbrain-init.log"; echo "::error::gbrain init did not create a brain"; exit 1; }
+          fi
+
