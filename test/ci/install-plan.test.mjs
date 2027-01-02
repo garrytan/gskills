@@ -723,17 +723,16 @@ describe("the outputs the workflow reads", () => {
 
   // Every job is on exactly one of these lists. Ubicloud's machines are paid for
   // by the minute, so only jobs that pull requests need go there, on the small
-  // machine unless LARGE names a bigger one. GitHub keeps install.yml's plan,
-  // the release workflow, the jobs a pull request never runs, install.yml's
-  // result, which starts even for a fork, and the Windows job.
+  // machine unless LARGE names a bigger one. They use Ubicloud's premium machines,
+  // which start at once when its standard machines and GitHub's are all busy.
+  // GitHub keeps the release workflow, the jobs a pull request never runs and the
+  // Windows job. install.yml's result starts even for a fork, and then on GitHub.
   const GITHUB_JOBS = [
     "check.yml:release-floor", "harness-proof-drift.yml:offline-drift", "hermes-wire-proof.yml:hermes-main-drift",
-    "install.yml:plan", "install.yml:install-advisory", "install.yml:result",
-    "custody-docker.yml:test",
+    "install.yml:install-advisory",
     "release-train.yml:plan-and-verify", "release-train.yml:publish-release",
     "research-freshness.yml:freshness-audit",
-    "telemetry.yml:test",
-    "windows.yml:start", "windows.yml:result",
+    "windows.yml:start",
   ];
   const UBICLOUD_JOBS = [
     "brain-backup-drill.yml:real-restic-drill",
@@ -741,31 +740,34 @@ describe("the outputs the workflow reads", () => {
     "check.yml:checks",
     "core.yml:core",
     "coverage.yml:coverage", "coverage.yml:archive", "coverage.yml:scores",
-    "custody-docker.yml:dry-run",
+    "custody-docker.yml:dry-run", "custody-docker.yml:test",
     "custody.yml:test",
     "gate.yml:test",
     "hermes-wire-proof.yml:hermes-wire-proof",
-    "install.yml:install", "install.yml:install-pull-request",
+    "install.yml:plan", "install.yml:install", "install.yml:install-pull-request", "install.yml:result",
     "lib.yml:test",
     "research-freshness.yml:test",
     "resolver-evals.yml:harness", "resolver-evals.yml:baseline-and-scale", "resolver-evals.yml:critical-violation-gate",
     "runner.yml:test",
     "skills.yml:test",
+    "telemetry.yml:test",
+    "windows.yml:result",
   ];
-  const UBICLOUD = "ubicloud-standard-2-ubuntu-2604";
+  const UBICLOUD = "ubicloud-premium-2-ubuntu-2604";
   const LARGE = {
-    "brain-backup-drill.yml:real-restic-drill": "ubicloud-standard-4-ubuntu-2604",
-    "check.yml:checks": "ubicloud-standard-4-ubuntu-2604",
-    "core.yml:core": "ubicloud-standard-4-ubuntu-2604",
-    "coverage.yml:coverage": "ubicloud-standard-4-ubuntu-2604",
-    "custody-docker.yml:dry-run": "ubicloud-standard-16-ubuntu-2604",
-    "custody.yml:test": "ubicloud-standard-8-ubuntu-2604",
-    "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-standard-4-ubuntu-2604",
+    "brain-backup-drill.yml:real-restic-drill": "ubicloud-premium-4-ubuntu-2604",
+    "check.yml:checks": "ubicloud-premium-4-ubuntu-2604",
+    "core.yml:core": "ubicloud-premium-4-ubuntu-2604",
+    "coverage.yml:coverage": "ubicloud-premium-4-ubuntu-2604",
+    "custody-docker.yml:dry-run": "ubicloud-premium-16-ubuntu-2604",
+    "custody.yml:test": "ubicloud-premium-8-ubuntu-2604",
+    "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-premium-4-ubuntu-2604",
     "install.yml:install": "ubicloud-premium-8-ubuntu-2604",
+    "install.yml:result": "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || '" + UBICLOUD + "' }}",
     "install.yml:install-pull-request": "ubicloud-premium-8-ubuntu-2604",
-    "lib.yml:test": "ubicloud-standard-8-ubuntu-2604",
-    "runner.yml:test": "ubicloud-standard-8-ubuntu-2604",
-    "skills.yml:test": "ubicloud-standard-16-ubuntu-2604",
+    "lib.yml:test": "ubicloud-premium-8-ubuntu-2604",
+    "runner.yml:test": "ubicloud-premium-8-ubuntu-2604",
+    "skills.yml:test": "ubicloud-premium-16-ubuntu-2604",
   };
 
   test("the Windows parts are all there, so every test folder is tested", () => {
@@ -794,7 +796,7 @@ describe("the outputs the workflow reads", () => {
         expect(job["runs-on"], key + " runs-on").toBe(paid ? LARGE[key] ?? UBICLOUD : key === "windows.yml:start" ? "windows-latest" : "ubuntu-latest");
         if (paid) {
           expect(hasPr, key + " runs on pull requests").toBe(true);
-          expect([guard, PULL_REQUEST, "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")"], key + " fork guard").toContain(job.if);
+          if (key !== "install.yml:result") expect([guard, PULL_REQUEST, "${{ !cancelled() && (" + guard + ") }}", "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")"], key + " fork guard").toContain(job.if);
           expect(job["timeout-minutes"], key + " time limit").toBeGreaterThan(0);
         }
         const hasCheckout = (job.steps ?? []).some((s) => String(s.uses ?? "").startsWith("actions/checkout@"));
@@ -841,7 +843,8 @@ describe("the outputs the workflow reads", () => {
     const chosen = now.steps.findIndex((s) => s.id === "shard");
     expect(now.steps.slice(chosen + 1).every((s) => "wait-all" in s || s.if.startsWith("steps.shard.outputs.run == 'true'"))).toBe(true);
     expect(doc.jobs.install["runs-on"]).toBe(LARGE["install.yml:install"]);
-    expect(doc.jobs.result["runs-on"]).toBe("ubuntu-latest");
+    expect(doc.jobs.result["runs-on"]).toBe(LARGE["install.yml:result"]);
+    expect(doc.jobs.result.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@"))).toBe(false);
     expect(doc.jobs.install["continue-on-error"]).toBeUndefined();
     expect(doc.jobs.install["timeout-minutes"]).toBe(30);
     expect(doc.jobs.install.strategy["fail-fast"]).toBe(false);
