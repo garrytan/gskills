@@ -81,8 +81,13 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Wait for Bun, age and Docker
         wait-all:
-      - name: Fetch the pinned skill-eval runner
-        run: ./runner/bin/gskills-eval fetch
+      - name: Fetch the pinned skill-eval runner, and build its image meanwhile
+        # The image needs one file of the runner and nothing else. The next step
+        # builds it again from the checked runner, out of Docker's build cache.
+        run: |
+          bun tools/ci/side-by-side.mjs \
+            './runner/bin/gskills-eval fetch' \
+            'curl -fsSL "https://raw.githubusercontent.com/garrytan/gstack-evals/$(jq -r .commit runner/pin.json)/docker/trial.Dockerfile" | docker build --output type=cacheonly - || echo "The next step builds it."'
       - name: Build the runner's trial image and the host image
         # The doctor also checks tools this job doesn't need, such as the agent
         # CLIs; the test's own preflight refuses if either image is missing.
