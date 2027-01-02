@@ -36,9 +36,9 @@ jobs:
         with:
           bun-version: ${{ matrix.bun }}
       # The standalone catalog is tested in this checkout, which never gets the
-      # dependencies. The package tests and the packaging each build the package, so
+      # dependencies. The package's tests and the packaging each build the package, so
       # each has a copy of the tree of its own.
-      - name: The standalone skill catalog without GBrain or installed dependencies, the package's tests in Node and Bun, and the package itself
+      - name: The standalone skill catalog without GBrain or installed dependencies, the build, and the package itself
         env:
           READERS: ${{ matrix.node == 24 }}
         run: |
@@ -66,4 +66,9 @@ jobs:
           node tools/ci/side-by-side.mjs \
             'node tools/ci/run-tests.mjs test/standalone -- --no-env-file --config=/dev/null' \
             'cd "$RUNNER_TEMP/package" && npm ci --ignore-scripts && node packages/core/scripts/package-smoke.mjs' \
-            'cd "$RUNNER_TEMP/core" && npm ci --ignore-scripts && node packages/core/scripts/build.mjs --check && node tools/ci/side-by-side.mjs "npm test -w packages/core" "node tools/ci/run-tests.mjs packages/core/test -- --no-env-file --config=/dev/null" both_readers'
+            'cd "$RUNNER_TEMP/core" && npm ci --ignore-scripts && node packages/core/scripts/build.mjs --check && both_readers'
+      # These tests also measure how long an answer takes, so nothing runs beside them.
+      - run: npm test -w packages/core
+        working-directory: ${{ runner.temp }}/core
+      - run: node tools/ci/run-tests.mjs packages/core/test -- --no-env-file --config=/dev/null
+        working-directory: ${{ runner.temp }}/core
