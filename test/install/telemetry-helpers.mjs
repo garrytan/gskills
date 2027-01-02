@@ -25,6 +25,10 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 
 export const DAY = 24 * 3600_000;
 
+// A test that compares a whole day's counts starts on one UTC day and ends on
+// it: in the last half minute of a day it waits for the next one.
+export const withinOneDay = () => { const left = DAY - (Date.now() % DAY); return left < 30_000 ? Bun.sleep(left + 10) : undefined; };
+
 // A stand-in for the server that keeps every request as it came.
 export function standIn({ status = 200 } = {}) {
   const got = [];

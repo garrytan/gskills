@@ -1822,7 +1822,7 @@
    "page-layout swiss-editorial preset and structural PDF checks > Blocker regressions: non-preset xmlns-less SVG and Mermaid style/foreignObject, data-plf isolation, .se-accent inheritance, and memo/inline guards": 25.8,
    "page-layout swiss-editorial preset and structural PDF checks > Exported SVG CSS compatibility, strip diagnostics, and hidden .se-decision child guard": 30.5,
    "page-layout swiss-editorial preset and structural PDF checks > Narrow fix regressions: visibility override, mixed inline+block textEls, phone pruning safety, and CSS escape/image-set/srcset sanitization": 31.8,
-   "page-layout swiss-editorial preset and structural PDF checks > Pass 1 hardening regressions: chart narrow/short refusals, SVG XSS bypasses, .se-table baseline lock, memo/shrink guards, and all --init starters": 93.2,
+   "page-layout swiss-editorial preset and structural PDF checks > Pass 1 hardening regressions: chart narrow/short refusals, SVG XSS bypasses, .se-table baseline lock, memo/shrink guards, and all --init starters": 40.0,
    "page-layout swiss-editorial preset and structural PDF checks > Poppler PATH-stubbed phone rasterization: leading-zero normalization, writeOwned precheck, failure exit, and missing binary warning": 5.9,
    "page-layout swiss-editorial preset and structural PDF checks > anti-shrink bypass suite, mode/phone/trim guards, SVG sanitization, out-of-root file error, and non-spoofable PDF keywords": 5.8,
    "page-layout swiss-editorial preset and structural PDF checks > four synthetic Swiss editorial documents: memo (12/16), schedule (12/16), 2-page illustrated report (13/18), and overflow failure": 48.7

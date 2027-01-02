@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -505,6 +505,20 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
       timeout,
       env: { ...process.env, ...(chrome ? { GSKILLS_BROWSER: chrome } : {}), ...env },
     });
+
+  const nodeBeside = (script, args, env = {}, timeout = 90000) =>
+    new Promise((resolve) => {
+      execFile(process.execPath, [join(scripts, script), ...args], {
+        encoding: "utf8",
+        timeout,
+        maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, ...(chrome ? { GSKILLS_BROWSER: chrome } : {}), ...env },
+      }, (e, stdout, stderr) => resolve({ status: e ? (typeof e.code === "number" ? e.code : null) : 0, stdout, stderr }));
+    });
+  const allOf = async (checks) => {
+    const failed = (await Promise.allSettled(checks.map((check) => check()))).find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
+  };
 
   function buildMinimalPdf(objects, rootNum, extraTrailer = "") {
     const chunks = ["%PDF-1.4\n"];
@@ -1133,7 +1147,7 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 180000);
 
-  test("Pass 1 hardening regressions: chart narrow/short refusals, SVG XSS bypasses, .se-table baseline lock, memo/shrink guards, and all --init starters", () => {
+  test("Pass 1 hardening regressions: chart narrow/short refusals, SVG XSS bypasses, .se-table baseline lock, memo/shrink guards, and all --init starters", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pl-p1-hardening-"));
     try {
       // 1. chart.mjs rejects narrow widths and short heights on bar, column, line, and scatter with exit 2 and empty stdout.
@@ -1156,97 +1170,103 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
 
       if (!chrome) return;
 
-      // 2. Hardened inlineIncludes blocks mXSS (xmp, noscript, style breakout, non-SVG XHTML outside foreignObject, iframe/srcdoc, leading-space javascript:, arbitrary XLink prefix, animate) while preserving xmlns-less SVGs and benign style/foreignObject labels.
-      const xssXmlSvg = [
-        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink" viewBox="0 0 200 60">',
-        '  <style>.keep-lbl{fill:#181917}</style>',
-        '  <style>.drop-me{fill:#fff}&lt;/style&gt;&lt;script&gt;window.__csspwn=1&lt;/script&gt;</style>',
-        '  <animate attributeName="x" from="0" to="10"/>',
-        '  <xmp xmlns="http://www.w3.org/1999/xhtml">&lt;/xmp&gt;&lt;script&gt;window.__mxss=1&lt;/script&gt;</xmp>',
-        '  <p xmlns="http://www.w3.org/1999/xhtml"><img src="x" onerror="window.__xhtml=1"/></p>',
-        '  <foreignObject width="120" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><span class="keep-lbl">Mermaid Label</span><iframe srcdoc="&lt;script&gt;window.__pwn=1&lt;/script&gt;"></iframe></div></foreignObject>',
-        '  <a x:href=" javascript:alert(1)" href="\tdata: text/html,&lt;script&gt;1&lt;/script&gt;"><text x="4" y="24" font-family="Inter Text" font-size="9">Safe XML text</text></a>',
-        '</svg>',
-      ].join("\n");
-      const xssFallbackSvg = [
-        '<svg viewBox="0 0 200 60">',
-        '  <a x:href=" javascript:alert(2)" href="\tdata: text/html,<script>2</script>" onclick="window.__clk=1"><text x="4" y="24" font-family="Inter Text" font-size="9">Safe no-xmlns text</text></a>',
-        '</svg>',
-      ].join("\n");
-      const xssNoscriptHtml = '<noscript><img alt="</noscript><img src=x onerror=window.__ns2=1>"></noscript>';
-      writeFileSync(join(dir, "xss-xml.svg"), xssXmlSvg);
-      writeFileSync(join(dir, "xss-fallback.svg"), xssFallbackSvg);
-      writeFileSync(join(dir, "xss-noscript.html"), xssNoscriptHtml);
-      writeFileSync(join(dir, "xss-hard.html"),
-        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
-        '<section class="page se-page" style="padding:36pt"><div data-include="xss-xml.svg"></div><div data-include="xss-fallback.svg"></div><div data-include="xss-noscript.html"></div></section></body></html>'
-      );
-      const rXss = node("render.mjs", [join(dir, "xss-hard.html"), "--out", join(dir, "o-xss"), "--no-phone", "--no-sandbox"]);
-      expect(rXss.status).toBe(0);
-      const stHtml = readFileSync(join(dir, "xss-hard.standalone.html"), "utf8");
-      expect(stHtml).not.toMatch(/<iframe|<animate|<xmp|<noscript|<script|onerror=|onmouseover=|srcdoc=|javascript:|data:\s*text\/html|__csspwn|\.drop-me/i);
-      expect(stHtml).toContain(".keep-lbl{fill:#181917}");
-      expect(stHtml).toContain("Mermaid Label");
-      expect(stHtml).toContain("Safe XML text");
-      expect(stHtml).toContain("Safe no-xmlns text");
-
-      // 3. .se-table in n6 (oversized row span) on 13/18 and .se-list .se-accent pass render --strict with 0 grid-baseline or preset-shrink issues.
-      const tblDir = join(dir, "tbl-13");
-      mkdirSync(tblDir);
-      expect(node("grid.mjs", ["--preset", "swiss-editorial", "--body", "13/18", "--out", tblDir, "--no-sandbox"]).status).toBe(0);
-      writeFileSync(join(tblDir, "tbl.html"),
-        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"><link rel="stylesheet" href="grid.css"></head><body>' +
-        '<section class="page se-page se-body-13" data-grid="grid.json"><div class="ta">' +
-        '<p class="se-kicker se-top-snap c1 w6 l1 n1">Table check</p>' +
-        '<table class="se-table c1 w6 l3 n6"><thead><tr><th>Item</th><th class="se-num">Count</th></tr></thead><tbody><tr><td>Alpha</td><td class="se-num">12</td></tr><tr><td>Beta</td><td class="se-num">24</td></tr></tbody></table>' +
-        '<ul class="se-list c1 w6 l10 n4"><li><strong class="se-accent">Key point:</strong> Accent inside list inherits body size cleanly.</li></ul>' +
-        '</div></section></body></html>'
-      );
-      const rTbl = node("render.mjs", [join(tblDir, "tbl.html"), "--strict", "--no-phone", "--out", join(tblDir, "out"), "--no-sandbox"]);
-      expect(rTbl.status).toBe(0);
-
-      // 4. Guards block --pl-body-size: 10pt, 9pt <div> inside .se-body, cover-before-memo Page 2, short <10w .se-decision, and lower-half .se-decision.
-      writeFileSync(join(dir, "guard-shrink.html"),
-        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"><style>.se-page{--pl-body-size:10pt}</style></head><body>' +
-        '<section class="page se-page" style="padding:36pt"><p style="font-size:10pt;line-height:16pt">Shrunk via css var override.</p>' +
-        '<div class="se-body"><div style="font-size:9.5pt;line-height:16pt">Shrunk div inside se-body.</div></div></section></body></html>'
-      );
-      const rGS = node("render.mjs", [join(dir, "guard-shrink.html"), "--out", join(dir, "o-gs"), "--no-phone", "--no-sandbox"]);
-      expect(rGS.status).toBe(1);
-      const gsRep = JSON.parse(readFileSync(join(dir, "o-gs", "guard-shrink-report.json"), "utf8"));
-      expect(gsRep.issues.filter(i => i.check === "preset-shrink").length).toBeGreaterThanOrEqual(2);
-
-      // Cover before memo Page 2
-      writeFileSync(join(dir, "memo-cover.html"),
-        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
-        '<section class="page se-page" style="padding:36pt"><h1 class="se-display">Cover Page</h1></section>' +
-        '<section class="page se-page se-mode-memo" style="padding:36pt"><div class="se-decision se-body"><p>Decision: Move maintenance window to Sunday morning across every service cluster starting next week.</p></div></section></body></html>'
-      );
-      const rMC = node("render.mjs", [join(dir, "memo-cover.html"), "--out", join(dir, "o-mc"), "--no-phone", "--no-sandbox"]);
-      expect(rMC.status).toBe(1);
-      expect(JSON.parse(readFileSync(join(dir, "o-mc", "memo-cover-report.json"), "utf8")).issues.some(i => i.check === "preset-mode-memo")).toBe(true);
-
-      // Short (<10 words) and lower-half .se-decision
-      writeFileSync(join(dir, "memo-short-low.html"),
-        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
-        '<section class="page se-page se-mode-memo"><div class="ta" style="position:relative;height:560pt;padding:36pt">' +
-        '<div class="se-decision se-body" style="position:absolute;top:380pt;left:36pt;width:300pt"><p>Too short decision.</p></div>' +
-        '</div></section></body></html>'
-      );
-      const rMSL = node("render.mjs", [join(dir, "memo-short-low.html"), "--out", join(dir, "o-msl"), "--no-phone", "--no-sandbox"]);
-      expect(rMSL.status).toBe(1);
-      const mslIssues = JSON.parse(readFileSync(join(dir, "o-msl", "memo-short-low-report.json"), "utf8")).issues.filter(i => i.check === "preset-mode-memo");
-      expect(mslIssues.length).toBe(2);
-
-      // 5. Exercise --init feature, schedule, and evidence (evidence at 13/18) through render --strict and copycheck.
-      for (const [mode, bodyArgs] of [["feature", []], ["schedule", []], ["evidence", ["--body", "13/18"]]]) {
-        const md = join(dir, `init-${mode}`);
-        mkdirSync(md);
-        expect(node("grid.mjs", ["--preset", "swiss-editorial", ...bodyArgs, "--init", mode, "--out", md, "--no-sandbox"]).status).toBe(0);
-        expect(node("render.mjs", [join(md, "page.html"), "--strict", "--no-phone", "--out", join(md, "out"), "--no-sandbox"]).status).toBe(0);
-        expect(node("copycheck.mjs", [join(md, "page.html"), join(md, "copy.txt"), "--no-sandbox"]).status).toBe(0);
-      }
-
+      await allOf([
+        // 2. Hardened inlineIncludes blocks mXSS (xmp, noscript, style breakout, non-SVG XHTML outside foreignObject, iframe/srcdoc, leading-space javascript:, arbitrary XLink prefix, animate) while preserving xmlns-less SVGs and benign style/foreignObject labels.
+        async () => {
+        const xssXmlSvg = [
+          '<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink" viewBox="0 0 200 60">',
+          '  <style>.keep-lbl{fill:#181917}</style>',
+          '  <style>.drop-me{fill:#fff}&lt;/style&gt;&lt;script&gt;window.__csspwn=1&lt;/script&gt;</style>',
+          '  <animate attributeName="x" from="0" to="10"/>',
+          '  <xmp xmlns="http://www.w3.org/1999/xhtml">&lt;/xmp&gt;&lt;script&gt;window.__mxss=1&lt;/script&gt;</xmp>',
+          '  <p xmlns="http://www.w3.org/1999/xhtml"><img src="x" onerror="window.__xhtml=1"/></p>',
+          '  <foreignObject width="120" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><span class="keep-lbl">Mermaid Label</span><iframe srcdoc="&lt;script&gt;window.__pwn=1&lt;/script&gt;"></iframe></div></foreignObject>',
+          '  <a x:href=" javascript:alert(1)" href="\tdata: text/html,&lt;script&gt;1&lt;/script&gt;"><text x="4" y="24" font-family="Inter Text" font-size="9">Safe XML text</text></a>',
+          '</svg>',
+        ].join("\n");
+        const xssFallbackSvg = [
+          '<svg viewBox="0 0 200 60">',
+          '  <a x:href=" javascript:alert(2)" href="\tdata: text/html,<script>2</script>" onclick="window.__clk=1"><text x="4" y="24" font-family="Inter Text" font-size="9">Safe no-xmlns text</text></a>',
+          '</svg>',
+        ].join("\n");
+        const xssNoscriptHtml = '<noscript><img alt="</noscript><img src=x onerror=window.__ns2=1>"></noscript>';
+        writeFileSync(join(dir, "xss-xml.svg"), xssXmlSvg);
+        writeFileSync(join(dir, "xss-fallback.svg"), xssFallbackSvg);
+        writeFileSync(join(dir, "xss-noscript.html"), xssNoscriptHtml);
+        writeFileSync(join(dir, "xss-hard.html"),
+          '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
+          '<section class="page se-page" style="padding:36pt"><div data-include="xss-xml.svg"></div><div data-include="xss-fallback.svg"></div><div data-include="xss-noscript.html"></div></section></body></html>'
+        );
+        const rXss = await nodeBeside("render.mjs", [join(dir, "xss-hard.html"), "--out", join(dir, "o-xss"), "--no-phone", "--no-sandbox"]);
+        expect(rXss.status).toBe(0);
+        const stHtml = readFileSync(join(dir, "xss-hard.standalone.html"), "utf8");
+        expect(stHtml).not.toMatch(/<iframe|<animate|<xmp|<noscript|<script|onerror=|onmouseover=|srcdoc=|javascript:|data:\s*text\/html|__csspwn|\.drop-me/i);
+        expect(stHtml).toContain(".keep-lbl{fill:#181917}");
+        expect(stHtml).toContain("Mermaid Label");
+        expect(stHtml).toContain("Safe XML text");
+        expect(stHtml).toContain("Safe no-xmlns text");
+        },
+        // 3. .se-table in n6 (oversized row span) on 13/18 and .se-list .se-accent pass render --strict with 0 grid-baseline or preset-shrink issues.
+        async () => {
+        const tblDir = join(dir, "tbl-13");
+        mkdirSync(tblDir);
+        expect((await nodeBeside("grid.mjs", ["--preset", "swiss-editorial", "--body", "13/18", "--out", tblDir, "--no-sandbox"])).status).toBe(0);
+        writeFileSync(join(tblDir, "tbl.html"),
+          '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"><link rel="stylesheet" href="grid.css"></head><body>' +
+          '<section class="page se-page se-body-13" data-grid="grid.json"><div class="ta">' +
+          '<p class="se-kicker se-top-snap c1 w6 l1 n1">Table check</p>' +
+          '<table class="se-table c1 w6 l3 n6"><thead><tr><th>Item</th><th class="se-num">Count</th></tr></thead><tbody><tr><td>Alpha</td><td class="se-num">12</td></tr><tr><td>Beta</td><td class="se-num">24</td></tr></tbody></table>' +
+          '<ul class="se-list c1 w6 l10 n4"><li><strong class="se-accent">Key point:</strong> Accent inside list inherits body size cleanly.</li></ul>' +
+          '</div></section></body></html>'
+        );
+        const rTbl = await nodeBeside("render.mjs", [join(tblDir, "tbl.html"), "--strict", "--no-phone", "--out", join(tblDir, "out"), "--no-sandbox"]);
+        expect(rTbl.status).toBe(0);
+        },
+        // 4. Guards block --pl-body-size: 10pt, 9pt <div> inside .se-body, cover-before-memo Page 2, short <10w .se-decision, and lower-half .se-decision.
+        async () => {
+        writeFileSync(join(dir, "guard-shrink.html"),
+          '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"><style>.se-page{--pl-body-size:10pt}</style></head><body>' +
+          '<section class="page se-page" style="padding:36pt"><p style="font-size:10pt;line-height:16pt">Shrunk via css var override.</p>' +
+          '<div class="se-body"><div style="font-size:9.5pt;line-height:16pt">Shrunk div inside se-body.</div></div></section></body></html>'
+        );
+        const rGS = await nodeBeside("render.mjs", [join(dir, "guard-shrink.html"), "--out", join(dir, "o-gs"), "--no-phone", "--no-sandbox"]);
+        expect(rGS.status).toBe(1);
+        const gsRep = JSON.parse(readFileSync(join(dir, "o-gs", "guard-shrink-report.json"), "utf8"));
+        expect(gsRep.issues.filter(i => i.check === "preset-shrink").length).toBeGreaterThanOrEqual(2);
+        },
+        // Cover before memo Page 2
+        async () => {
+        writeFileSync(join(dir, "memo-cover.html"),
+          '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
+          '<section class="page se-page" style="padding:36pt"><h1 class="se-display">Cover Page</h1></section>' +
+          '<section class="page se-page se-mode-memo" style="padding:36pt"><div class="se-decision se-body"><p>Decision: Move maintenance window to Sunday morning across every service cluster starting next week.</p></div></section></body></html>'
+        );
+        const rMC = await nodeBeside("render.mjs", [join(dir, "memo-cover.html"), "--out", join(dir, "o-mc"), "--no-phone", "--no-sandbox"]);
+        expect(rMC.status).toBe(1);
+        expect(JSON.parse(readFileSync(join(dir, "o-mc", "memo-cover-report.json"), "utf8")).issues.some(i => i.check === "preset-mode-memo")).toBe(true);
+        },
+        // Short (<10 words) and lower-half .se-decision
+        async () => {
+        writeFileSync(join(dir, "memo-short-low.html"),
+          '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
+          '<section class="page se-page se-mode-memo"><div class="ta" style="position:relative;height:560pt;padding:36pt">' +
+          '<div class="se-decision se-body" style="position:absolute;top:380pt;left:36pt;width:300pt"><p>Too short decision.</p></div>' +
+          '</div></section></body></html>'
+        );
+        const rMSL = await nodeBeside("render.mjs", [join(dir, "memo-short-low.html"), "--out", join(dir, "o-msl"), "--no-phone", "--no-sandbox"]);
+        expect(rMSL.status).toBe(1);
+        const mslIssues = JSON.parse(readFileSync(join(dir, "o-msl", "memo-short-low-report.json"), "utf8")).issues.filter(i => i.check === "preset-mode-memo");
+        expect(mslIssues.length).toBe(2);
+        },
+        // 5. Exercise --init feature, schedule, and evidence (evidence at 13/18) through render --strict and copycheck.
+        ...[["feature", []], ["schedule", []], ["evidence", ["--body", "13/18"]]].map(([mode, bodyArgs]) => async () => {
+          const md = join(dir, `init-${mode}`);
+          mkdirSync(md);
+          expect((await nodeBeside("grid.mjs", ["--preset", "swiss-editorial", ...bodyArgs, "--init", mode, "--out", md, "--no-sandbox"])).status).toBe(0);
+          expect((await nodeBeside("render.mjs", [join(md, "page.html"), "--strict", "--no-phone", "--out", join(md, "out"), "--no-sandbox"])).status).toBe(0);
+          expect((await nodeBeside("copycheck.mjs", [join(md, "page.html"), join(md, "copy.txt"), "--no-sandbox"])).status).toBe(0);
+        }),
+      ]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 180000);
 

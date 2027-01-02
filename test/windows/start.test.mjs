@@ -2,7 +2,7 @@
 // install, whatever folder it is started in. Run by .github/workflows/windows.yml:
 //   bun test ./test/windows/start.test.mjs
 import { expect, setDefaultTimeout, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,10 +62,21 @@ const start = (cwd, program, args, options = {}) => {
   const r = spawnSync(program, args, { cwd, env, encoding: 'utf8', timeout: 300_000, ...options });
   return { status: r.status, out: r.stdout + r.stderr + (r.error ?? ''), stdout: r.stdout, from: used() };
 };
-const inBash = (cwd, command, input) => start(cwd, BASH, ['-c', command], { input });
+// Starts several at once, so the caller looks at what they used when all have ended.
+const startBeside = (cwd, program, args, { input = '', ...options } = {}) => new Promise((resolve) => {
+  const child = spawn(program, args, { cwd, env, timeout: 300_000, ...options });
+  let stdout = '', rest = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { rest += d; });
+  child.stdin.on('error', () => {});
+  child.on('error', (e) => resolve({ status: null, out: stdout + rest + e, stdout, from: [] }));
+  child.on('close', (status) => resolve({ status, out: stdout + rest, stdout, from: [] }));
+  child.stdin.end(input);
+});
+const inBash = (cwd, command, input, run = start) => run(cwd, BASH, ['-c', command], { input });
 // The ways Codex runs a hook on Windows: in PowerShell, and in cmd.exe when it knows no shell.
-const inPowerShell = (cwd, command, input) => start(cwd, path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-Command', command], { input });
-const inCmd = (cwd, command, input) => start(cwd, process.env.ComSpec, ['/C', '"' + command + '"'], { input, windowsVerbatimArguments: true });
+const inPowerShell = (cwd, command, input, run = start) => run(cwd, path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-Command', command], { input });
+const inCmd = (cwd, command, input, run = start) => run(cwd, process.env.ComSpec, ['/C', '"' + command + '"'], { input, windowsVerbatimArguments: true });
 const word = (s) => "'" + s.replaceAll('\\', '/') + "'";
 const failed = [];
 const check = (what, r, ok = (x) => x.status === 0) => {
@@ -77,7 +88,7 @@ const hooks = (file) => Object.entries(JSON.parse(fs.readFileSync(path.join(home
   .flatMap(([event, groups]) => groups.flatMap((g) => g.hooks.map((h) => ({ event, command: h.command }))));
 const input = (event, cwd) => JSON.stringify({ hook_event_name: event, session_id: 'start-' + path.basename(cwd), cwd, prompt: 'Make a QR code', source: 'startup', tool_name: 'Skill', tool_input: { skill: 'qr-code' }, tool_response: {} });
 
-test('gskills uses its own settings and programs in any folder', () => {
+test('gskills uses its own settings and programs in any folder', async () => {
   // Without gskills, the programs and settings in these folders do get used.
   const plain = path.join(root, 'plain.mjs');
   fs.writeFileSync(plain, 'require("node:child_process").spawnSync("git", ["--version"]); if (process.env.GSKILLS_HOME) require("node:fs").mkdirSync(process.env.GSKILLS_HOME);\n');
@@ -93,17 +104,19 @@ test('gskills uses its own settings and programs in any folder', () => {
   expect(claude.map((h) => h.event).sort()).toEqual(['PostToolUse', 'SessionStart', 'UserPromptSubmit']);
   expect(codex.map((h) => h.event).sort()).toEqual(['SessionStart', 'UserPromptSubmit']);
   const own = word(path.join(home, '.bun', 'bin', 'gskills'));
-  for (const cwd of folders) {
+  // Each folder names what it was used for in its own way, so the folders go side by
+  // side. One folder's starts come one after another, as in one person's session.
+  await Promise.all(folders.map(async (cwd) => {
     const at = ' in ' + path.basename(cwd);
-    for (const sub of ['status --json', 'doctor', 'sync status', 'mine status']) check('gskills ' + sub + at, inBash(cwd, own + ' ' + sub), (r) => r.status !== null && r.status < 2);
-    check('bin/gskills' + at, inBash(cwd, word(path.join(REPO, 'bin', 'gskills')) + ' status --json'));
+    for (const sub of ['status --json', 'doctor', 'sync status', 'mine status']) check('gskills ' + sub + at, await inBash(cwd, own + ' ' + sub, '', startBeside), (r) => r.status !== null && r.status < 2);
+    check('bin/gskills' + at, await inBash(cwd, word(path.join(REPO, 'bin', 'gskills')) + ' status --json', '', startBeside));
     for (const h of claude) {
-      check('Claude Code ' + h.event + at, inBash(cwd, h.command, input(h.event, cwd)));
+      check('Claude Code ' + h.event + at, await inBash(cwd, h.command, input(h.event, cwd), startBeside));
       // Codex can take these over as they are. They need not work there.
-      for (const run of [inPowerShell, inCmd]) check('Claude Code ' + h.event + ' in Codex' + at, run(cwd, h.command, input(h.event, cwd)), () => true);
+      for (const run of [inPowerShell, inCmd]) check('Claude Code ' + h.event + ' in Codex' + at, await run(cwd, h.command, input(h.event, cwd), startBeside), () => true);
     }
-    for (const h of codex) for (const run of [inPowerShell, inCmd]) check('Codex ' + h.event + at, run(cwd, h.command, input(h.event, cwd)));
-  }
+    for (const h of codex) for (const run of [inPowerShell, inCmd]) check('Codex ' + h.event + at, await run(cwd, h.command, input(h.event, cwd), startBeside));
+  }));
   Bun.sleepSync(3000);
   expect(used()).toEqual([]);
   expect(failed).toEqual([]);

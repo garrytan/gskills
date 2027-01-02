@@ -12,6 +12,7 @@
 //   node tools/ci/run-tests.mjs --shard 2/3 test/install          the second third of them
 //   node tools/ci/run-tests.mjs --at-once 8 test/check test/lib   8 parts at a time
 //   node tools/ci/run-tests.mjs --list test/skills                only show the parts
+//   node tools/ci/run-tests.mjs test/standalone -- --no-env-file  options for bun itself
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -25,6 +26,9 @@ export const TEST_FILE = /[._](test|spec)\.[cm]?[jt]sx?$/;
 // A file nobody has timed yet, and the longest a part of several tests should take.
 export const UNKNOWN_SECONDS = 20;
 export const PART_SECONDS = 12;
+// bun stops a test after 5 seconds unless its file says otherwise. A test that
+// starts several programs can need longer next to others on a busy machine.
+export const TEST_TIMEOUT_MS = 30_000;
 
 export function discover(places, root = ROOT) {
   const out = new Set();
@@ -99,18 +103,19 @@ export function read(part, code, text) {
   if (none && pattern(part)) return { ok: true, ran: 0, total: Number(none[1]) };
   const left = /^ (\d+) filtered out$/m.exec(text);
   // bun doesn't say how many it left out when the ones it ran are all marked skip.
-  return { ok: code === 0 && ran > 0, ran, total: part.only && !left ? null : ran + Number(left?.[1] ?? 0) };
+  const unsaid = !left && pattern(part) && (part.only || ran === count(text, /^ (\d+) skip$/m));
+  return { ok: code === 0 && ran > 0, ran, total: unsaid ? null : ran + Number(left?.[1] ?? 0) };
 }
 
 const clean = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
 export const label = (part) => part.file + (part.only ? " (" + part.only[0] + (part.only.length > 1 ? " and " + (part.only.length - 1) + " more" : "") + ")" : part.except.length ? " (the rest)" : "");
 
-function runPart(part, { bun, log, env }) {
+function runPart(part, { bun, flags, log, env }) {
   return new Promise((resolve) => {
     const only = pattern(part);
     const out = fs.openSync(log, "w");
     const began = Date.now();
-    const child = spawn(bun, ["test", "./" + part.file, ...(only ? ["-t", only] : [])], { cwd: ROOT, env, stdio: ["ignore", out, out] });
+    const child = spawn(bun, [...flags, "test", "--timeout=" + TEST_TIMEOUT_MS, "./" + part.file, ...(only ? ["-t", only] : [])], { cwd: ROOT, env, stdio: ["ignore", out, out] });
     const end = (code, signal, error) => {
       fs.closeSync(out);
       const text = clean(fs.readFileSync(log, "utf8"));
@@ -122,7 +127,7 @@ function runPart(part, { bun, log, env }) {
   });
 }
 
-export async function runAll(list, { atOnce, bun = "bun", env = process.env, print = (s) => process.stdout.write(s + "\n") }) {
+export async function runAll(list, { atOnce, bun = "bun", flags = [], env = process.env, print = (s) => process.stdout.write(s + "\n") }) {
   const queue = [...list].sort((a, b) => b.seconds - a.seconds);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-tests-"));
   const done = [];
@@ -130,7 +135,7 @@ export async function runAll(list, { atOnce, bun = "bun", env = process.env, pri
   let n = 0;
   await Promise.all(Array.from({ length: Math.min(atOnce, queue.length) }, async () => {
     while (queue.length) {
-      const r = await runPart(queue.shift(), { bun, env, log: path.join(dir, String(n++)) });
+      const r = await runPart(queue.shift(), { bun, flags, env, log: path.join(dir, String(n++)) });
       done.push(r);
       const note = label(r.part) + ": " + (r.ok ? "" : "FAILED, ") + r.ran + (r.total === null ? "" : " of " + r.total) + " tests in " + r.seconds.toFixed(1) + "s" + (r.signal ? ", ended by " + r.signal : "") + ", done at " + ((Date.now() - began) / 1000).toFixed(0) + "s";
       print("::group::" + note + "\n" + r.text.trimEnd() + "\n::endgroup::");
@@ -148,7 +153,9 @@ export async function runAll(list, { atOnce, bun = "bun", env = process.env, pri
   return { done, problems, tests: done.reduce((sum, r) => sum + r.ran, 0), seconds: (Date.now() - began) / 1000 };
 }
 
-async function main(argv) {
+async function main(args) {
+  const end = args.indexOf("--");
+  const [argv, flags] = end < 0 ? [args, []] : [args.slice(0, end), args.slice(end + 1)];
   const opts = { "--at-once": String(os.availableParallelism()), "--shard": "1/1", "--times": TIMES };
   const places = [];
   let list = false;
@@ -169,7 +176,7 @@ async function main(argv) {
   console.log("shard " + shard + "/" + of + ": " + mine.parts.length + " parts, about " + Math.round(mine.seconds) + "s of tests, " + atOnce + " at once");
   if (list) return mine.parts.forEach((p) => console.log("  " + p.seconds.toFixed(1) + "s " + label(p)));
   const bun = process.versions.bun ? process.execPath : "bun";
-  const { done, problems, tests, seconds } = await runAll(mine.parts, { atOnce, bun });
+  const { done, problems, tests, seconds } = await runAll(mine.parts, { atOnce, bun, flags });
   for (const r of done.filter((x) => !x.ok)) {
     const failed = [...new Set([...r.text.matchAll(/^\(fail\) (.*?)(?: \[[\d.]+m?s\])?$/gm)].map((m) => m[1]))];
     console.log("\n" + label(r.part) + (failed.length ? "\n" : " failed without naming a test:\n" + r.text.trimEnd().split("\n").slice(-40).join("\n")));
