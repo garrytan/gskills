@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.10.0 (2027-01-02)
 
 - The `diagram-design` check of a figure sees through see-through boxes. A box with `fill-opacity="0"`, which PlantUML draws in its sequence diagrams, counted as solid, so readable labels were reported as black on black. Percentages such as `opacity="50%"` are understood too, and fully see-through text, which Visio lays over the letters it draws, is listed as not checked.
 
