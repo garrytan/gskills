@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { atomicReplaceSlot, inspectFolderInventory, inventoryDigest } from '../../lib/install/folder-host.mjs';
 import { digestAt, recoverSwaps, swapFolder } from '../../lib/install/install-run.mjs';
-import { bun, gskills, install, jsonError, makeEnv as makeBareEnv, makeLinkedEnv as makeEnv, makeSource, readJson, REPO, run, shimBin, testDir, whichReal } from './helpers.mjs';
+import { bun, gskills, initBrain, install, jsonError, makeEnv as makeBareEnv, makeLinkedEnv as makeEnv, makeSource, readJson, REPO, run, shimBin, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
 
@@ -31,7 +31,7 @@ const copies = (env) => { const d = path.join(env.HOME, '.gskills', 'kept-edits'
 function stoppedUpdate(name, step, at, args = []) {
   const dir = testDir(name);
   const env = makeEnv(dir);
-  expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
+  expect(initBrain(env).status).toBe(0);
   expect(install(makeSource(dir, 'skills-v1'), ['--yes', '--harness', BOTH], env).status).toBe(0);
   expect(gskills(['mine', 'autosave', 'off'], env).status).toBe(0);
   const home = path.join(env.HOME, '.gskills');

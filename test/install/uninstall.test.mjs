@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { removeHooks } from '../../lib/install/codex.mjs';
-import { ALL_HARNESS_BINS, bun, configSnapshot, filteredPath, git, gskills, install, jsonError, makeEnv as makeStandaloneEnv, makeLinkedEnv as makeEnv, makeSource, readJson, REPO, run, shimBin, snapshot, testDir } from './helpers.mjs';
+import { ALL_HARNESS_BINS, bun, configSnapshot, filteredPath, git, gskills, initBrain, install, jsonError, makeEnv as makeStandaloneEnv, makeLinkedEnv as makeEnv, makeSource, readJson, REPO, run, shimBin, snapshot, testDir } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
 
@@ -12,7 +12,7 @@ const cli = (args, env) => run(process.execPath, [path.join(env.HOME, '..', 'src
 // what the installer adds is the only difference an uninstall has to undo.
 function gbrainHome(root, h) {
   const env = makeEnv(root);
-  expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
+  expect(initBrain(env).status).toBe(0);
   const own = path.join(env.HOME, h === 'codex' ? '.agents' : '.claude', 'skills', 'my-notes');
   fs.mkdirSync(own, { recursive: true });
   fs.writeFileSync(path.join(own, 'SKILL.md'), '---\nname: my-notes\ndescription: Use when the user asks to file a note in their notes folder.\n---\n\nFile the note.\n');

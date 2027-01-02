@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { bun, gskills, install, makeLinkedEnv as makeEnv, makeSource, readJson, run, testDir, whichReal } from './helpers.mjs';
+import { bun, gskills, initBrain, install, makeLinkedEnv as makeEnv, makeSource, readJson, run, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
 
@@ -30,7 +30,7 @@ describe('an install killed part way through each step', () => {
     const dir = testDir('again-' + step);
     const env = makeEnv(dir);
     const src = makeSource(dir, 'skills-v1');
-    expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
+    expect(initBrain(env).status).toBe(0);
 
     const killed = interrupted(src, ['--yes', '--harness', BOTH], env, step, at);
     expect(killed.status, killed.out).toBeNull();
@@ -51,7 +51,7 @@ describe('an install killed part way through each step', () => {
 test('running a killed install again keeps edits made in the copy Claude Code loads, before the kill and after it', () => {
   const dir = testDir('again-edit');
   const env = makeEnv(dir);
-  expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
+  expect(initBrain(env).status).toBe(0);
   expect(install(makeSource(dir, 'skills-v1'), ['--yes', '--harness', BOTH], env).status).toBe(0);
   const home = path.join(env.HOME, '.gskills');
   const loaded = path.join(home, 'claude-marketplace', 'plugins', 'gsk', 'skills');
