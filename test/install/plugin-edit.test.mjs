@@ -6,7 +6,7 @@ import { pluginSkills } from '../../lib/install/claude.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
 import { sourceSkills } from '../../lib/install/skills.mjs';
 import { gskillsPaths, shellQuote } from '../../lib/install/util.mjs';
-import { bun, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource, readJson, run, snapshot, testDir, whichReal } from './helpers.mjs';
+import { bun, gskills, initBrain, install, jsonError, makeLinkedEnv as makeEnv, makeSource, readJson, run, snapshot, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
 
@@ -208,7 +208,7 @@ test('gskills add and remove treat an edit in the copy Claude Code loads as the 
 test('uninstall keeps an edit made in the copy Claude Code loads', () => {
   const root = testDir('plugin-edit-uninstall');
   const env = makeEnv(root);
-  expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
+  expect(initBrain(env).status).toBe(0);
   const own = path.join(env.HOME, '.claude', 'skills', 'my-notes');
   fs.mkdirSync(own, { recursive: true });
   fs.writeFileSync(path.join(own, 'SKILL.md'), '---\nname: my-notes\ndescription: Use when the user asks to file a note.\n---\n\nFile the note.\n');

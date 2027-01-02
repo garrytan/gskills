@@ -111,6 +111,14 @@ export function run(cmd, args, env, opts = {}) {
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', out: (r.stdout ?? '') + (r.stderr ?? '') };
 }
 
+// The brain `gbrain init` leaves. Init also tries out a second brain, which it
+// deletes again; here only the one that stays is made, in half the time. One
+// install test and the brain every shard makes run a plain `gbrain init`.
+export function initBrain(env) {
+  const made = run('gbrain', ['init', '--pglite', '--no-embedding'], { ...env, GBRAIN_INIT_SKIP_FIRST_RUN: '1' });
+  return made.status === 0 ? run('gbrain', ['apply-migrations', '--yes', '--no-autopilot-install'], env) : made;
+}
+
 export const bun = () => process.execPath;
 export const install = (src, args, env, opts) => run(bun(), [path.join(src, 'install.mjs'), ...args], env, opts);
 // Every set but the opt-in ones, for tests that need more skills than the short default list.
