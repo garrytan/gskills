@@ -28,10 +28,10 @@ export const REQUIRED = [
 
 const SHARDS = /^install tests \(GBrain (?!newest,).+, shard .+\)$/;
 const FLOOR = "release needs a stable GBrain floor";
-const DRY_RUNS = /^custody dry run \(.+\)$/;
+const PARTS = /^(custody dry run|gskills on Windows) \(.+\)$/;
 // Never looked up: install.yml's plan finds the earlier pass itself, the floor job runs on version tags only, and
-// "custody dry run on Docker" passes only when each of the dry runs did.
-export const ELSEWHERE = [SHARDS, FLOOR, DRY_RUNS];
+// "custody dry run on Docker" and "gskills on Windows" pass only when each of their parts did.
+export const ELSEWHERE = [SHARDS, FLOOR, PARTS];
 
 // Run only when their files change. When present they must be green; when absent, their last run counts.
 export const CONDITIONAL = [
@@ -43,7 +43,7 @@ export const CONDITIONAL = [
   "practice-job input tests",
   "custody tests",
   "custody dry run on Docker",
-  DRY_RUNS,
+  PARTS,
   "eval runner wrapper tests",
   "research tooling tests",
   "eval harness tests",
@@ -141,7 +141,7 @@ function lookUp(absent, sha, repo, installTestsPassed) {
   for (const job of absent) {
     if (job === SHARDS && !installTestsPassed) { out.missing++; out.warnings.push("install tests by shard: didn't run on this commit"); continue; }
     if (job === SHARDS) { out.carried.push("install tests by shard: this commit's install plan found an earlier pass of the same files"); continue; }
-    if (job === DRY_RUNS) continue;
+    if (job === PARTS) continue;
     if (job === FLOOR) { out.later.push(`${FLOOR}: runs on the version tag, and this release run checks the same before it tags`); continue; }
     const { file, paths, byHand } = workflowOf(job, files);
     const list = (filter) => get(`repos/${repo}/actions/workflows/${file}/runs?${filter}&created=<=${until}&per_page=100`, ".workflow_runs[] | {id, event, status, head_sha, created_at, repo: .head_repository.full_name}").filter((r) => r.repo === repo);
