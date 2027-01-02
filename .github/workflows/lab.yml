@@ -1,0 +1,120 @@
+name: lab
+on:
+  push:
+    branches: [ci/lab]
+permissions:
+  contents: read
+
+env:
+  CLAUDE_CODE_VERSION: 2.1.332
+  CODEX_VERSION: 0.172.0
+  BUN_VERSION: 1.4.4
+  # The version the machines already have, so nothing is downloaded.
+  NODE_VERSION: 24.24.0
+
+jobs:
+  lab:
+    name: late end ${{ matrix.a }}${{ matrix.b }}
+    runs-on: ubicloud-standard-2-ubuntu-2604
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 50
+      matrix:
+        a: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+        b: [a, b, c, d, e, f, g, h, i, j]
+    steps:
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Split the tests into shards, pin GBrain's commits, and choose what runs
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/ci/install-plan.mjs
+
+  # A pull request's shards start together with the plan instead of waiting for
+  # it. Each makes the plan's choice itself, and ends at once when it isn't needed.
+  install-pull-request:
+    name: install tests (GBrain ${{ matrix.gbrain }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubicloud-premium-8-ubuntu-2604
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      # The same list as matrix("full") in tools/ci/install-plan.mjs.
+      matrix:
+        include:
+          - { gbrain: floor, shard: 1, shards: 14 }
+          - { gbrain: floor, shard: 2, shards: 14 }
+          - { gbrain: floor, shard: 3, shards: 14 }
+          - { gbrain: floor, shard: 4, shards: 14 }
+          - { gbrain: floor, shard: 5, shards: 14 }
+          - { gbrain: floor, shard: 6, shards: 14 }
+          - { gbrain: floor, shard: 7, shards: 14 }
+          - { gbrain: floor, shard: 8, shards: 14 }
+          - { gbrain: floor, shard: 9, shards: 14 }
+          - { gbrain: floor, shard: 10, shards: 14 }
+          - { gbrain: floor, shard: 11, shards: 14 }
+          - { gbrain: floor, shard: 12, shards: 14 }
+          - { gbrain: floor, shard: 13, shards: 14 }
+          - { gbrain: floor, shard: 14, shards: 14 }
+          - { gbrain: stable, shard: 1, shards: 14 }
+          - { gbrain: stable, shard: 2, shards: 14 }
+          - { gbrain: stable, shard: 3, shards: 14 }
+          - { gbrain: stable, shard: 4, shards: 14 }
+          - { gbrain: stable, shard: 5, shards: 14 }
+          - { gbrain: stable, shard: 6, shards: 14 }
+          - { gbrain: stable, shard: 7, shards: 14 }
+          - { gbrain: stable, shard: 8, shards: 14 }
+          - { gbrain: stable, shard: 9, shards: 14 }
+          - { gbrain: stable, shard: 10, shards: 14 }
+          - { gbrain: stable, shard: 11, shards: 14 }
+          - { gbrain: stable, shard: 12, shards: 14 }
+          - { gbrain: stable, shard: 13, shards: 14 }
+          - { gbrain: stable, shard: 14, shards: 14 }
+          - { gbrain: none, shard: 1, shards: 4 }
+          - { gbrain: none, shard: 2, shards: 4 }
+          - { gbrain: none, shard: 3, shards: 4 }
+          - { gbrain: none, shard: 4, shards: 4 }
+    steps: &install-shard
+      # What a shard needs is fetched at the same time. Steps that run in the
+      # background give their outputs and programs only after wait-all.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        background: true
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        background: true
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Restore Claude Code and Codex
+        id: clis-cache
+        background: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gskills-agent-clis
+          key: agent-clis-${{ runner.os }}-${{ runner.arch }}-node-v${{ env.NODE_VERSION }}-claude-code-${{ env.CLAUDE_CODE_VERSION }}-codex-${{ env.CODEX_VERSION }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request's merge commit and its base, to list the changed files.
+          fetch-depth: 1
+          # 700 MB of archived benchmark results, which no install test reads and
+          # four of them would copy into a repository of their own.
+          sparse-checkout: |
+            /*
+            !/bench/results/
+          sparse-checkout-cone-mode: false
+
+      - name: Wait for Bun, Node, Claude Code and Codex
+        wait-all:
+
+      - name: Print as the tests do
+        run: |
+          for i in $(seq 20); do echo "::group::part $i"; seq -f "(pass) a test with a long name that says what it checks %g [12.34ms]" 40; echo "::endgroup::"; sleep 1.2; done
