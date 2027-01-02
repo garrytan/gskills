@@ -957,6 +957,31 @@ describe("the outputs the workflow reads", () => {
     }
   });
 
+  test("the Docker dry run's result waits for both dry runs, passes only when both did, and fails as soon as one didn't", () => {
+    const { jobs } = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "custody-docker.yml"), "utf8"));
+    const names = jobs["dry-run"].strategy.matrix.include.map((m) => jobs["dry-run"].name.replace("${{ matrix.run }}", m.run));
+    expect(names.length).toBe(2);
+    expect(jobs.test.needs).toBeUndefined();
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gskills-docker-result-"));
+    try {
+      const result = (...answers) => {
+        fs.rmSync(path.join(dir, "asked"), { force: true });
+        answers.forEach((conclusions, i) => fs.writeFileSync(path.join(dir, String(i + 1)), typeof conclusions === "string" ? conclusions : JSON.stringify({ jobs: conclusions.flatMap((c, n) => c === undefined ? [] : [{ name: names[n], status: c ? "completed" : "in_progress", conclusion: c }]) })));
+        fs.writeFileSync(path.join(dir, "gh"), '#!/bin/sh\necho x >> "$DIR/asked"\ncat "$DIR/$(grep -c x "$DIR/asked")"\n', { mode: 0o755 });
+        const r = spawnSync("bash", ["-eo", "pipefail", "-c", jobs.test.steps[0].run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, POLL_SECONDS: "0" } });
+        return [r.status, fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n").length - 1];
+      };
+      expect(result(["success", "success"])).toEqual([0, 1]);
+      expect(result([], "no answer", ["success", undefined], ["success", null], ["success", "success"])).toEqual([0, 5]);
+      for (const conclusion of ["failure", "cancelled", "skipped", "timed_out"]) {
+        expect(result([null, conclusion])).toEqual([1, 1]);
+        expect(result(["success", null], [conclusion, null])).toEqual([1, 2]);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("release-train.yml provisions pinned claude and codex CLIs on Node 24 matching install.yml before running release.test.mjs", () => {
     const installDoc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "install.yml"), "utf8"));
     const releaseDoc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "release-train.yml"), "utf8"));
