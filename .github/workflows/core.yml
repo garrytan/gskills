@@ -35,25 +35,40 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ matrix.bun }}
-      - name: Route the standalone skill catalog without GBrain or installed dependencies
-        run: node tools/ci/run-tests.mjs test/standalone -- --no-env-file --config=/dev/null
-      - run: npm ci --ignore-scripts
-      - run: node packages/core/scripts/build.mjs --check
-      - run: npm test -w packages/core
-      - run: node tools/ci/run-tests.mjs packages/core/test -- --no-env-file --config=/dev/null
-      - run: node packages/core/scripts/package-smoke.mjs
-      - name: Compare indexes against both GBrain readers
-        if: matrix.node == 24
+      # The standalone catalog is tested in this checkout, which never gets the
+      # dependencies. The package's tests and the packaging each build the package, so
+      # each has a copy of the tree of its own.
+      - name: The standalone skill catalog without GBrain or installed dependencies, the build, and the package itself
+        env:
+          READERS: ${{ matrix.node == 24 }}
         run: |
-          current="$RUNNER_TEMP/current"
-          legacy="$RUNNER_TEMP/legacy"
-          git init -q "$current"
-          git -C "$current" remote add origin https://github.com/garrytan/gbrain.git
-          git -C "$current" sparse-checkout set src/core src/version.ts --skip-checks
-          git -C "$current" fetch --depth=1 --filter=blob:none origin 70d7b1f6f6acd1f6a619a1b235256e35cfcc8dde
-          git -C "$current" checkout --detach FETCH_HEAD
-          git -C "$current" fetch --depth=1 --filter=blob:none origin 54bee78af91a07f14aee87af707d9a72a7592f32
-          git -C "$current" worktree add --detach "$legacy" FETCH_HEAD
-          ln -s "$PWD/node_modules" "$current/node_modules"
-          ln -s "$PWD/node_modules" "$legacy/node_modules"
-          bun --no-env-file --config=/dev/null packages/core/scripts/parity.mjs "$current" "$legacy"
+          for name in core package; do
+            git worktree add --quiet --detach --no-checkout "$RUNNER_TEMP/$name"
+            git -C "$RUNNER_TEMP/$name" sparse-checkout set --no-cone '/*' '!/bench/results/'
+            git -C "$RUNNER_TEMP/$name" checkout --quiet
+          done
+          both_readers() {
+            [ "$READERS" = true ] || { echo "The machine with Node 24 compares the indexes."; return; }
+            current="$RUNNER_TEMP/current"
+            legacy="$RUNNER_TEMP/legacy"
+            git init -q "$current"
+            git -C "$current" remote add origin https://github.com/garrytan/gbrain.git
+            git -C "$current" sparse-checkout set src/core src/version.ts --skip-checks
+            git -C "$current" fetch --depth=1 --filter=blob:none origin 70d7b1f6f6acd1f6a619a1b235256e35cfcc8dde
+            git -C "$current" checkout --detach FETCH_HEAD
+            git -C "$current" fetch --depth=1 --filter=blob:none origin 54bee78af91a07f14aee87af707d9a72a7592f32
+            git -C "$current" worktree add --detach "$legacy" FETCH_HEAD
+            ln -s "$PWD/node_modules" "$current/node_modules"
+            ln -s "$PWD/node_modules" "$legacy/node_modules"
+            bun --no-env-file --config=/dev/null packages/core/scripts/parity.mjs "$current" "$legacy"
+          }
+          export -f both_readers
+          node tools/ci/side-by-side.mjs \
+            'node tools/ci/run-tests.mjs test/standalone -- --no-env-file --config=/dev/null' \
+            'cd "$RUNNER_TEMP/package" && npm ci --ignore-scripts && node packages/core/scripts/package-smoke.mjs' \
+            'cd "$RUNNER_TEMP/core" && npm ci --ignore-scripts && node packages/core/scripts/build.mjs --check && both_readers'
+      # These tests also measure how long an answer takes, so nothing runs beside them.
+      - run: npm test -w packages/core
+        working-directory: ${{ runner.temp }}/core
+      - run: node tools/ci/run-tests.mjs packages/core/test -- --no-env-file --config=/dev/null
+        working-directory: ${{ runner.temp }}/core

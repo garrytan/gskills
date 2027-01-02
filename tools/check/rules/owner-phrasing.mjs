@@ -1,4 +1,4 @@
-import { finding } from "../lib.mjs";
+import { finding, judgeLines } from "../lib.mjs";
 
 export const id = "owner-phrasing";
 export const description = "skills are written for any user, so no text speaks about one particular owner's family, staff, accounts or life";
@@ -12,14 +12,6 @@ const PATTERNS = [
 const SKIP = ["tools/check/", "LICENSE", "bench/rows/"];
 
 export function run(ctx) {
-  const out = [];
-  for (const rel of ctx.files) {
-    if (SKIP.some((s) => rel === s || rel.startsWith(s))) continue;
-    const text = ctx.text(rel);
-    if (text == null) continue;
-    text.split(/\r?\n/).forEach((line, i) => {
-      if (PATTERNS.some((p) => p.test(line))) out.push(finding(id, rel, i + 1, "text speaks about one particular owner; write it for any user"));
-    });
-  }
-  return out;
+  return judgeLines(ctx, (line) => PATTERNS.some((p) => p.test(line)), { skip: (rel) => SKIP.some((s) => rel === s || rel.startsWith(s)) })
+    .map(([rel, line]) => finding(id, rel, line, "text speaks about one particular owner; write it for any user"));
 }

@@ -1,4 +1,4 @@
-import { finding } from "../lib.mjs";
+import { finding, judgeLines } from "../lib.mjs";
 
 export const id = "dated-incident";
 export const description = "skills state rules, not stories: no dated accounts of something that went wrong for one person";
@@ -8,14 +8,6 @@ const EVENT = /\b(?:incident|outage|postmortem|post-mortem|broke|crashed|wiped|d
 const SKIP = ["tools/check/", "CHANGELOG.md", "bench/rows/"];
 
 export function run(ctx) {
-  const out = [];
-  for (const rel of ctx.files) {
-    if (SKIP.some((s) => rel === s || rel.startsWith(s))) continue;
-    const text = ctx.text(rel);
-    if (text == null) continue;
-    text.split(/\r?\n/).forEach((line, i) => {
-      if (DATE.test(line) && EVENT.test(line)) out.push(finding(id, rel, i + 1, "line reads like a dated incident story; state the rule it taught instead"));
-    });
-  }
-  return out;
+  return judgeLines(ctx, (line) => DATE.test(line) && EVENT.test(line), { skip: (rel) => SKIP.some((s) => rel === s || rel.startsWith(s)) })
+    .map(([rel, line]) => finding(id, rel, line, "line reads like a dated incident story; state the rule it taught instead"));
 }
