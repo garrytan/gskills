@@ -1,23 +1,27 @@
 #!/usr/bin/env node
 // Decides what the install workflow runs. A pull request's shards start together
 // with the plan, so that nothing waits, and each asks for its own GBrain version
-// with --for floor, --for stable or --for none. Every other event's shards start
-// once the plan is made.
+// with --for floor-small, --for stable or --for none. Every other event's shards
+// start once the plan is made.
+//
+// A change ("change" below) runs every test with GBrain stable. The oldest GBrain
+// we support, the floor, runs without the slow tests that
+// tools/ci/floor-leaves-out.json names: they ask GBrain nothing that another test
+// on the floor doesn't ask from the same place. These shards are called
+// floor-small, so nothing can take them for a complete floor run.
+// The daily and manual runs are complete ("full" below): every test with floor,
+// stable and the advisory newest (master). A release needs a complete floor run
+// on exactly its commit; tools/release/main-checks.mjs looks for its shards.
 //
 // Pull requests: a change limited to human-facing docs or isolated non-installer
 // subsystems runs nothing; a change to the installer, its manifest, its checks
-// or this workflow runs floor and stable GBrain; any other change (including
-// skills) runs stable. Advisory GBrain newest (master) never runs on pull
-// requests or per-push bursts — it runs on the daily schedule and manual runs,
-// while check.yml and coverage.yml still test newest on pull requests.
-// Push to main: runs floor and stable, unless an earlier install run already
-// passed floor and stable on this exact tree with today's floor and stable
+// or this workflow runs floor-small and stable; any other change (including
+// skills) runs stable. check.yml and coverage.yml still test newest.
+// Push to main: runs floor-small and stable, unless an earlier install run of a
+// change already passed both on this exact tree with today's floor and stable
 // GBrain commits, or only docs/non-installer files changed since the previous
 // main commit whose tree already passed with today's floor and stable GBrain
-// commits. Any doubt in that lookup runs floor and stable.
-// Scheduled runs: advisory-only mode — runs advisory GBrain newest (master)
-// without re-running required floor and stable shards or writing pass markers.
-// Manual runs: every GBrain version (floor, stable and advisory newest), always.
+// commits. Any doubt in that lookup runs them.
 //
 // GBrain's tags and branches are resolved to commits here, and the caches are
 // keyed by commit. Newest is
@@ -29,19 +33,27 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pickCommit } from "../check/rules/action-pins.mjs";
-import { filesFor } from "./install-files.mjs";
+import { filesFor, leavesOut } from "./install-files.mjs";
 import { parts, readTimes, share } from "./run-tests.mjs";
 
 export const WORKFLOW = ".github/workflows/install.yml";
 // Machines for each GBrain version, and for the tests that never use GBrain.
 export const SHARDS = 16;
+export const SHARDS_FLOOR_SMALL = 5;
 export const SHARDS_WITHOUT_GBRAIN = 5;
 export const MAX_PARENT_HOPS = 10;
 export const LOOKUP_TIMEOUT_MS = 30_000;
-export const MARKER = "install-passed-";
+export const MARKER = "install-change-passed-";
 export const ALL_GBRAIN = ["floor", "stable", "newest"];
 export const ADVISORY = new Set(["newest"]);
-export const REQUIRED_GBRAIN = ALL_GBRAIN.filter((g) => !ADVISORY.has(g));
+// What each kind of run tests, and on how many machines.
+export const GROUPS = {
+  skip: [],
+  stable: ["stable", "none"],
+  change: ["floor-small", "stable", "none"],
+  full: ["floor", "stable", "none"],
+};
+export const MACHINES = { floor: SHARDS, "floor-small": SHARDS_FLOOR_SMALL, stable: SHARDS, newest: SHARDS, none: SHARDS_WITHOUT_GBRAIN };
 export const ADVISORY_GBRAIN = ALL_GBRAIN.filter((g) => ADVISORY.has(g));
 export const GBRAIN_REMOTE = "https://github.com/garrytan/gbrain.git";
 
@@ -84,38 +96,31 @@ const matches = (file, pattern) => (pattern.endsWith("/**") ? file.startsWith(pa
 const any = (file, patterns) => patterns.some((p) => matches(file, p));
 export const isInstallSkip = (f) => isDoc(f) || any(f, NON_INSTALL) || (OTHER_WORKFLOW.test(f) && f !== WORKFLOW);
 
-// "skip", "stable" or "full" for a pull request's changed files. An empty or
-// unknown list runs everything.
+// "skip", "stable" or "change" for a pull request's changed files. An empty or
+// unknown list runs all that a change can run.
 export function scope(changed) {
-  if (!Array.isArray(changed) || changed.length === 0) return "full";
-  if (changed.some((f) => any(f, INSTALL))) return "full";
+  if (!Array.isArray(changed) || changed.length === 0) return "change";
+  if (changed.some((f) => any(f, INSTALL))) return "change";
   if (changed.every(isInstallSkip)) return "skip";
   return "stable";
 }
 
-function matrixEntries(versions, gbrain, floor, shards) {
+function matrixOf(groups, gbrain, floor) {
   const include = [];
-  for (const g of versions) for (let shard = 1; shard <= shards; shard++) include.push({ gbrain: g, shard, shards, ref: gbrain[g]?.ref ?? "", commit: gbrain[g]?.commit ?? "", floor });
+  for (const g of groups) {
+    const { ref = "", commit = "" } = gbrain[g.replace("-small", "")] ?? {};
+    for (let shard = 1; shard <= MACHINES[g]; shard++) include.push({ gbrain: g, shard, shards: MACHINES[g], ref, commit, floor });
+  }
   return { include };
 }
 
-// gbrain maps each version to { ref, commit }; floor is the floor version.
-// Emits required versions only (floor and stable), then the tests that never use
-// GBrain, or nothing for advisory-only.
-export function matrix(kind, gbrain = {}, floor = "", shards = SHARDS) {
-  if (kind === "advisory-only") return { include: [] };
-  const versions = kind === "stable" ? ["stable"] : REQUIRED_GBRAIN;
-  return { include: [...matrixEntries(versions, gbrain, floor, shards).include, ...matrixEntries(["none"], {}, floor, SHARDS_WITHOUT_GBRAIN).include] };
-}
+// The shards result waits for. gbrain maps each version to { ref, commit }; floor
+// is the floor version.
+export const matrix = (kind, gbrain = {}, floor = "") => matrixOf(GROUPS[kind], gbrain, floor);
 
-// Emits advisory GBrain versions (newest) for the isolated install-advisory
-// job. Empty when scope is neither full nor advisory-only, or when newest has
-// no resolved commit.
-export function advisoryMatrix(kind, gbrain = {}, floor = "", shards = SHARDS) {
-  if (kind !== "full" && kind !== "advisory-only") return { include: [] };
-  const versions = ADVISORY_GBRAIN.filter((g) => gbrain[g] != null);
-  return matrixEntries(versions, gbrain, floor, shards);
-}
+// The advisory GBrain versions (newest) of a full run, for the isolated
+// install-advisory job. Empty when newest has no resolved commit.
+export const advisoryMatrix = (kind, gbrain = {}, floor = "") => matrixOf(kind === "full" ? ADVISORY_GBRAIN.filter((g) => gbrain[g] != null) : [], gbrain, floor);
 
 // The floor version gskills.json names (the fixture copy until it is on main).
 export function floorVersion(root) {
@@ -128,15 +133,15 @@ export function floorVersion(root) {
 
 // The commit each GBrain version's tag or branch names right now, trying each
 // lookup twice. lsRemote(ref) returns git ls-remote output for that ref, or
-// throws. Floor and stable must resolve when includeRequired is true; newest
-// throws when requireAdvisory is true (scheduled advisory-only runs), else is
-// null when it doesn't resolve or when includeAdvisory is false.
-export function resolveGbrain(floor, lsRemote, { includeRequired = true, includeAdvisory = true, requireAdvisory = false } = {}) {
+// throws. Floor and stable must resolve; newest throws when requireAdvisory is
+// true (scheduled runs), else is null when it doesn't resolve or when
+// includeAdvisory is false.
+export function resolveGbrain(floor, lsRemote, { includeAdvisory = true, requireAdvisory = false } = {}) {
   const refs = { floor: "v" + floor, stable: "stable", newest: "master" };
   const out = {};
   for (const [g, ref] of Object.entries(refs)) {
     const isAdvisory = ADVISORY.has(g);
-    if ((isAdvisory && !includeAdvisory) || (!isAdvisory && !includeRequired)) {
+    if (isAdvisory && !includeAdvisory) {
       out[g] = null;
       continue;
     }
@@ -153,13 +158,12 @@ export function resolveGbrain(floor, lsRemote, { includeRequired = true, include
 
 export const markerName = (tree, floorCommit, stableCommit) => MARKER + tree + "-" + floorCommit + "-" + stableCommit;
 
-const EVENTS = new Set(["pull_request", "push", "workflow_dispatch"]);
-const JOB = /^install tests \(GBrain (floor|stable|newest|none), shard (\d+)\/(\d+)\)$/;
+const EVENTS = new Set(["pull_request", "push"]);
+const JOB = /^install tests \(GBrain ([\w-]+), shard (\d+)\/(\d+)\)$/;
 
-// True when the jobs of one run include every floor and every stable shard, and
-// every shard without GBrain if the run had any, each finished with success.
-// Runs before those had shards of their own tested the same files with stable.
-export function fullMatrixPassed(jobs) {
+// True when the jobs of one run include every shard a change runs, each finished
+// with success.
+export function changePassed(jobs) {
   const seen = {};
   for (const job of jobs) {
     const m = JOB.exec(job.name ?? "");
@@ -170,14 +174,14 @@ export function fullMatrixPassed(jobs) {
     if (job.status === "completed" && job.conclusion === "success") group.passed.add(Number(m[2]));
     else return false;
   }
-  if (!seen.floor || seen.floor.of !== seen.stable?.of) return false;
+  if (!GROUPS.change.every((g) => seen[g])) return false;
   return Object.values(seen).every((g) => Array.from({ length: g.of }, (_, i) => g.passed.has(i + 1)).every(Boolean));
 }
 
 const SHA = /^[0-9a-f]{40}$/;
 
 // The id of an earlier install run in this repository (never a fork) that
-// passed floor and stable on this exact tree with these floor and stable GBrain
+// passed what a change runs on this exact tree with these floor and stable GBrain
 // commits, or null with the reason. The marker's name is only a hint, since a
 // run's own workflow chose it: the run's head commit must have this tree, and a
 // pull request run, which tests its head merged with its base, must target this
@@ -220,51 +224,42 @@ export async function findPassedRun({ get, repo, repoId, tree, floor, stable, be
       if (status !== "ahead" && status !== "identical") continue;
     }
     const { jobs = [] } = await get("/repos/" + repo + "/actions/runs/" + id + "/attempts/" + run.run_attempt + "/jobs?per_page=100");
-    if (fullMatrixPassed(jobs)) return { run: id, reason: "run " + id + " passed floor and stable on tree " + tree + " with GBrain floor " + floor + " and stable " + stable };
+    if (changePassed(jobs)) return { run: id, reason: "run " + id + " passed what a change runs on tree " + tree + " with GBrain floor " + floor + " and stable " + stable };
   }
-  return { run: null, reason: "no earlier install run passed floor and stable on tree " + tree + " with GBrain floor " + floor + " and stable " + stable };
+  return { run: null, reason: "no earlier install run passed what a change runs on tree " + tree + " with GBrain floor " + floor + " and stable " + stable };
 }
 
 const NOTES = {
   skip: "only docs or non-installer files changed, so the install tests are skipped",
   stable: "no installer, manifest, check or workflow file changed, so only stable GBrain runs",
-  full: "installer, manifest, check or workflow files changed, so floor and stable GBrain run",
+  change: "installer, manifest, check or workflow files changed, so stable GBrain runs with every test and floor without those in tools/ci/floor-leaves-out.json",
 };
 
 // The workflow's outputs for one event. changed is the pull request's file list
 // (null when it could not be read); found is findPassedRun's answer, or
-// { error } when the lookup failed. Anything unknown runs every version.
+// { error } when the lookup failed. Anything unknown is a full run.
 export function decide({ event, tree = "", changed = null, found = null, gbrain = {}, floor = "" }) {
   let kind = "full";
   let note = event + ": every GBrain version";
   let reused = null;
-  let wantAdvisory = event !== "pull_request" && event !== "push";
   if (event === "pull_request") {
-    if (changed) {
-      kind = scope(changed);
-      note = NOTES[kind];
-    } else note = "could not list the changed files, so floor and stable GBrain run";
+    kind = scope(changed);
+    note = changed ? NOTES[kind] : "could not list the changed files, so floor and stable GBrain run";
   } else if (event === "push") {
+    kind = "change";
     if (found?.run) {
       kind = "skip";
       reused = String(found.run);
       note = found.reason + ", so this push reuses it";
     } else if (found?.reason) note = found.reason + ", so floor and stable GBrain run";
     else note = "could not check earlier runs (" + (found?.error ?? "no answer") + "), so floor and stable GBrain run";
-  } else if (event === "schedule") {
-    kind = "advisory-only";
-    wantAdvisory = true;
-    note = gbrain.newest
-      ? "scheduled run: advisory GBrain newest only (floor and stable run on pull requests and pushes to main)"
-      : "scheduled run: advisory GBrain newest could not be resolved, so no shards run";
   }
-  const runRequired = kind !== "skip" && kind !== "advisory-only";
-  const req = matrix(kind === "skip" ? "full" : kind, gbrain, floor);
-  const adv = wantAdvisory ? advisoryMatrix(kind === "advisory-only" ? "advisory-only" : "full", gbrain, floor) : { include: [] };
+  const req = matrix(kind, gbrain, floor);
+  const adv = advisoryMatrix(kind, gbrain, floor);
   const out = {
     tree,
     scope: kind,
-    run: String(runRequired),
+    run: String(kind !== "skip"),
     run_advisory: String(adv.include.length > 0),
     marker: markerName(tree, gbrain.floor?.commit ?? "", gbrain.stable?.commit ?? ""),
     matrix: JSON.stringify(req),
@@ -283,13 +278,13 @@ export function shardOf(out, gbrain) {
 }
 
 async function main([option, version]) {
-  const shard = option === "--for" && [...REQUIRED_GBRAIN, "none"].includes(version) ? version : null;
-  if (option && !shard) throw new Error("usage: node tools/ci/install-plan.mjs [--for floor|stable|none]");
+  const shard = option === "--for" && [...GROUPS.change, ...GROUPS.full].includes(version) ? version : null;
+  if (option && !shard) throw new Error("usage: node tools/ci/install-plan.mjs [--for floor|floor-small|stable|none]");
   const event = process.env.GITHUB_EVENT_NAME;
   const times = readTimes();
-  for (const [group, count] of [["floor", SHARDS], ["stable", SHARDS], ["none", SHARDS_WITHOUT_GBRAIN]]) {
-    const shards = share(parts(filesFor(group), times), count);
-    console.log("GBrain " + group + ": " + count + " shards, about " + shards.map((s) => Math.round(s.seconds)).join(", ") + "s of tests");
+  for (const group of new Set([...GROUPS.change, ...GROUPS.full])) {
+    const shards = share(parts(filesFor(group), times, { leaveOut: leavesOut(group) }), MACHINES[group]);
+    console.log("GBrain " + group + ": " + shards.length + " shards, about " + shards.map((s) => Math.round(s.seconds)).join(", ") + "s of tests");
   }
   let tree = "";
   try { tree = git("rev-parse", "HEAD^{tree}").trim(); } catch {}
@@ -303,7 +298,6 @@ async function main([option, version]) {
   }
   const floor = floorVersion(process.cwd());
   let gbrain = {};
-  const includeRequired = event !== "schedule";
   const includeAdvisory = event !== "pull_request" && event !== "push";
   const requireAdvisory = event === "schedule";
   if (!(changed && scope(changed) === "skip")) {
@@ -311,11 +305,10 @@ async function main([option, version]) {
     gbrain = resolveGbrain(
       floor,
       (ref) => git("ls-remote", remote, "refs/tags/" + ref + "^{}", "refs/tags/" + ref, "refs/heads/" + ref),
-      { includeRequired, includeAdvisory, requireAdvisory },
+      { includeAdvisory, requireAdvisory },
     );
     for (const [g, v] of Object.entries(gbrain)) {
-      const isAdvisory = ADVISORY.has(g);
-      if ((isAdvisory && !includeAdvisory) || (!isAdvisory && !includeRequired)) continue;
+      if (ADVISORY.has(g) && !includeAdvisory) continue;
       console.log("GBrain " + g + ": " + (v ? v.ref + " at " + v.commit : "could not be resolved, so its advisory shards are left out"));
     }
   }

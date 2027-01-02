@@ -1,0 +1,196 @@
+{
+ "test/install/guard-codex.test.mjs": [
+  "install, commands, doctor and uninstall with Codex > a Codex-only install guards Codex and leaves Claude Code's settings alone; a Codex older than the tested version gets the reminder only, and says so",
+  "install, commands, doctor and uninstall with Codex > an install for both harnesses guards each Codex server, says so, and uninstall takes out only gskills' entries",
+  "install, commands, doctor and uninstall with Codex > an install whose Codex check cannot answer is applied and reports the guard as partial, with Codex unchanged",
+  "install, commands, doctor and uninstall with Codex > codex:<server>/<tool> allow, lock and reset change one Codex server, survive a level change and a reinstall, and bad targets change nothing",
+  "install, commands, doctor and uninstall with Codex > doctor fails on a gskills table left under a server the file no longer defines, naming its lines, and guard sync takes it out"
+ ],
+ "test/install/guard-default.test.mjs": [
+  "a real install at level 2 locks nothing, and one over an earlier release's lock takes it out, with status and doctor clean"
+ ],
+ "test/install/guard.test.mjs": [
+  "install, level and uninstall > a Claude Code older than the tested version gets the reminder only, and says so",
+  "install, level and uninstall > a deleted guard.json in the installed copy keeps the rules; installing a release without one takes them out",
+  "install, level and uninstall > a person's hand deletion shows in status and doctor as removed, not confirmed until gskills guard allow",
+  "install, level and uninstall > after a hand deletion, lock on a table tool, and allow or reset on a locked tool, each settle the tool",
+  "install, level and uninstall > after a hand deletion, the command the message names guards the tool again: reset for a table tool, lock for one added with lock",
+  "install, level and uninstall > allow, lock and reset change one tool on every server, survive an upgrade, and a server-specific target, or a Codex one without Codex, is refused",
+  "install, level and uninstall > an install whose guard write found the settings file busy keeps the other program's edit, also when it is run again",
+  "install, level and uninstall > an install whose guard write was refused and that stops later runs the guard again when it is run again, and reports it",
+  "install, level and uninstall > an installed copy runs the guard after the checkout is gone; doctor reports a corrupted table; a release with no table is reminder only",
+  "install, level and uninstall > doctor reads the Claude Code version from the last guard sync, so a rule gone after an upgrade is reported",
+  "install, level and uninstall > doctor reports a guard that should be on but was never written, when the install could not write the settings file",
+  "install, level and uninstall > gskills level syncs the guard, and guard off survives a level change and a reinstall",
+  "install, level and uninstall > install after gskills guard on guards every table tool, names what changed, and uninstall takes out only gskills' rules",
+  "install, level and uninstall > two spellings of one tool keep one entry: lock and allow use the spelling gskills already knows",
+  "install, level and uninstall > uninstall keeps state.json (0600) and guard backups when Claude Code cleanup fails, and finishes on retry",
+  "install, level and uninstall > uninstall preserves a symlinked Claude settings.json and retains followed plugin records until retry succeeds"
+ ],
+ "test/install/install-edits.test.mjs": [
+  "what the user changed after an update was killed is never lost > a skill edited after the kill stops the update that --take-upstream-skill started, and survives one without it",
+  "what the user changed after an update was killed is never lost > killed in codex-hooks (at start), then installed again",
+  "what the user changed after an update was killed is never lost > killed in skills (at touch), then installed again",
+  "what the user changed after an update was killed is never lost > without any change by the user, nothing is copied (killed in claude-hooks)",
+  "what the user changed after an update was killed is never lost > without any change by the user, nothing is copied (killed in claude-plugin)",
+  "what the user changed after an update was killed is never lost > without room for the copies, an edit stays where it is"
+ ],
+ "test/install/install.test.mjs": [
+  "an install run again after a failure builds the Claude Code plugin from the skills it left out the first time",
+  "failed installs and duplicates for claude-code > a failed install says what it left behind, and running the installer again finishes it",
+  "failed installs and duplicates for claude-code > a same-named skill linked into the other harness's folder does not take gskills' copy from this one",
+  "failed installs and duplicates for claude-code > running the installed copy of install.mjs is refused and changes nothing; status notices a hook whose program is gone",
+  "failed installs and duplicates for codex > a failed install says what it left behind, and running the installer again finishes it",
+  "failed installs and duplicates for codex > a same-named skill linked into the other harness's folder does not take gskills' copy from this one",
+  "failed installs and duplicates for codex > running the installed copy of install.mjs is refused and changes nothing; status notices a hook whose program is gone",
+  "failed installs and duplicates for codex > skills the user already has from another source are skipped and recorded",
+  "with a single-file gbrain, an install places the shared files gskills carries and names only the links that stay closed"
+ ],
+ "test/install/keep-on-existing.test.mjs": [
+  "kept skills across later releases and set changes > a kept skill whose set changes again stays kept and follows the new set; removing that set removes it",
+  "kept skills across later releases and set changes > adding the new set adopts a kept skill and clears the mark",
+  "kept skills across later releases and set changes > an edited kept skill is offered a drop only when its new set is removed",
+  "kept skills across later releases and set changes > an install that recorded no set falls back to the receipt, and with neither it keeps the skill",
+  "kept skills across later releases and set changes > removing the set a skill was installed with still removes it after the skill moved"
+ ],
+ "test/install/lock-holder.test.mjs": [
+  "a lock that is still held > a second gskills command refuses while a real one runs, whatever the times say and whatever it is called",
+  "a lock that is still held > when gskills can't tell, it refuses and says how to end the lock",
+  "a lock whose process number belongs to another program now > an install that stopped is finished after a restart, and sync status says it is unfinished until then",
+  "a lock whose process number belongs to another program now > the other locks gskills keeps are taken over too"
+ ],
+ "test/install/mine-carry.test.mjs": [
+  "installs > an upgrade that drops a skill gskills no longer ships drops the update that waited for it"
+ ],
+ "test/install/mine-forget.test.mjs": [
+  "gskills mine forget > forget prunes every version when the skill is the only content of unpushed history and discloses a reset other-skill tip built on main"
+ ],
+ "test/install/mine-install.test.mjs": [
+  "final review fixes > a copy whose files gskills cannot keep is never replaced by a save from the other copy",
+  "final review fixes > a private copy stays private when a save is copied into it",
+  "installs save first > an edited skill is saved before a no-terminal upgrade that changes it, kept without a question, and recorded with its commit and base",
+  "installs save first > with autosave off an unsaved edit still stops a no-terminal upgrade, and status and doctor never save or migrate",
+  "migration of an existing install > a kept edit is saved with the base it started from: from the install, from the journal of an older gskills, or unknown",
+  "migration of an existing install > an edit made only in the copy Claude Code loads, before autosave, is saved by the next install with its base",
+  "review fixes > on an install from an older gskills, a save from the Codex copy leaves an edited Claude Code copy as it is",
+  "review fixes > save --from naming a copy the skill does not have is refused and saves nothing",
+  "second-model review fixes > a copy folder whose SKILL.md is gone is left as it is when the other copy is saved",
+  "second-model review fixes > a copy reached through a linked folder is never swapped",
+  "second-model review fixes > a skill of your own that is held back now is not built into the Claude Code plugin, even after an earlier save",
+  "second-model review fixes > an unreadable receipt makes the starting copy of a kept edit unknown, never an error",
+  "second-model review fixes > doctor reports the Claude Code copy of a saved edit missing",
+  "second-model review fixes > saving first is skipped while an install has stopped part way",
+  "second-model review fixes > the same edit in both copies records both, so the skill reads as saved",
+  "sources > a skill of your own, once saved, loads in Claude Code too, is in the receipt as your own, and a SKILL.md over 64 KB is kept",
+  "the copy Claude Code loads > an edit in Claude Code and then one in Codex are both saved, each copied into the other",
+  "the copy Claude Code loads > an edit there is saved by the upgrade, copied into ~/.gskills/skills, and survives it",
+  "the copy Claude Code loads > an edit to the copy in Claude Code's plugin cache, which it does not read, is never saved",
+  "the copy Claude Code loads > different edits in both copies are held with both named, and --from keeps one",
+  "the copy Claude Code loads > two gskills homes each save only from their own Claude Code folder",
+  "upgrades merge into your saved edits > --mine-merge auto merges during the upgrade, and gskills mine restore puts the edit back as a new version",
+  "upgrades merge into your saved edits > --take-upstream-skill takes the new release for the skills it names and keeps the others",
+  "upgrades merge into your saved edits > a declined update leaves the base where it was, so the next release merges from the version the edit started from",
+  "upgrades merge into your saved edits > a folder merged by hand is applied only to the saved version it was merged from",
+  "upgrades merge into your saved edits > a hand-merged folder applied without --from is refused once a newer version of yours is saved",
+  "upgrades merge into your saved edits > a merge stopped after it is saved and before the installed copy is written is not undone by the next save",
+  "upgrades merge into your saved edits > a waiting update names its release, and its merge is saved under that name",
+  "upgrades merge into your saved edits > an edit saved while an update waits keeps the update, and the merge takes the later edit too",
+  "upgrades merge into your saved edits > an install run again after a stop does not merge the same skill again",
+  "upgrades merge into your saved edits > taking the new release for a skill drops the update that waited for it",
+  "what an install says after saving first > a dry run names an edit not saved yet, since a real run saves it first, and saves nothing itself",
+  "what an install says after saving first > a no-terminal conflict after the save first says which skills it saved instead of saying nothing changed",
+  "what an install says after saving first > doctor reports a skill of your own that you deleted as removed, not as a mismatch"
+ ],
+ "test/install/mine-track.test.mjs": [
+  "local tracking for harness skill folders (Stage 1 PR 1.1) > sync include (--dry-run, --confirm, --cancel, exit-4 waiting, stale drift) and sync exclude"
+ ],
+ "test/install/mine-undo.test.mjs": [
+  "add > a plain skill folder is copied in as your own and loads in both harnesses; a flagged one is held; a name gskills ships is refused unless renamed",
+  "add > re-adding after removed copies succeeds without crashing, and new subdirectories are not world-writable",
+  "drop > without a terminal and without --yes it exits 2 naming --yes and restore; with --yes gskills' copy is back and recorded, and restore brings yours back",
+  "keep-local > a held skill goes on a local-only ref, status and the next save leave it there, and it says what GBrain sends",
+  "keep-local > a skill named followed can be kept local alongside refs/gskills/local/followed/...",
+  "keep-local > follow_overrides keeps save and undo from recreating the codex copy, and add --as handles CRLF, block scalars, missing name and size overflow",
+  "keep-local > undo, restore and drop do not recreate an omitted copy and refuse to overwrite a save-refused edit",
+  "undo and restore > an undo that fails before it changes anything leaves both copies as they were, and works when it is run again",
+  "undo and restore > restore puts back a named version",
+  "undo and restore > undo puts the earlier version into both copies a harness loads, and the undone version stays in the log, where restore finds it",
+  "undo and restore > undo with one version says drop goes back to gskills' copy, and an unsaved edit is saved before an undo"
+ ],
+ "test/install/mine.test.mjs": [
+  "gskills mine > a killed save leaves no lock or half-made ref, and the next save finishes the job",
+  "gskills mine > a save stopped between any two of its steps leaves one consistent state that the next save completes",
+  "gskills mine with a real install > the repository is made on the first edit, never at install, and holds only the user's own skills",
+  "gskills mine with a real install > without git, nothing is saved and installs still work"
+ ],
+ "test/install/plugin-edit.test.mjs": [
+  "a --take-upstream upgrade that stopped before the plugin was rebuilt finishes when it is run again",
+  "a copy Claude Code loads that a Codex-only upgrade left behind is not read as an edit and does not put the older skill back",
+  "a kept skill holding a link, edited only in the copy Claude Code loads, is kept and not a two-copy conflict",
+  "an edit in the copy Claude Code loads goes to set-aside with the skill when another source now provides it",
+  "an edit in the copy Claude Code loads stops an upgrade that changes the skill, then --keep-mine keeps it loaded and --take-upstream replaces it",
+  "an edit to Claude Code's plugin cache copy, which Claude Code does not read, is not reported or carried; damage to the loaded copy is repaired; an unregistered plugin reads as missing",
+  "an install with no record of what it built rebuilds the copy Claude Code loads, as before, and says where the earlier copy is",
+  "different edits in ~/.gskills/skills and in the copy Claude Code loads stop the install with both files named and nothing changed",
+  "with a terminal, the upgrade asks about an edit in the copy Claude Code loads, and keeping it keeps it loaded"
+ ],
+ "test/install/receipt.test.mjs": [
+  "a release folder from a later commit, Finder clutter and untracked files are each read correctly",
+  "a release that ships its manifest is checked before anything changes and its manifest is kept byte for byte",
+  "an install writes a sealed receipt, and doctor reports changed, missing and unknown skills without changing a file",
+  "an interrupted install is reported as partial, and running it again writes the receipt",
+  "doctor refuses to vouch for a receipt or manifest that is missing, unreadable, tampered with or from another install",
+  "doctor reports a file where a skill folder should be as changed, with no trace, and an interrupted first install as partial",
+  "gskills add and remove keep the install's source in the receipt, and a skill kept from a removed set reads as kept",
+  "with --json an install prints only JSON on standard output, and what a person reads on standard error"
+ ],
+ "test/install/release.test.mjs": [
+  "a release install that was killed is finished by running it again, or by installing another release",
+  "the drill: install a release, upgrade, restore the older one and keep an edited skill, on Claude Code and Codex, with no prompts",
+  "the installer that runs brings everything it imports > a release that lacks a helper the installer imports still installs, and its commands work",
+  "the installer that runs brings everything it imports > installing an older verified release with a newer installer leaves zero obsolete chunks in app/lib/core while keeping release-only skill helpers"
+ ],
+ "test/install/run-again.test.mjs": [
+  "an install killed part way through each step > killed in claude-hooks (at start): running it again finishes it",
+  "an install killed part way through each step > killed in claude-plugin (at touch): running it again finishes it",
+  "an install killed part way through each step > killed in claude-resolver (at start): running it again finishes it",
+  "an install killed part way through each step > killed in codex-dirs (at start): running it again finishes it",
+  "an install killed part way through each step > killed in codex-hooks (at start): running it again finishes it",
+  "an install killed part way through each step > killed in codex-resolver (at start): running it again finishes it",
+  "an install killed part way through each step > killed in guard (at start): running it again finishes it",
+  "an install killed part way through each step > killed in level (at start): running it again finishes it",
+  "an install killed part way through each step > killed in receipt (at touch): running it again finishes it",
+  "an install killed part way through each step > killed in runtime (at touch): running it again finishes it",
+  "an install killed part way through each step > killed in session-budget (at start): running it again finishes it",
+  "an install killed part way through each step > killed in skills (at touch): running it again finishes it",
+  "an install killed part way through each step > killed in verify (at start): running it again finishes it",
+  "removing a set with a skill the user edited, at a terminal > asks about that skill by name with its diff, and keeps or removes it as answered"
+ ],
+ "test/install/sets.test.mjs": [
+  "set changes after a plain install > a second install waits for the first: a live lock is refused, a stale one is cleared",
+  "set changes after a plain install > a set skill whose file was swapped for a link counts as edited, so remove asks first",
+  "set changes keep their scope across later commands > gskills level waits for a running install"
+ ],
+ "test/install/shared.test.mjs": [
+  "shared helpers for claude-code > a linked ~/.gskills/config folder is refused before anything changes, and the folder it points to is left alone",
+  "shared helpers for claude-code > an installed skill imports lib/ and reads config/models.json from every installed copy",
+  "shared helpers for claude-code > an upgrade keeps a model roster the user edited, or stops on a conflict the way it does for skills",
+  "shared helpers for claude-code > the Claude Code plugin copy follows a roster the user replaced with a link when the linked file changes",
+  "shared helpers for codex > a linked ~/.gskills/config folder is refused before anything changes, and the folder it points to is left alone",
+  "shared helpers for codex > an installed skill imports lib/ and reads config/models.json from every installed copy",
+  "shared helpers for codex > an upgrade keeps a model roster the user edited, or stops on a conflict the way it does for skills"
+ ],
+ "test/install/sync-stopped.test.mjs": [
+  "a scheduled sync of a pinned install says it is unfinished instead of up to date",
+  "gskills sync alone finishes what was killed > a repeated install with nothing newer out, killed in receipt (at touch, pin and hold left behind: false)",
+  "gskills sync alone finishes what was killed > a repeated install with nothing newer out, killed in skills (at start, pin and hold left behind: true)",
+  "gskills sync alone finishes what was killed > an update, killed in claude-plugin (at start, pin and hold left behind: false)",
+  "gskills sync alone finishes what was killed > an update, killed in receipt (at touch, pin and hold left behind: true)",
+  "gskills sync alone finishes what was killed > an update, killed in runtime (at touch, pin and hold left behind: false)",
+  "gskills sync alone finishes what was killed > an update, killed in skills (at touch, pin and hold left behind: true)"
+ ],
+ "test/install/uninstall.test.mjs": [
+  "uninstall changes nothing while an install is unfinished, or when it cannot ask",
+  "uninstall saves first, then leaves the history of your own skills and their held copies where they are"
+ ]
+}
