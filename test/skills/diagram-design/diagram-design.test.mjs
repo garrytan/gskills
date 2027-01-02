@@ -109,6 +109,37 @@ describe("diagram-design: svg audit rules", () => {
     expect(narrow.findings.find((f) => f.rule_id === "svg/text-too-small").severity).toBe("high");
   });
 
+  describe("contrast and see-through fills", () => {
+    const low = (figure) => auditSvg(figure).findings.filter((f) => f.rule_id === "svg/low-contrast").map((f) => f.evidence);
+    const onBlack = (rect, text = "") => svg('<style>:root{--clear:0}</style><rect width="400" height="200" fill="#ffffff"/><rect x="10" y="10" width="200" height="60" fill="#000000" ' + rect + '/><text x="20" y="40" font-size="16" font-family="Arial, sans-serif" fill="#ffffff" ' + text + '>Pending</text>');
+
+    test.each(['fill-opacity="0"', 'fill-opacity="0%"', 'fill-opacity="-1"', 'style="fill-opacity:var(--clear)"', 'opacity="0"', 'opacity="0.0"'])("white text on a black box with %s stands on the white page", (rect) => {
+      expect(low(onBlack(rect))).toMatchObject([{ foreground: "#ffffff", background: "#ffffff", ratio: 1 }]);
+    });
+
+    test("a box that lets most of the page through is mixed with it", () => {
+      expect(low(onBlack('fill-opacity="10%"'))).toMatchObject([{ background: "#e6e6e6" }]);
+    });
+
+    test.each(["", 'fill-opacity="1"', 'opacity="100%"', 'fill-opacity="90%"', 'opacity="bogus"', 'opacity="0oops"'])("white text on a black box with %p reads", (rect) => {
+      expect(low(onBlack(rect))).toEqual([]);
+    });
+
+    test.each(['fill="transparent"', 'fill-opacity="0"', 'fill-opacity="0%"', 'style="fill-opacity:0"'])("text with %s, as Visio lays over the letters it draws, is counted as not checked", (text) => {
+      const r = auditSvg(onBlack("", text).replace('fill="#ffffff" fill="transparent"', 'fill="transparent"'));
+      expect({ low: r.findings.filter((f) => f.rule_id === "svg/low-contrast"), labels: r.summary.labels, unchecked: r.summary.contrast_unchecked }).toEqual({ low: [], labels: 1, unchecked: 1 });
+    });
+
+    test("faint text is measured as faint", () => {
+      expect(low(onBlack("", 'fill-opacity="20%"'))).toMatchObject([{ background: "#000000", ratio: 1.66 }]);
+    });
+
+    test.each(['opacity="0"', 'opacity="0.0"', 'opacity="0%"'])("text with %s is hidden on purpose and not checked", (text) => {
+      const r = auditSvg(onBlack("", text));
+      expect({ labels: r.summary.labels, findings: r.findings.filter((f) => f.rule_id === "svg/low-contrast") }).toEqual({ labels: 0, findings: [] });
+    });
+  });
+
   test("contrast uses the shape under the label, the page colour, and both colour sets", () => {
     const onDark = svg('<rect x="0" y="0" width="400" height="200" fill="#111111"/><text x="20" y="40" font-size="16" font-family="Arial, sans-serif" fill="#222222">Hidden</text>');
     expect(auditSvg(onDark).findings.find((f) => f.rule_id === "svg/low-contrast").message).toContain("#222222 on #111111");

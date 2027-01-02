@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The `diagram-design` check of a figure sees through see-through boxes. A box with `fill-opacity="0"`, which PlantUML draws in its sequence diagrams, counted as solid, so readable labels were reported as black on black. Percentages such as `opacity="50%"` are understood too, and fully see-through text, which Visio lays over the letters it draws, is listed as not checked.
+
 - New `elinc` skill, in the `writing` set. Say "elinc", short for "explain like I have no context", and your agent explains a subject or its last answer to someone hearing about it for the first time: who the people are, where and when it happened, and why each part matters.
 
 - New `show-the-result` skill, in `work-habits`. Messages that say something is done name what was found, made or changed and link to it, in apps your agent builds and in its own replies.
