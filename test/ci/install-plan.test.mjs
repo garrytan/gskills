@@ -84,7 +84,7 @@ describe("which GBrain versions a pull request runs", () => {
   });
 
   test("required and advisory matrices stay separate, pinned to one GBrain commit each", () => {
-    expect(SHARDS).toBe(11);
+    expect(SHARDS).toBe(14);
     const full = matrix("full", GBRAIN, "1.2.3").include;
     expect(full.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
     expect([...new Set(full.map((m) => m.gbrain))]).toEqual(["floor", "stable", "none"]);
