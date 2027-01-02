@@ -35,9 +35,9 @@ jobs:
           bin=$(dirname "$(sudo readlink -f /proc/$pid/exe)")
           log=$(sudo sh -c "ls -t $bin/../_diag/Worker_*.log | head -1")
           echo "pid $pid log $log"
-          until sudo grep -q 'Shutting down the job server queue' "$log"; do sleep 1; done
+          until sudo grep -q 'JobRunner\] Shutting down the job serve[r] queue' "$log"; do sleep 1; done
           tell() {
-            { echo "== $(date -u +%T.%N) $1"; sudo ss -tnpoi state all | grep -A1 Runner; echo; sudo grep -n -A100000 'Shutting down the job server queue' "$log" | tail -n 400; echo "== listener"; sudo sh -c "tail -n 40 \$(ls -t $bin/../_diag/Runner_*.log | head -1)"; echo "== websocket and errors before"; sudo grep -n -i 'websocket\|ERR ' "$log" | head -60; } | sed -E 's/\?[^ "]*/?../g; s/[A-Za-z0-9_-]{60,}/../g' | tail -c 60000 > /tmp/told
+            { echo "== $(date -u +%T.%N) $1"; sudo ss -tnpoi state all | grep -A1 Runner; echo; sudo grep -n -A100000 'JobRunner\] Shutting down the job serve[r] queue' "$log" | tail -n 400; echo "== listener"; sudo sh -c "tail -n 40 \$(ls -t $bin/../_diag/Runner_*.log | head -1)"; echo "== websocket and errors before"; sudo grep -n -i 'INFO ResultServe[r]\|ERR  *[A-Z]' "$log" | head -60; } | sed -E 's/\?[^ "]*/?../g; s/[A-Za-z0-9_-]{60,}/../g' | tail -c 60000 > /tmp/told
             jq -n --rawfile t /tmp/told --arg n "diag $JOB $1" --arg s "$GITHUB_SHA" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:$n,summary:"how the job ends",text:$t}}' > /tmp/body
             curl -s -o /tmp/answer -w '%{http_code}\n' -X POST -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' --data @/tmp/body "https://api.github.com/repos/$GITHUB_REPOSITORY/check-runs"
           }
