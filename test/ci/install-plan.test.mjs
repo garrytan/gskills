@@ -804,7 +804,7 @@ describe("the outputs the workflow reads", () => {
         expect(job["runs-on"], key + " runs-on").toBe(paid ? LARGE[key] ?? UBICLOUD : key === "windows.yml:start" ? "windows-latest" : "ubuntu-latest");
         if (paid) {
           expect(hasPr, key + " runs on pull requests").toBe(true);
-          if (key !== "install.yml:result") expect([guard, PULL_REQUEST, "${{ !cancelled() && (" + guard + ") }}", "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")", "github.event_name != 'pull_request'"], key + " fork guard").toContain(job.if);
+          if (key !== "install.yml:result") expect([guard, PULL_REQUEST, "${{ !cancelled() && (" + guard + ") }}", "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")", "github.event.schedule != '41 * * * *' && (" + guard + ")", "github.event_name != 'pull_request'"], key + " fork guard").toContain(job.if);
           expect(job["timeout-minutes"], key + " time limit").toBeGreaterThan(0);
           expect(job.steps[0].run, key + " gives up on a broken connection early").toBe("sudo sysctl -w net.ipv4.tcp_retries2=4");
         }
@@ -826,7 +826,8 @@ describe("the outputs the workflow reads", () => {
   test("install.yml isolates install-advisory outside result, uses PR fail-fast and the expected machines, guards forks, and preserves the required install tests check", () => {
     const doc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8"));
     const guard = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository";
-    expect(doc.jobs.plan.if).toBe(guard);
+    const hourly = "github.event.schedule != '" + doc.on.schedule[1].cron + "'";
+    expect(doc.jobs.plan.if).toBe(hourly + " && (" + guard + ")");
     expect(doc.jobs.plan.permissions).toMatchObject({ contents: "read", actions: "read", "pull-requests": "read" });
     const checkout = doc.jobs.plan.steps.find((s) => String(s.uses || "").startsWith("actions/checkout@"));
     expect(checkout?.with?.["persist-credentials"]).toBe(false);
@@ -864,6 +865,7 @@ describe("the outputs the workflow reads", () => {
     const tools = doc.jobs["install-tools"];
     const shardSteps = doc.jobs["install-pull-request"].steps;
     expect(tools.name).toEndWith("(advisory)");
+    expect(tools.if).toBe("github.event_name != 'pull_request'");
     expect(tools["continue-on-error"]).toBe(true);
     for (const id of ["clis-cache", "gbrain-cache"]) {
       const looks = tools.steps.find((s) => s.id === id);
@@ -886,6 +888,7 @@ describe("the outputs the workflow reads", () => {
     expect(doc.on.schedule.some((entry) => typeof entry?.cron === "string" && entry.cron.trim().split(/\s+/).length === 5)).toBe(true);
     expect(Object.prototype.hasOwnProperty.call(doc.on, "workflow_dispatch")).toBe(true);
     expect(doc.concurrency?.group).toContain("github.event_name");
+    expect(doc.concurrency.group).toContain("github.event.schedule"); // the hourly run never cancels the daily one
 
     // Scheduled runs isolate plan/result check-run names with "(advisory)" so
     // daily schedule runs never overwrite failed push check-runs on main HEAD
@@ -911,7 +914,7 @@ describe("the outputs the workflow reads", () => {
     expect(wait.if).toBe("needs.plan.outputs.run == 'true'");
     expect(wait.env.MATRIX).toBe("${{ needs.plan.outputs.matrix }}");
     expect(decide.env.INSTALL).toBe("${{ steps.shards.outputs.install }}");
-    expect(doc.jobs.result.if).toBe("${{ !cancelled() }}");
+    expect(doc.jobs.result.if).toBe("${{ !cancelled() && " + hourly + " }}");
     expect(doc.jobs.result.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@"))).toBe(false);
     expect(String(decide.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');
     expect(String(marker.if ?? "")).toContain(guard);
