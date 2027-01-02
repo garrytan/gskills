@@ -73,7 +73,7 @@ test("every conditional job names its paths plainly and can be started by hand, 
     for (const p of paths) expect(p).toMatch(/^[\w./*-]+$/);
     expect([job, byHand]).toEqual([job, true]);
     const { if: condition } = Object.values(Bun.YAML.parse(files[file]).jobs).find((j) => j.name === job);
-    expect(condition).toMatch(/^(github\.event_name != 'schedule' && \()?github\.event_name != 'pull_request' \|\|/);
+    expect(condition).toMatch(/^(github\.event_name != 'schedule' && \(|\$\{\{ !cancelled\(\) && \()?github\.event_name != 'pull_request' \|\|/);
   }
 });
 

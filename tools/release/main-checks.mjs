@@ -28,8 +28,10 @@ export const REQUIRED = [
 
 const SHARDS = /^install tests \(GBrain (?!newest,).+, shard .+\)$/;
 const FLOOR = "release needs a stable GBrain floor";
-// Never looked up: install.yml's plan finds the earlier pass itself, and the floor job runs on version tags only.
-export const ELSEWHERE = [SHARDS, FLOOR];
+const DRY_RUNS = /^custody dry run \(.+\)$/;
+// Never looked up: install.yml's plan finds the earlier pass itself, the floor job runs on version tags only, and
+// "custody dry run on Docker" passes only when each of the dry runs did.
+export const ELSEWHERE = [SHARDS, FLOOR, DRY_RUNS];
 
 // Run only when their files change. When present they must be green; when absent, their last run counts.
 export const CONDITIONAL = [
@@ -41,6 +43,7 @@ export const CONDITIONAL = [
   "practice-job input tests",
   "custody tests",
   "custody dry run on Docker",
+  DRY_RUNS,
   "eval runner wrapper tests",
   "research tooling tests",
   "eval harness tests",
