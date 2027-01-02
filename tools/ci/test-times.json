@@ -1,0 +1,2124 @@
+{
+ "packages/core/test/a10-prohibition-acceptance.test.mjs": {
+  "rest": 2.8
+ },
+ "packages/core/test/applicability.test.mjs": {
+  "rest": 2.7
+ },
+ "packages/core/test/book-index.test.mjs": {
+  "rest": 4.8
+ },
+ "packages/core/test/complete-phrase.test.mjs": {
+  "rest": 1.5
+ },
+ "packages/core/test/compose.test.mjs": {
+  "rest": 4.6
+ },
+ "packages/core/test/converters.test.mjs": {
+  "rest": 0.7
+ },
+ "packages/core/test/core.test.mjs": {
+  "rest": 1.3
+ },
+ "packages/core/test/credentials.test.mjs": {
+  "rest": 0.2
+ },
+ "packages/core/test/entry-isolation.test.mjs": {
+  "rest": 0.2
+ },
+ "packages/core/test/giant-hub-ngram-fp.test.mjs": {
+  "rest": 0.9
+ },
+ "packages/core/test/hermes.test.mjs": {
+  "rest": 0.6
+ },
+ "packages/core/test/hook-lane-cold-budget.test.mjs": {
+  "rest": 0.8
+ },
+ "packages/core/test/host-block-budget.test.mjs": {
+  "rest": 0.3
+ },
+ "packages/core/test/host-regressions.test.mjs": {
+  "rest": 0.3
+ },
+ "packages/core/test/host-shadowed.test.mjs": {
+  "rest": 4.9
+ },
+ "packages/core/test/intent-cues.test.mjs": {
+  "rest": 0.2
+ },
+ "packages/core/test/lesson-boundary.test.mjs": {
+  "rest": 0.9
+ },
+ "packages/core/test/model-pricing.test.mjs": {
+  "rest": 0.3
+ },
+ "packages/core/test/negation-prohibition.test.mjs": {
+  "rest": 4.7
+ },
+ "packages/core/test/resolver-only-foundation.test.mjs": {
+  "rest": 3.0
+ },
+ "packages/core/test/router-v4.test.mjs": {
+  "rest": 3.2
+ },
+ "packages/core/test/runtime-state.test.mjs": {
+  "rest": 4.8
+ },
+ "packages/core/test/suggestion-consent.test.mjs": {
+  "rest": 0.2
+ },
+ "packages/core/test/timeout-replay.test.mjs": {
+  "rest": 0.2
+ },
+ "packages/core/test/turn-act.test.mjs": {
+  "rest": 1.7
+ },
+ "packages/core/test/wave1-fixes.test.mjs": {
+  "rest": 1.0
+ },
+ "packages/core/test/wave2a-handoff.test.mjs": {
+  "rest": 1.4
+ },
+ "test/bench/archive.test.ts": {
+  "rest": 2.1,
+  "slow": {
+   "the recount fails when an archived run lost a rows file or a row no longer matches its published total": 12.3
+  }
+ },
+ "test/bench/core-engine.test.ts": {
+  "rest": 5.9,
+  "slow": {
+   "partial failure, --counted --sets all failure guard, secret scrubbing, and README hygiene > --engine core --sets all writes both default and -with-sets tables with 40/40 cold-vs-warm parity in one --out directory": 12.5,
+   "partial failure, --counted --sets all failure guard, secret scrubbing, and README hygiene > output cleanup preserves unrelated rows-*.jsonl inputs inside --out and refuses collisions with generated filenames": 2.2,
+   "shipping v3 --engine core 40/40 cold-vs-warm parity, replay parity, and CLI parity > proves 40/40 canonical scoreRow cold-vs-warm parity on shipping v3 across claude-code and codex": 11.2,
+   "shipping v3 --engine core 40/40 cold-vs-warm parity, replay parity, and CLI parity > proves identical session replay deduplication, budget exhaustion, and spend between warm coreEngine and cold coreColdEngine": 8.1
+  }
+ },
+ "test/bench/counted.test.ts": {
+  "rest": 0.3
+ },
+ "test/bench/distractors.test.ts": {
+  "rest": 0.3
+ },
+ "test/bench/gate.test.ts": {
+  "rest": 5.3
+ },
+ "test/bench/integration.test.ts": {
+  "rest": 0.2,
+  "slow": {
+   "bench against a real GBrain > measures OpenClaw alone and crowded with the plugin's top_k 3 and description floor, identical through the CLI": 7.0,
+   "bench against a real GBrain > runs both setups through the CLI and the in-process resolver with identical results": 6.4
+  }
+ },
+ "test/bench/prereg.test.ts": {
+  "rest": 0.6
+ },
+ "test/bench/recount.test.ts": {
+  "rest": 5.4,
+  "slow": {
+   "Amendment 22 reset recount pairs recorded ids directly even when later row edits remove a held-out row": 3.1,
+   "a catalog that moved after pub-1 skips its re-scoring instead of failing the recount": 3.1
+  }
+ },
+ "test/bench/resolver-prod-regressions.test.ts": {
+  "rest": 1.7,
+  "slow": {
+   "offline live execution against @gskills/core and CLI > red-pair suite executes real CLI + core offline with block_parity and separated failure classes": 5.3,
+   "safety mode blocks harm that cannot be undone and reports the rest (Amendment 250) > every paired case blocks a turn that grants permission in one place and denies it in another": 5.4,
+   "safety mode blocks harm that cannot be undone and reports the rest (Amendment 250) > the paired cases pass a missed suggestion and a harmless list difference, and block a leak, a list that could hide one or a missing case": 5.3
+  }
+ },
+ "test/bench/rows.test.ts": {
+  "rest": 0.2
+ },
+ "test/bench/score.test.ts": {
+  "rest": 0.2
+ },
+ "test/bench/sets.test.ts": {
+  "rest": 5.5,
+  "slow": {
+   "a run with --sets > a failed optional-set table is reported on its own and keeps the default results and exit code": 1.2,
+   "a run with --sets > a named set adds only that set": 1.4,
+   "a run with --sets > measures a second table that gates nothing, and the exit code comes from the default set only": 1.4,
+   "a run with --sets > without --sets there is no second table": 1.1
+  }
+ },
+ "test/bench/skills.test.ts": {
+  "rest": 0.2
+ },
+ "test/bench/stats.test.ts": {
+  "rest": 0.2
+ },
+ "test/check/action-pins.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/advisory.test.mjs": {
+  "rest": 3.7
+ },
+ "test/check/brain-modes.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/catalog.test.mjs": {
+  "rest": 0.3
+ },
+ "test/check/composes.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/content-policy.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/contract-lines.test.mjs": {
+  "rest": 0.4
+ },
+ "test/check/contract.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/daily-task-manager-hardening.test.mjs": {
+  "rest": 0.6
+ },
+ "test/check/env-keys.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/eval-and-research-hygiene.test.mjs": {
+  "rest": 0.7
+ },
+ "test/check/frontmatter.test.mjs": {
+  "rest": 1.5
+ },
+ "test/check/gfm-tables.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/guard.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/helper-closure.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/install-profile.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/install-sets.test.mjs": {
+  "rest": 0.3
+ },
+ "test/check/issue-form.test.mjs": {
+  "rest": 0.3
+ },
+ "test/check/jobs.test.mjs": {
+  "rest": 0.4
+ },
+ "test/check/link-closure.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/mech-clean-room.test.mjs": {
+  "rest": 0.3
+ },
+ "test/check/new-check.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/page-types.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/phrasing.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/provenance-rule.test.mjs": {
+  "rest": 1.9
+ },
+ "test/check/release-manifest.test.mjs": {
+  "rest": 0.7,
+  "slow": {
+   "a release build of this repository records every check it ran, and a full check run vouches for them": 37.8
+  }
+ },
+ "test/check/run.test.mjs": {
+  "rest": 0.8,
+  "slow": {
+   "the repository itself passes every check": 18.0
+  }
+ },
+ "test/check/sensitive-data.test.mjs": {
+  "rest": 0.4
+ },
+ "test/check/skill-local-refs.test.mjs": {
+  "rest": 0.2
+ },
+ "test/check/subprocess-timeout-floor.test.mjs": {
+  "rest": 0.2
+ },
+ "test/ci/install-plan.test.mjs": {
+  "rest": 1.4
+ },
+ "test/ci/main-checks.test.mjs": {
+  "rest": 2.0
+ },
+ "test/ci/release-train.test.mjs": {
+  "rest": 4.2,
+  "slow": {
+   "release-train.yml > waiting for main's own checks > the wait ends after 60 minutes, inside the job's time limit": 2.0
+  }
+ },
+ "test/ci/test-timeouts.test.mjs": {
+  "rest": 0.7
+ },
+ "test/ci/upgrade-check.test.mjs": {
+  "rest": 0.2
+ },
+ "test/coverage/coverage.test.ts": {
+  "rest": 0.3
+ },
+ "test/gate/gate.test.mjs": {
+  "rest": 1.8
+ },
+ "test/gate/harness.test.mjs": {
+  "rest": 1.6
+ },
+ "test/gate/safety-diff.test.mjs": {
+  "rest": 0.3
+ },
+ "test/gate/sandbox.test.mjs": {
+  "rest": 4.7,
+  "slow": {
+   "a helper script's writes outside the world vanish with the call, and nothing it starts outlives it": 2.3
+  }
+ },
+ "test/gate/units.test.mjs": {
+  "rest": 2.1
+ },
+ "test/gate/wiring-opt-memory.test.mjs": {
+  "rest": 0.2
+ },
+ "test/harness-proof/proof.test.mjs": {
+  "rest": 6.0,
+  "slow": {
+   "Hermes harness-proof: pinning, strict parser, normalized pricing, and floor smoke > mock Hermes offline + --hermes-floor-smoke + --hard-cap + unknown-model fail-fast run cleanly at $0": 13.9,
+   "Pass-1 security, containment, parser, budget & uninstall hardening > missing-key --live with failed offline discovery fails even under --allow-partial": 2.8,
+   "Pass-3 Captain-ruled polish (#1-#5, #7) > #5 timed-out uncapped Grok trial with partial cost_usd still triggers budget halt before trial 2": 6.9,
+   "sandbox isolation, closed stdin, missing key exit 4, no-rebill render, missing Bun > host-XDG non-mutation and --live exit 4 (HP_LIVE_SKIPPED) on missing key with mock Muse binary": 5.6
+  }
+ },
+ "test/install/availability.test.mjs": {
+  "rest": 4.9,
+  "slow": {
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > Fix #7: custom GSKILLS_HOME remedies use homeCommand() and checkout install.mjs (never $GSKILLS_HOME/app/install.mjs)": 2.4,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > Grok Bot-only recommends --with-brain (never link-brain), distinguishes host-only, and executes cleanly": 10.3,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > PDF readiness mirrors GSKILLS_PDF_ENGINE (7 engines) separate from routing, and bad --catalog lists valid catalogs": 2.3,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > Pass 1 regressions: linkedEnvironment FIFO/non-string safety, schema validation, readRegularFileBounded negative paths, and assertNoSymlinkSegments": 2.1,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > a mixed Grok Bot remedy preserves Codex hooks and recognizes unmanaged workflows": 6.0,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > disabled, host-shadowed, compound, --dir local view, and unknown typo remedies work end-to-end": 7.0,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > explicit --catalog without --harness resolves local-only Gemini catalog on a linked GBrain install": 2.7,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > failed grok-bot harness record before active codex does not break default skills tree or resolve, and loadInstallMetadata wraps non-ENOENT errors": 1.8,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > linked GBrain corrupt or missing catalog advice uses gbrain while local override harnesses keep gskills": 2.2,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > malformed metadata returns GSKILLS_METADATA_UNREADABLE with scrubbed stderr JSON, safe Fix #7 remedies, and zero writes": 2.6,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > metadata hardening regressions: symlinked GSKILLS_HOME, Grok Bot recovery preserves opt-in sets, --dir FIFO/bad state, corrupt receipt, OS error causes, stale catalog on Grok Bot, and index build --help": 16.8,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > missing Grok Bot workflows directory fails closed instead of showing Codex skills as available": 2.1,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > missing receipts give a working rebuild and incomplete catalogs (receipt.json without index.bin) are excluded from valid_catalogs": 2.2,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > mixed Grok Bot remedies preserve harnesses and profile across standalone, local GBrain, bridge, missing ops, and host-only": 12.8,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > remote profile skips (host-only, missing ops, and R10 remote_metadata_missing) explain accurately and opt-in executes": 2.4,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > standalone OpenClaw explains host-only opt-in for brain-export and both offered steps work end-to-end": 5.4,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > standalone OpenClaw workspace recovery uses a remote profile and a supplied launcher": 2.7,
+   "skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation > standalone, standalone->link, and fresh linked preserve defaults, sets --skills/--help/unknown-flag, and execute printed fixes": 9.7
+  }
+ },
+ "test/install/bun-missing.test.mjs": {
+  "rest": 5.4,
+  "slow": {
+   "a relative BUN_INSTALL, in a folder with its own toolchain/bin > gskills sync runs nothing from it, saves nothing from it and leaves its files alone": 4.5,
+   "a relative BUN_INSTALL, in a folder with its own toolchain/bin > install and uninstall keep the user's own gskills in ~/.bun/bin: edited command": 2.6,
+   "a relative BUN_INSTALL, in a folder with its own toolchain/bin > install, status, doctor and hooks run nothing from it and leave its files alone": 3.1,
+   "a relative BUN_INSTALL, in a folder with its own toolchain/bin > the session-start hook of an install with GBrain does not run its gbrain": 0.9,
+   "a relative BUN_INSTALL, in a folder with its own toolchain/bin > uninstall leaves its files and the command in ~/.bun/bin alone": 1.1,
+   "an install stopped because Bun was missing > running the installer again once Bun is there finishes it, with the user's settings kept": 2.2,
+   "installing without Bun > \"node install.mjs\" uses ~/.bun/bin/bun when Bun is not on PATH": 0.9,
+   "installing without Bun > an older Bun still installs, and the installer and doctor say to update it": 1.2
+  }
+ },
+ "test/install/claude-floor.test.mjs": {
+  "rest": 5.6
+ },
+ "test/install/claude-plugin-materialize.test.mjs": {
+  "rest": 4.6,
+  "slow": {
+   "Claude Code 2.1.337 plugin materialization, lifecycle, and doctor checks > gskills mine refresh, gskills sync, re-install, and gskills mine unlink update/clean materialized copies without touching the source repo": 4.6,
+   "Claude Code 2.1.337 plugin materialization, lifecycle, and doctor checks > gskills uninstall (partial --harness claude-code and full) cleans up materialized copies without touching the linked source repo": 3.3,
+   "Claude Code 2.1.337 plugin materialization, lifecycle, and doctor checks > red-team & specialist hardening: containment guards, CLI negative guards, read-only mine link, ANSI list parsing, collision safety, and cron claude-not-found retry": 5.1,
+   "Claude Code 2.1.337 plugin materialization, lifecycle, and doctor checks > regression: partial Claude uninstall preserves plugin-only edits, unavailable linked sources retain registration, and idle sync retries failed Claude refreshes": 3.7,
+   "Claude Code 2.1.337 plugin materialization, lifecycle, and doctor checks > single-skill git repo excludes .git, same-version cache repair heals, local edits preserved/backed up, and corrupt sources.json fails closed": 4.0
+  }
+ },
+ "test/install/codex-migration-and-setup.test.mjs": {
+  "rest": 5.8,
+  "slow": {
+   "Codex install/upgrade symlink migration and setup status > 1. exact 65 + 54 fixture: reproduces skips, previews accurately, adopts 54 cleanly, doctor verifies 119 managed & 0 skips, targets untouched": 3.6,
+   "Codex install/upgrade symlink migration and setup status > 10. regression guards: --migrate-codex apply --dry-run is rejected, co-installed harnesses & printed apply command preserve all harnesses, and a folder made in a moved link's place is kept": 9.3,
+   "Codex install/upgrade symlink migration and setup status > 12. follow-override preview/apply token matches, fresh Codex home works, and Apply command preserves flags": 5.1,
+   "Codex install/upgrade symlink migration and setup status > 14. --standalone installs over an unfinished install with a broken GBrain, and OpenClaw refreshIndex receives resolved fallback Bun env": 2.5,
+   "Codex install/upgrade symlink migration and setup status > 4. user-edit conflicts: locally_modified ONLY with known base, real user directory never displaced, chained/broken links held back": 2.3,
+   "Codex install/upgrade symlink migration and setup status > 5. a failed migration leaves Codex using its exact previous working set, and applying it again finishes": 5.1,
+   "Codex install/upgrade symlink migration and setup status > 6. second run after migration is a complete idempotent no-op with zero mutations and zero redundant backups": 2.9,
+   "Codex install/upgrade symlink migration and setup status > 7. next normal gskills sync updates adopted skills automatically when upstream changes": 15.9,
+   "Codex install/upgrade symlink migration and setup status > 8. Bun/GBrain runtime resolution reports underlying error + selected binaries, prefers newer ~/.bun/bin/bun, and --standalone works cleanly without fake GBRAIN_HOME": 2.8,
+   "Codex install/upgrade symlink migration and setup status > 9. Codex app-bundled vs shell CLI displayed separately; distinct installed/indexed, hooks-wired, hooks-approved, guard status; never auto-approves hooks or rewrites unrelated MCP settings": 6.1
+  }
+ },
+ "test/install/compose-cli-closure.test.mjs": {
+  "rest": 5.6,
+  "slow": {
+   "gskills skills resolve & tree CLI inspection, ephemeral local views, legacy index & read-only errors > Grok-only & Muse-only hookless installs support skills resolve (slug & --text) and skills tree via ephemeral local view with ZERO mutations": 6.7,
+   "gskills skills resolve & tree CLI inspection, ephemeral local views, legacy index & read-only errors > Pass-1 & Pass-2 hardening: --explain-target, text group counts, offline embed isolation, verified index.bin catalog inspection, harness defaults, optional deprecated -> optional_omitted, real upgrade removal warning, and doctor catch branch": 14.0,
+   "gskills skills resolve & tree CLI inspection, ephemeral local views, legacy index & read-only errors > detects legacy catalog receipts without composes metadata (composes_unsupported_by_index) and maps core errors to read-only CLI errors": 3.6
+  }
+ },
+ "test/install/doctor-git.test.mjs": {
+  "rest": 1.2,
+  "slow": {
+   "doctor warns when skills are kept only on this machine or not in git, changes nothing, and each printed fix clears its warning": 3.0
+  }
+ },
+ "test/install/errors.test.mjs": {
+  "rest": 2.8,
+  "slow": {
+   "the error contract > read-only CLI commands, migrate preview, and dry-run remote probes crash cleanly with zero trace files": 4.3
+  }
+ },
+ "test/install/evals-isolation.test.mjs": {
+  "rest": 6.0,
+  "slow": {
+   "release manifest v3/v4 compatibility and pin-preserving upgrade refusal > v4 manifest builds, verifies, installs, and supports follow-up set changes when skills/<slug>/evals/ exists": 1.9
+  }
+ },
+ "test/install/follow-fetch.test.mjs": {
+  "rest": 5.2,
+  "slow": {
+   "budgets > a 60 MB file outside the skills is never downloaded, and one inside stops the fetch and keeps nothing": 6.8,
+   "budgets > a long history stays within budget, and too many tree entries stop before any file is read": 1.4,
+   "the cache, the host and the clock > one deadline covers the whole fetch, and a fetch past it keeps nothing": 1.5
+  }
+ },
+ "test/install/follow-updates.test.mjs": {
+  "rest": 6.1,
+  "slow": {
+   "changing followed sources > --replace-source moves to a new source in one change and forgets the old one's updates": 1.2,
+   "edits to followed copies > an edit in each of the three places is saved keep-local before taking theirs, and never reaches a branch": 1.2,
+   "second review fixes > undoing a --replace-source move is refused once the old source was followed again": 0.9,
+   "the daily look for new versions > --pin keeps a source on its approved version with no look, and auto off stops the daily look": 1.1,
+   "the daily look for new versions > a commit that changes nothing a skill loads is never shown, and a change to a helper it references is": 1.3,
+   "the daily look for new versions > a new commit is named at the next session start, loads only after yes, and is not asked about again after no": 2.0,
+   "the daily look for new versions > a rewritten history needs a full yes, and a source that is gone keeps the approved copy with its next step": 0.7,
+   "the daily look for new versions > ten sources keep a session start inside its window, leave nothing running, and two sessions at once fetch once": 1.8
+  }
+ },
+ "test/install/follow.test.mjs": {
+  "rest": 6.0,
+  "slow": {
+   "following a source > two follows at once, and a follow beside an unfollow, lose nothing": 0.5,
+   "gskills follow asks a person > without a terminal, or inside an agent harness, it returns NEEDS_PERSON with the exact command and changes nothing": 0.7,
+   "keeping what is already there > a Codex session start holds an unedited private source out before GBrain reads it, and leaves an edited one in place": 0.5,
+   "names and paths > two sources with different bytes at one helper path are refused, and the same bytes share it": 0.6,
+   "names and paths > unfollowing a source while the other is held out of Codex finishes and takes the folder out of GBrain's list": 0.4,
+   "recovery > an edit to source A survives following B and resuming B, and is saved to your history before unfollowing A": 0.5,
+   "recovery > uninstalling gskills leaves no followed plugin enabled and keeps an edited followed copy": 0.4
+  }
+ },
+ "test/install/from-gbrain.test.mjs": {
+  "rest": 6.2,
+  "slow": {
+   "GBrain's own setup of the program > is done in full where it is missing or belongs to another place": 9.3,
+   "GBrain's own setup of the program > is not redone where it is there, so hooks declined with --no-hooks stay away, also in a later update": 3.3,
+   "a first install > finds the gbrain that called it when that one is not on PATH": 2.0,
+   "a first install > goes only into the programs GBrain named": 2.1,
+   "a first install > is no pinned release, so its updates go on as usual": 3.8,
+   "a first install > puts the skills there at level 0 without a question, and starts the counts for somebody new": 4.5,
+   "a first install > starts GBrain's setup once, with a mark that stops it from starting gskills again": 2.1,
+   "a first install > works with no network at all": 2.1,
+   "a second program, when somebody asks GBrain for it > is added by the installed gskills, which keeps its version, its level, its choice and what is there": 3.6,
+   "a second program, when somebody asks GBrain for it > is finished by the next call after one that was stopped": 14.9,
+   "somebody who had gskills before > comes back after an uninstall when somebody asks for it, with their answer about the counts": 3.3,
+   "somebody who had gskills before > is left alone after an uninstall": 2.4,
+   "somebody who had gskills before > is left alone after an uninstall that followed a stopped install": 2.4,
+   "somebody who had gskills before > keeps it byte for byte when it is installed": 2.4,
+   "taking the skills away again > ends well for somebody with no other skills, and GBrain stops suggesting them": 2.4,
+   "taking the skills away again > from one program stops the suggestions there and nowhere else": 2.1,
+   "taking the skills away again > keeps the suggestions for skills of the person's own": 2.1,
+   "the counts stay off, and off is saved > for somebody who only updated GBrain, in Los Angeles, whatever else GBrain passes": 7.0,
+   "the counts stay off, and off is saved > in CI": 4.0,
+   "the counts stay off, and off is saved > until they say yes in Europe, or when GBrain asked": 8.3,
+   "the counts stay off, and off is saved > when GBrain says new but its folder has older files": 4.0,
+   "the counts stay off, and off is saved > when GBrain says new but its folder is older": 4.1,
+   "the counts stay off, and off is saved > when GBrain says nothing about counts, or off": 7.9,
+   "the counts stay off, and off is saved > when GBrain's counts were turned on by hand": 3.8,
+   "the counts stay off, and off is saved > when GBrain's folder is a link to an older one": 3.8,
+   "the counts stay off, and off is saved > when GBrain's own counts are off": 4.1,
+   "the counts stay off, and off is saved > when GBrain's settings can't be read": 3.9,
+   "the counts stay off, and off is saved > when a call for somebody who updated GBrain comes while one for somebody new still installs": 4.6,
+   "the counts stay off, and off is saved > when another call or another install came first while this one waited for the network": 5.3,
+   "the counts stay off, and off is saved > when its brain was made before today": 4.1,
+   "the counts stay off, and off is saved > when somebody turned GBrain's counts on long ago": 4.0,
+   "the counts stay off, and off is saved > when somebody turns them off while it installs": 1.8,
+   "the counts stay off, and off is saved > when the clock was set back": 3.8,
+   "the counts stay off, and off is saved > when this is a second brain, in another folder": 4.0,
+   "the counts stay off, and off is saved > with DO_NOT_TRACK=1": 3.8,
+   "the counts stay off, and off is saved > with GBRAIN_TELEMETRY=off": 3.9,
+   "when it can't finish > GBrain is killed while GSkills installs: nobody shows the notice, so the counts stay off": 3.6,
+   "when it can't finish > a wrong call exits 2 and installs nothing": 1.8,
+   "when it can't finish > it installs nothing from an archive with a changed skill": 1.0,
+   "when it can't finish > it says which step failed, saves off and sends nothing": 3.3,
+   "when it can't finish > it stops at the time limit, leaves no process, and the next call finishes the job with the counts off": 20.9,
+   "when it can't finish > it stops with everything it started when GBrain tells it to": 4.2
+  }
+ },
+ "test/install/gbrain-default.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "a skill that joins the default set for installs with GBrain > a skill turned off stays off": 19.1,
+   "a skill that joins the default set for installs with GBrain > a user's own folder in gskills' skills folder is left as it is": 19.6,
+   "a skill that joins the default set for installs with GBrain > a user's own skill of the same name is left as it is": 23.9,
+   "a skill that joins the default set for installs with GBrain > an existing install gets it with the update, and removing its old set keeps it": 31.4,
+   "a skill that joins the default set for installs with GBrain > an install without GBrain still gets it only with its old set": 3.0
+  }
+ },
+ "test/install/gemini.test.mjs": {
+  "rest": 4.6,
+  "slow": {
+   "T18: Native Gemini CLI (--resolver-only) installer > explicit --gemini-home works, preserves recorded gemini_home across env-free re-runs, and coexists with Hermes fallback in config.json": 3.0,
+   "T18: Native Gemini CLI (--resolver-only) installer > installs into GEMINI_CLI_HOME with ms timeouts, context.includeDirectories, strict JSON hooks, AfterTool dormancy, check collision scan, and scoped rollback/uninstall": 1.7,
+   "T18: Native Gemini CLI (--resolver-only) installer > regression: --config-plan preserves active record, literal includeDir removal keeps user symlink alias, a reinstall keeps settings edits, and installedRoots uses recorded gemini_home": 1.7,
+   "T18: Native Gemini CLI (--resolver-only) installer > regression: GSKILLS_SETTINGS_CORRUPT preflight, auto-detected Gemini graceful skip, narrowing guard, and Hermes fallback under separate GSKILLS_STATE_ROOT": 2.2
+  }
+ },
+ "test/install/grok-bot.test.mjs": {
+  "rest": 5.5,
+  "slow": {
+   "Grok Bot --with-brain remote adapter seam, fail-closed gating, redaction, and --no-with-brain > mock remote gbrain launcher enforces read-only vs read+write capabilities, older-host capabilities fallback, PATH preamble, fail-closed unaudited gating, and --no-with-brain set-aside": 2.3,
+   "Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor, crashes, uninstall partial+full+dry-run, and mixed-harness coexistence > Pass-3 hardening regressions: bridge transport allowlist, --gbrain-root > GBRAIN_BIN, always-bound PATH prepend, desiredDigest concurrent-file protection, scoped detach -> full uninstall preservation, doctor same-commit fix hint, lstat unmanaged collision fast-path, skills on gbDir scoping, and uninstall help": 8.0,
+   "Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor, crashes, uninstall partial+full+dry-run, and mixed-harness coexistence > Pass-3 regressions: multi-harness doctor repairCmd, dual active+pending_detach full uninstall, preserved merge over pending/relocated priorGrokBot, and recovery of what a stopped install wrote": 1.9,
+   "Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor, crashes, uninstall partial+full+dry-run, and mixed-harness coexistence > ambient GBRAIN_BIN env does not override --brain-bridge, and repeated set-aside preview matches suffixed apply path": 2.8,
+   "Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor, crashes, uninstall partial+full+dry-run, and mixed-harness coexistence > installing again over an older gskills' partial Grok Bot apply adopts claimed slots and finishes partial mkdir slots without orphaning": 1.7,
+   "Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor, crashes, uninstall partial+full+dry-run, and mixed-harness coexistence > mixed-harness coexistence: Codex (--set default) + Grok Bot projects all 89 workflows resolving backing scripts via paths.skills and paths.app": 5.3,
+   "Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor, crashes, uninstall partial+full+dry-run, and mixed-harness coexistence > scoped detach of sole grok-bot harness refuses silent auto-detect on subsequent bare install, and sync does not mkdir unmounted workflows parent": 1.8,
+   "Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor, crashes, uninstall partial+full+dry-run, and mixed-harness coexistence > skills off/on digest guard + re-render, --take-upstream-skill on edited workflow, doctor mismatch codes, and uninstall --dry-run + scoped detach + full uninstall keepDir": 4.0,
+   "Grok Bot collision guards, reserved names, symlinks, TOCTOU, and root isolation > protects built-in reserved names, --grok-bot-reserved add/clear, preexisting folder/file/symlinks, and refuses unsafe relocation or env drift": 1.3,
+   "Grok Bot full standalone catalog projection, space paths, lint, and real offline execution > --set narrows Grok Bot projection and --all restores all 89": 3.0,
+   "Grok Bot full standalone catalog projection, space paths, lint, and real offline execution > default fresh install passes gskills doctor and status for the full standalone catalog under space-containing paths": 1.5,
+   "Grok Bot full standalone catalog projection, space paths, lint, and real offline execution > default fresh install projects the full standalone catalog under a space-containing GSKILLS_HOME, passes YAML round-trip + reverse lint, runs scripts from an unrelated cwd, and passes installed review": 2.1
+  }
+ },
+ "test/install/grok.test.mjs": {
+  "rest": 5.5,
+  "slow": {
+   "Grok Build plugin-host lifecycle > a failed Grok upgrade finishes when it is run again, and v1 can be installed over it": 2.3,
+   "Grok Build plugin-host lifecycle > a skill whose SKILL.md is deleted in Grok's installed plugin copy gets it back with the edit, and a new file there is kept": 1.6,
+   "Grok Build plugin-host lifecycle > asymmetric per-host left_out collisions isolate Grok personal skill without dropping it from Claude Code": 0.9,
+   "Grok Build plugin-host lifecycle > dereferences allowed mine-linked skills, refuses escaping symlinks, and refreshes Grok plugin on Day-2 mine save": 1.8,
+   "Grok Build plugin-host lifecycle > doctor flags a Grok bundle that is stale, unrecorded, or behind the installed skills": 1.1,
+   "Grok Build plugin-host lifecycle > fresh --harness grok installs isolated local bundle with --trust, zero ~/.agents/skills writes, intact lib/ imports, and zero-subprocess status": 0.9,
+   "Grok Build plugin-host lifecycle > fresh auto-detect installs grok (respecting --skip-harness); rerun without --harness preserves prior harnesses and offers union": 1.6,
+   "Grok Build plugin-host lifecycle > install repairs an owned Grok registration whose cached package was deleted": 1.3,
+   "Grok Build plugin-host lifecycle > mine preview and no-op leave the live package untouched; untrack unloads a linked skill": 2.6,
+   "Grok Build plugin-host lifecycle > mine save and mine undo refresh Grok bundle, and skip conflicting plugin edits": 2.7,
+   "Grok Build plugin-host lifecycle > missing grok CLI routes uninstall into deferredHarnesses and completes cleanly once CLI returns": 0.9,
+   "Grok Build plugin-host lifecycle > narrowing --harness drops grok (or records pending_detach if CLI is missing) and removing claude-code keeps grok bundle intact": 2.8,
+   "Grok Build plugin-host lifecycle > narrowing keeps live bytes rather than the unedited staged copy": 1.3,
+   "Grok Build plugin-host lifecycle > preview refuses a foreign plugin before any write, and skipping the last host never auto-enrolls another": 0.9,
+   "Grok Build plugin-host lifecycle > pruneGrokPluginConfig removes only gsk while preserving other plugins, sections, and comments": 3.0,
+   "Grok Build plugin-host lifecycle > refreshPluginHosts skips on live install.lock, reclaims stale lock, refuses foreign plugin inside GSKILLS_HOME, and uninstall detaches failed owned host": 1.4,
+   "Grok Build plugin-host lifecycle > saved personal edits survive keep-mine and personal collisions stay excluded after refresh": 1.9,
+   "Grok Build plugin-host lifecycle > soft-fails auto-detected grok alongside claude-code, hard-fails explicit --harness grok, and exits non-zero when 0 harnesses end usable": 1.2,
+   "Grok Build plugin-host lifecycle > take-upstream never replaces a personal skill edited in claude-code": 2.8,
+   "Grok Build plugin-host lifecycle > take-upstream never replaces a personal skill edited in grok": 2.0,
+   "Grok Build plugin-host lifecycle > works around Grok 1.0.104 stale plugin update bug via owned reinstall while preserving user plugin disablement": 1.3
+  }
+ },
+ "test/install/guard-check-run.test.mjs": {
+  "rest": 0.2
+ },
+ "test/install/guard-codex.test.mjs": {
+  "rest": 2.7,
+  "slow": {
+   "install, commands, doctor and uninstall with Codex > a Codex-only install guards Codex and leaves Claude Code's settings alone; a Codex older than the tested version gets the reminder only, and says so": 43.7,
+   "install, commands, doctor and uninstall with Codex > an install for both harnesses guards each Codex server, says so, and uninstall takes out only gskills' entries": 40.8,
+   "install, commands, doctor and uninstall with Codex > an install whose Codex check cannot answer is applied and reports the guard as partial, with Codex unchanged": 36.0,
+   "install, commands, doctor and uninstall with Codex > codex:<server>/<tool> allow, lock and reset change one Codex server, survive a level change and a reinstall, and bad targets change nothing": 47.1,
+   "install, commands, doctor and uninstall with Codex > doctor fails on a gskills table left under a server the file no longer defines, naming its lines, and guard sync takes it out": 34.4,
+   "install, commands, doctor and uninstall with Codex > uninstall defers Codex hook cleanup when config.toml is a non-regular file (FIFO) and finishes cleanly on retry": 23.7,
+   "install, commands, doctor and uninstall with Codex > uninstall keeps state.json (0600) and guard backups when Codex cleanup fails, reports indented/single-quoted and pending priors, and succeeds on retry": 26.0
+  }
+ },
+ "test/install/guard-default.test.mjs": {
+  "rest": 0.5,
+  "slow": {
+   "a real install at level 2 locks nothing, and one over an earlier release's lock takes it out, with status and doctor clean": 38.3
+  }
+ },
+ "test/install/guard.test.mjs": {
+  "rest": 0.5,
+  "slow": {
+   "install, level and uninstall > a Claude Code older than the tested version gets the reminder only, and says so": 19.3,
+   "install, level and uninstall > a deleted guard.json in the installed copy keeps the rules; installing a release without one takes them out": 22.0,
+   "install, level and uninstall > a person's hand deletion shows in status and doctor as removed, not confirmed until gskills guard allow": 22.5,
+   "install, level and uninstall > after a hand deletion, lock on a table tool, and allow or reset on a locked tool, each settle the tool": 20.4,
+   "install, level and uninstall > after a hand deletion, the command the message names guards the tool again: reset for a table tool, lock for one added with lock": 18.9,
+   "install, level and uninstall > allow, lock and reset change one tool on every server, survive an upgrade, and a server-specific target, or a Codex one without Codex, is refused": 23.9,
+   "install, level and uninstall > an install whose guard write found the settings file busy keeps the other program's edit, also when it is run again": 22.7,
+   "install, level and uninstall > an install whose guard write was refused and that stops later runs the guard again when it is run again, and reports it": 22.7,
+   "install, level and uninstall > an installed copy runs the guard after the checkout is gone; doctor reports a corrupted table; a release with no table is reminder only": 42.8,
+   "install, level and uninstall > doctor reads the Claude Code version from the last guard sync, so a rule gone after an upgrade is reported": 18.1,
+   "install, level and uninstall > doctor reports a guard that should be on but was never written, when the install could not write the settings file": 19.2,
+   "install, level and uninstall > gskills level syncs the guard, and guard off survives a level change and a reinstall": 22.9,
+   "install, level and uninstall > install after gskills guard on guards every table tool, names what changed, and uninstall takes out only gskills' rules": 22.6,
+   "install, level and uninstall > two spellings of one tool keep one entry: lock and allow use the spelling gskills already knows": 19.4,
+   "install, level and uninstall > uninstall at level 1 with an unusable Claude settings directory retains state and follow records for retry": 17.2,
+   "install, level and uninstall > uninstall keeps state.json (0600) and guard backups when Claude Code cleanup fails, and finishes on retry": 29.0,
+   "install, level and uninstall > uninstall preserves a symlinked Claude settings.json and retains followed plugin records until retry succeeds": 22.3,
+   "install, level and uninstall > uninstall retains failed Claude followed plugin records when settings.json is malformed JSON and cleans them on retry": 23.6
+  }
+ },
+ "test/install/harness.test.mjs": {
+  "rest": 5.0,
+  "slow": {
+   "what reaches the model after an install > at 600 plugin skills Claude Code drops descriptions from its listing, and the Skill tool still loads such a skill by id": 18.0
+  }
+ },
+ "test/install/harnesses.test.mjs": {
+  "rest": 0.6
+ },
+ "test/install/hermes.test.mjs": {
+  "rest": 6.2,
+  "slow": {
+   "Hermes Agent native Tier 1 installer > --config-plan for another profile keeps prior profile tracked in state so uninstall still removes it": 1.2,
+   "Hermes Agent native Tier 1 installer > --resolver-only keeps skills.external_dirs empty, emits path: + read_file, tracks read_file activations, persists across upgrade, and switches cleanly": 2.9,
+   "Hermes Agent native Tier 1 installer > A(managed)->B->C multi-rebind preserves A deferred cleanup and --config-plan works on flow arrays & symlinks": 2.5,
+   "Hermes Agent native Tier 1 installer > GBrain split coexistence and standalone -> link-brain lift hooks cleanly while preserving personal pins": 1.6,
+   "Hermes Agent native Tier 1 installer > GBrain-linked profile rebind preserves global per_harness.hermes.dirs and ownership": 0.9,
+   "Hermes Agent native Tier 1 installer > Red-team fixes: skills.disabled filters resolver-only suggestions/pins/briefs, and followedDir is put back when a transition fails": 1.3,
+   "Hermes Agent native Tier 1 installer > Voices fixes: unreadable config fails closed, shadowed_skills excluded in resolver-only, fast read_file exit, deltas/flags of a stopped install, and pending_detach kept when gbrain unavailable": 2.4,
+   "Hermes Agent native Tier 1 installer > a failed profile rebind preserves prior profile wiring, and an install without the rebind finishes it": 1.7,
+   "Hermes Agent native Tier 1 installer > an upgrade never reinstates a user-revoked hook, and an A->B rebind moves the wiring": 1.7,
+   "Hermes Agent native Tier 1 installer > discovery-only --no-hooks and managed --config-plan work cleanly": 1.6,
+   "Hermes Agent native Tier 1 installer > doctor detects stale dispatcher mtime and partial hermes uninstall detaches follow records cleanly": 1.1,
+   "Hermes Agent native Tier 1 installer > failing prior-profile deferred_cleanup is preserved on partial and full uninstall until resolved": 2.1,
+   "Hermes Agent native Tier 1 installer > gbrain-split doctor flags deleted GBrain pre_llm_call hook as mismatch and warns when unapproved": 1.2,
+   "Hermes Agent native Tier 1 installer > gskills sync finishes a killed update of a resolver-only install, whose flags it passes again": 3.7,
+   "Hermes Agent native Tier 1 installer > gskills-hook.mjs pre-llm-call & post-tool-call enforce positive CLI brief isolation, test-session dry-run, 64-LRU pin epochs, and activation recording": 1.5,
+   "Hermes Agent native Tier 1 installer > partial claude-code and codex uninstall defer cleanly when guard settings are refused or follow edit preservation fails": 1.7,
+   "Hermes Agent native Tier 1 installer > partial claude-code uninstall preserves edited followed plugin cache, cleans claude guard only, and keeps doctor ok for hermes": 3.4,
+   "Hermes Agent native Tier 1 installer > respects user hook revocation across upgrades unless --approve-hooks is passed": 1.5,
+   "Hermes Agent native Tier 1 installer > same-profile --config-plan preserves owned hooks/approvals so later uninstall cleans everything": 1.2,
+   "Hermes Agent native Tier 1 installer > sender-scoped Hermes post-tool-call carries extra.sender_id so matching sender promotes active_task and foreign sender cannot": 1.1,
+   "Hermes Agent native Tier 1 installer > standalone fresh install preserves lossless YAML, builds hermes-user index, stays idempotent, and passive doctor never calls hermes hooks doctor": 2.0,
+   "Hermes Agent native Tier 1 installer > uninstall preserves later user edits and profile rebind cleans prior profile": 1.7,
+   "Hermes Agent native Tier 1 installer > user-revoked hook stays revoked across repeated upgrades until --approve-hooks": 1.9,
+   "Hermes Agent native Tier 1 installer > what a stopped install added is still its own when it is run again after a partial GBrain hook conflict": 1.2
+  }
+ },
+ "test/install/hook-notified.test.mjs": {
+  "rest": 5.6,
+  "slow": {
+   "CLI compatibility with private/session-notified.json > gskills status, doctor, and uninstall succeed cleanly and uninstall removes ledger files": 3.0,
+   "SessionStart integration: brief quiet repeat, A->B->A, concurrency, delivery order & alert dedup > first Level 2 session-start emits full brief and creates mode-0600 ledger; second emits quiet hint; level A->B->A, UTC day boundary (<24h), and quiet=0 reset": 1.9
+  }
+ },
+ "test/install/hook.test.mjs": {
+  "rest": 1.0
+ },
+ "test/install/http-gbrain.test.mjs": {
+  "rest": 0.3
+ },
+ "test/install/install-edits.test.mjs": {
+  "rest": 5.8,
+  "slow": {
+   "edited while an install runs, or after a kill > Hermes settings in a custom home, edited after a kill": 1.0,
+   "edited while an install runs, or after a kill > a change to the description in plugin.json of the plugin gskills built": 1.2,
+   "edited while an install runs, or after a kill > a change to the name in marketplace.json of the plugin gskills built": 1.0,
+   "edited while an install runs, or after a kill > a change to the version in plugin.json of the plugin gskills built": 1.1,
+   "edited while an install runs, or after a kill > a file saved by a program that has the replaced folder open": 1.3,
+   "edited while an install runs, or after a kill > a new file next to a deleted SKILL.md in the copy Claude Code loads stays, in a skill whose edits are saved": 2.1,
+   "edited while an install runs, or after a kill > a skill added after a kill in the first build of the copy Claude Code loads": 0.9,
+   "edited while an install runs, or after a kill > a skill added to the copy Claude Code loads after an update was killed in claude-plugin (at start), before it rebuilt that copy": 1.8,
+   "edited while an install runs, or after a kill > a skill added to the copy Claude Code loads after an update was killed in runtime (at start), before it rebuilt that copy": 1.5,
+   "edited while an install runs, or after a kill > a skill added to the copy Claude Code loads after an update was killed in skills (at start), before it rebuilt that copy": 1.6,
+   "edited while an install runs, or after a kill > a skill added to the copy Claude Code loads after an update was killed in skills (at touch), before it rebuilt that copy": 1.9,
+   "edited while an install runs, or after a kill > a skill added to the copy grok loads while an update runs": 1.3,
+   "edited while an install runs, or after a kill > a skill added to the copy muse loads while an update runs": 1.8,
+   "edited while an install runs, or after a kill > a skill and a setting added during a killed install that is being finished, with autosave off": 2.5,
+   "edited while an install runs, or after a kill > a skill and a setting added during an install, with autosave off": 2.0,
+   "edited while an install runs, or after a kill > a skill edited in the copy Claude Code loads, whose SKILL.md is then deleted there, gets it back with the edit (an install in between: %s)": 3.1,
+   "edited while an install runs, or after a kill > a skill edited while an update replaces the skills": 1.7,
+   "edited while an install runs, or after a kill > a skill of gskills without its SKILL.md is not an edit: doctor says so, and the next install puts it back": 1.8,
+   "edited while an install runs, or after a kill > a skill of many files is one copy with one line about it": 1.2,
+   "edited while an install runs, or after a kill > a skill saved there after the update removed that copy": 1.5,
+   "edited while an install runs, or after a kill > a skill saved to the copy Claude Code loads while an update rebuilds it": 1.4,
+   "edited while an install runs, or after a kill > an edit in the copy Claude Code loads, when a newer save replaces it in ~/.gskills/skills after the update took it in": 1.5,
+   "edited while an install runs, or after a kill > an edit in the copy Claude Code loads, when a newer save replaces it in ~/.gskills/skills while the update builds that copy again": 1.6,
+   "edited while an install runs, or after a kill > an edit in the copy Claude Code loads, when the same skill changes in ~/.gskills/skills during the update": 1.7,
+   "edited while an install runs, or after a kill > an edit made in the copy Claude Code loads right after an update put it there survives the next update": 1.9,
+   "edited while an install runs, or after a kill > an edit saved to ~/.gskills/skills while the update saves another edit of that skill": 0.9,
+   "edited while an install runs, or after a kill > an edit to the copy Claude Code loads of a linked skill, made while an update builds the plugin (after the first check)": 1.9,
+   "edited while an install runs, or after a kill > an edit to the copy Claude Code loads of a linked skill, made while an update builds the plugin (before its build ends)": 1.9,
+   "edited while an install runs, or after a kill > an edited skill that the next install sets aside, with a copies folder that links to the skills": 1.8,
+   "edited while an install runs, or after a kill > an uninstall keeps what someone put in ~/.gskills/bases, and removes what gskills kept there": 1.3,
+   "edited while an install runs, or after a kill > an update killed while it deletes a skill that cannot be moved finishes when it is run again": 1.3,
+   "edited while an install runs, or after a kill > an update stops when a program keeps saving to a folder it replaces": 2.3,
+   "edited while an install runs, or after a kill > an update works where folders cannot be moved, as in a container, and keeps an edit made while it runs": 1.7,
+   "edited while an install runs, or after a kill > claude-code: a git repository someone made in a skill of the copy it loads": 1.4,
+   "edited while an install runs, or after a kill > claude-code: edited after the install was killed at its first settings write, then finished": 1.2,
+   "edited while an install runs, or after a kill > copies a killed save left next to the skills Claude Code loads: only an edited one is kept": 1.2,
+   "edited while an install runs, or after a kill > different edits to both copies of a skill both survive the next install": 2.5,
+   "edited while an install runs, or after a kill > gemini: edited after the install was killed at its first settings write, then finished": 0.9,
+   "edited while an install runs, or after a kill > grok: a git repository someone made in a skill of the copy it loads": 0.8,
+   "edited while an install runs, or after a kill > grok: a setting saved in the copy it loads while the update copies another edit aside": 1.2,
+   "edited while an install runs, or after a kill > grok: an edit in the copy gskills built, when a newer save replaces it in ~/.gskills/skills while the update builds that copy again": 1.4,
+   "edited while an install runs, or after a kill > grok: an edit newer than the saved one, in the copy it loads, with --take-upstream": 1.7,
+   "edited while an install runs, or after a kill > grok: an update stops when a program keeps saving to the copy it loads": 2.1,
+   "edited while an install runs, or after a kill > grok: edits to the installed and the built copy after a first install that was killed before it recorded either": 1.1,
+   "edited while an install runs, or after a kill > muse: a setting saved in the copy it loads while the update copies another edit aside": 1.4,
+   "edited while an install runs, or after a kill > muse: an edit in the copy gskills built, when a newer save replaces it in ~/.gskills/skills while the update builds that copy again": 1.5,
+   "edited while an install runs, or after a kill > muse: an edit newer than the saved one, in the copy it loads, with --take-upstream-skill": 1.6,
+   "edited while an install runs, or after a kill > muse: an update stops when a program keeps saving to the copy it loads": 2.3,
+   "edited while an install runs, or after a kill > muse: edits to the installed and the built copy after a first install that was killed before it recorded either": 1.0,
+   "edited while an install runs, or after a kill > the program folder an older gskills left no digest of is not copied when nobody changed it": 0.9,
+   "edited while an install runs, or after a kill > two edits to one skill, each after another kill, both survive": 2.5,
+   "edited while an install runs, or after a kill > updating and going back without any change leaves no copies": 2.3,
+   "edited while an install runs, or after a kill > what someone put in LICENSE in the program folder an older gskills left no digest of": 1.1,
+   "edited while an install runs, or after a kill > what someone put in a folder named .DS_Store in the plugin folder": 1.1,
+   "edited while an install runs, or after a kill > what someone put in a folder named Thumbs.db in the program folder": 1.2,
+   "edited while an install runs, or after a kill > what someone put in a folder of ~/.gskills/swap named like one of gskills' own": 1.1,
+   "edited while an install runs, or after a kill > what someone put in a folder ~/.gskills/bases links to": 1.1,
+   "edited while an install runs, or after a kill > what someone put in the gskills command": 1.2,
+   "edited while an install runs, or after a kill > what someone put in the plugin folder": 0.8,
+   "edited while an install runs, or after a kill > what someone put in the plugin settings folder": 1.0,
+   "edited while an install runs, or after a kill > what someone put in the settings Claude Code loads": 1.0,
+   "edited while an install runs, or after a kill > what someone put in ~/.gskills/bases": 1.1,
+   "edited while an install runs, or after a kill > what someone put in ~/.gskills/bases under the name of a gskills skill": 1.0,
+   "edited while an install runs, or after a kill > what someone put in ~/.gskills/swap": 1.1,
+   "edited while an install runs, or after a kill > ~/.gskills/config on a disk of its own": 1.2,
+   "edited while an install runs, or after a kill > ~/.gskills/skills on a disk of its own": 1.5,
+   "what the user changed after an update was killed is never lost > a skill edited after the kill stops the update that --take-upstream-skill started, and survives one without it": 40.5,
+   "what the user changed after an update was killed is never lost > killed in claude-hooks (at start), then installed again": 42.7,
+   "what the user changed after an update was killed is never lost > killed in codex-hooks (at start), then installed again": 45.2,
+   "what the user changed after an update was killed is never lost > killed in skills (at touch), then installed again": 51.5,
+   "what the user changed after an update was killed is never lost > without any change by the user, nothing is copied (killed in claude-hooks)": 41.5,
+   "what the user changed after an update was killed is never lost > without any change by the user, nothing is copied (killed in claude-plugin)": 40.1,
+   "what the user changed after an update was killed is never lost > without room for the copies, an edit stays where it is": 34.3
+  }
+ },
+ "test/install/install.test.mjs": {
+  "rest": 3.0,
+  "slow": {
+   "an install run again after a failure builds the Claude Code plugin from the skills it left out the first time": 34.5,
+   "failed installs and duplicates for claude-code > a failed install says what it left behind, and running the installer again finishes it": 16.2,
+   "failed installs and duplicates for claude-code > a link to gskills' own copy of a skill is not a second copy": 23.2,
+   "failed installs and duplicates for claude-code > a same-named skill linked into the other harness's folder does not take gskills' copy from this one": 14.6,
+   "failed installs and duplicates for claude-code > a session budget the user set is kept; skills are real files; a skill linked in from another folder counts as installed": 34.6,
+   "failed installs and duplicates for claude-code > a skill that later appears from another source is skipped, and gskills' earlier copy is set aside, not deleted": 19.9,
+   "failed installs and duplicates for claude-code > running the installed copy of install.mjs is refused and changes nothing; status notices a hook whose program is gone": 14.5,
+   "failed installs and duplicates for claude-code > skills the user already has from another source are skipped and recorded": 13.9,
+   "failed installs and duplicates for codex > a failed install says what it left behind, and running the installer again finishes it": 18.2,
+   "failed installs and duplicates for codex > a link to gskills' own copy of a skill is not a second copy": 20.2,
+   "failed installs and duplicates for codex > a same-named skill linked into the other harness's folder does not take gskills' copy from this one": 14.5,
+   "failed installs and duplicates for codex > a session budget the user set is kept; skills are real files; a skill linked in from another folder counts as installed": 35.5,
+   "failed installs and duplicates for codex > a skill that later appears from another source is skipped, and gskills' earlier copy is set aside, not deleted": 20.3,
+   "failed installs and duplicates for codex > running the installed copy of install.mjs is refused and changes nothing; status notices a hook whose program is gone": 16.9,
+   "failed installs and duplicates for codex > skills the user already has from another source are skipped and recorded": 19.2,
+   "install for claude-code > a conflicting upgrade with no terminal stops without changes, then --keep-mine and --take-upstream resolve it": 13.4,
+   "install for claude-code > a fresh install wires the skills, the resolver and gskills' own hooks": 18.9,
+   "install for claude-code > an upgrade with no local edits takes the new release": 4.3,
+   "install for claude-code > gskills level rewrites the pins and the session-start list": 4.7,
+   "install for codex > a conflicting upgrade with no terminal stops without changes, then --keep-mine and --take-upstream resolve it": 12.8,
+   "install for codex > a fresh install wires the skills, the resolver and gskills' own hooks": 18.6,
+   "install for codex > an upgrade with no local edits takes the new release": 4.1,
+   "install for codex > gskills level rewrites the pins and the session-start list": 4.8,
+   "with a single-file gbrain, an install places the shared files gskills carries and names only the links that stay closed": 14.9,
+   "with both harnesses, a same-named skill in one harness's folder leaves gskills' copy for the other harness only": 28.6
+  }
+ },
+ "test/install/keep-on-existing.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "a skill that leaves the default set, on claude-code > stays on an install that has it: unedited is updated, edited keeps its edits, another source's copy is left alone": 30.8,
+   "a skill that leaves the default set, on codex > stays on an install that has it: unedited is updated, edited keeps its edits, another source's copy is left alone": 31.0,
+   "kept skills across later releases and set changes > a kept skill whose set changes again stays kept and follows the new set; removing that set removes it": 31.9,
+   "kept skills across later releases and set changes > a set that a release renames or retires is not a removal: its skills stay": 19.1,
+   "kept skills across later releases and set changes > a skill that leaves the catalog is still removed, and an edited one is kept as before, without the kept mark": 31.9,
+   "kept skills across later releases and set changes > adding the new set adopts a kept skill and clears the mark": 28.1,
+   "kept skills across later releases and set changes > an edited kept skill is offered a drop only when its new set is removed": 27.8,
+   "kept skills across later releases and set changes > an install that recorded no set falls back to the receipt, and with neither it keeps the skill": 35.7,
+   "kept skills across later releases and set changes > removing the destination set in the same run as the move removes the skill": 18.5,
+   "kept skills across later releases and set changes > removing the set a skill was installed with still removes it after the skill moved": 28.0
+  }
+ },
+ "test/install/late-edits.test.mjs": {
+  "rest": 5.9,
+  "slow": {
+   "a save into the gskills program folder just before a sync replaces it is kept": 4.0,
+   "a save into the old copy of a replaced skill is told as that, not as a change to the live one": 3.2,
+   "an old program folder with an edit goes to kept-edits, also when gskills has no record of it": 7.3,
+   "what an open program saves into the gskills program folder after a sync replaced it is kept": 5.7
+  }
+ },
+ "test/install/lesson-ops.test.mjs": {
+  "rest": 2.4,
+  "slow": {
+   "gskills lesson operator lifecycle, OpenClaw vault mediation, Surface 6, and doctor > full CLI lifecycle: vet -> admit --tenant --index -> bind -> status -> read -> revoke/unrevoke/refresh -> kill switch -> unbind": 3.0
+  }
+ },
+ "test/install/lesson-vet.test.mjs": {
+  "rest": 4.8,
+  "slow": {
+   "gskills lesson vet + source repo scan + additive provenance.v1 > adversarial leaks (private hosts, Unicode, CLI metadata, secret, and filename) all fail closed with [redacted-file-#N] and ZERO echo": 2.0
+  }
+ },
+ "test/install/load-check.test.mjs": {
+  "rest": 5.4,
+  "slow": {
+   "the skills gskills and GBrain ship > every skill of the installed GBrain loads": 3.1
+  }
+ },
+ "test/install/lock-holder.test.mjs": {
+  "rest": 0.3,
+  "slow": {
+   "a lock that is still held > a second gskills command refuses while a real one runs, whatever the times say and whatever it is called": 29.4,
+   "a lock that is still held > when gskills can't tell, it refuses and says how to end the lock": 19.9,
+   "a lock whose process number belongs to another program now > an install that stopped is finished after a restart, and sync status says it is unfinished until then": 20.5,
+   "a lock whose process number belongs to another program now > the other locks gskills keeps are taken over too": 13.9
+  }
+ },
+ "test/install/mine-carry.test.mjs": {
+  "rest": 5.6,
+  "slow": {
+   "installs > an install killed after a merge is in the history and before it is written finishes without merging again (edited since: %s)": 44.0,
+   "installs > an upgrade that drops a skill gskills no longer ships drops the update that waited for it": 26.6
+  }
+ },
+ "test/install/mine-forget.test.mjs": {
+  "rest": 6.1,
+  "slow": {
+   "gskills mine forget > --dry-run --json lists every local version, ref and held copy, what stays and how to cancel, without any text of the skill": 2.2,
+   "gskills mine forget > a review past its expiry is stale, and forgetting a skill with no local version leaves every commit id and deletes its upgrade difference": 2.2,
+   "gskills mine forget > a version on a merged side branch is forgotten too, and a merge is rewritten rather than kept with its side branch": 1.6,
+   "gskills mine forget > confirmed in a terminal, it rewrites only unpushed history of that skill, keeps the pushed copy and other skills, and prunes the old versions": 3.4,
+   "gskills mine forget > forget previews and prunes a reflog-only version even when main has no local version, keeps mixed reset tips intact, protects older stash entries, and leaves refs/gskills/local/followed/* untouched": 4.1,
+   "gskills mine forget > forget prunes every version when the skill is the only content of unpushed history and discloses a reset other-skill tip built on main": 5.9,
+   "gskills mine forget > the cancel transcript with stdin closed leaves every ref and held file byte for byte as it was": 3.4,
+   "gskills mine forget > without a terminal, or in an agent harness, it needs a person and names the terminal command; a cancelled review is refused": 2.4
+  }
+ },
+ "test/install/mine-host-cli.test.mjs": {
+  "rest": 6.0,
+  "slow": {
+   "Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups > #10/#11/#12/#13/#14: hostDiff missing/symlink SKILL.md, hostile GIT_* env stripping, depDirs/JUNK handling, corrupt ref errors, and fail-closed mine-track": 4.3,
+   "Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups > #4/N4/#16/N10/#17: depth-0 relative extraDir, same-named parent ambiguity, offline relative quarantine + gateway-cwd re-verify, inventory-fail dedup quarantine, and previewHost quarantine parity": 4.2,
+   "Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups > #9/N5/#15: OpenClaw mine save isolates Stage 0 unfinished-install/throw failures so host capture still runs, and OpenClaw uninstall detaches Stage 0 records and emits --json mine_save": 5.9,
+   "Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups > N3/N6/N7/N11/#7/#8: _root file skip refusal, nested-root & path_prefixes skip propagation, host on symlink refusal, all-skipped exit 4, and protected 2-absent + parent update": 11.0,
+   "Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups > N8/N1/N2/N9: launcher PATH includes node dir under env -i, preserves recorded env on install while refresh updates it, leaves a user launcher alone, and handles symlinks/FIFOs": 3.6,
+   "Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups > Pass 2 review hardening: Pareto relative extraDirs, child cache eviction, file/tree skip collision, replace_policy checkpoint, structural roots validation, skipped-child diff, trailing-slash PATH, literal _root & legacy skips, and journal/ref fail-closed": 12.4,
+   "Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups > Pass 3 carry-over hardening: unplaceable .. relative extraDirs, symlink skip guard, FIFO install-unfinished.json, EACCES depth-0 skip, nested root under parent skip, explicit Stage 0 log/diff, and literal _root dir order": 11.7,
+   "Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups > Stage 2 PR 12b-1.1 host CLI hardening: skip frontmatter-before-CWD & symlink refusal, . and .. relative extraDirs collisions, 2-absent depDirs cleanup, and kept_local_privacy refresh persistence": 5.2,
+   "Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups > Stage 2 PR 12b-1.2: explicit/default workspace capture, Custodian & plugin-skills accounting, legacy _root keep-local symmetry, grouped relative extraDirs, and multi-root unskip hints": 5.1,
+   "Stage 2 PR 12a-2.1: OpenClaw host hardening follow-ups > Stage 2 PR 12b-1.3: symlinked OpenClaw plugin-skills aliases classify as plugin (not bundled), escaped symlinks are untrusted, owned extra names exclude nested plugins/custodians, and late skills info failures quarantine extra roots": 5.3,
+   "Stage 2 PR 12a-2: Part 1 pre-enable hardening fixes > Fix 2a & 2b: refuseHostOverlap checks skills.load.extraDirs and mine save blocks setupMismatch before Stage 0 save()": 1.8,
+   "Stage 2 PR 12a-2: Part 1 pre-enable hardening fixes > Fix 3, 4, 6, 7, 8, 10: ancestor symlink, exit 4 with absent optionals, parent-skill protection, relative extraDirs, excluded extraDirs, extra-only _root": 2.5,
+   "Stage 2 PR 12a-2: final review hardening > a later --no-host-history persists, older host-roots.json is rediscovered, and nested plugin folders and children of a held depth-0 skill stay protected": 4.7,
+   "Stage 2 PR 12a-2: final review hardening > marks path traversal, uninstall beside a file named bin or a user wrapper, a linked home owned by someone else, on/off under the save locks, and refresh keeping the launcher in step": 5.8,
+   "Stage 2 PR 12a-2: final review hardening > preview prints only the public skip list, diff scans literal _root descendants, and a failed history read stops a diff": 2.8,
+   "Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY > GSKILLS_MINE_BUSY quiet bound (silent within 2x interval, prints fix past bound) and exit 1/4 with and without --quiet": 3.8,
+   "Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY > Option A Pass 3 hardening: refresh preserves reordered labels, nested skipped extra root excluded from parent, stale env refresh & legacy snapshot migration, OPENCLAW_HOME tilde launcher, literal _root child skip, autoCapture pre-Stage0 overlap, ls-tree failure, rollback --no-host-history, literal pathspecs, combined success timestamp, and preview absent exit 4": 16.4,
+   "Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY > Pass 1 review fixes: skills/<name> collision diff/log, symlinked GSKILLS_HOME install/upgrade, and absolute/parent skip expansion": 5.5,
+   "Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY > Pass 2 hardening: external symlinked workspace parent, host off keeps Stage 0 save, all-linked exit 4, mixed extraDir, failed inventory quarantine, 2 MiB diff, replaced root diff refusal, literal _root diff, and parent skip prefix": 8.1,
+   "Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY > Pass 2 hardening: uninstall preserves user bin files, checkpoint marks pattern, skipped child under parent, safe crontab error check, cron divisors, and relative launcher env": 4.9,
+   "Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY > automatic save before upgrade, add, remove and level never changes exit status; an upgrade from an older release writes the launcher, and uninstall takes it out": 5.0,
+   "Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY > edge cases: --no-host-history off OpenClaw refused, root-level skip/unskip, refresh failure preserves roots, bad --every refused, deleted-live diff, scheduled save honours host off": 4.4,
+   "Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY > mine log & diff: tree-based files, unambiguous frontmatter name, ambiguity refusal, and pre-copy privacy refusal on diff": 4.1,
+   "Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY > mine off before first save, --no-host-history, GSKILLS_MINE_HOST=off, and host off/on/skip/unskip/roots/preview": 9.2,
+   "Stage 2 PR 12a-2: host commands, schedule, env -i launcher, log/diff, and BUSY > printed crontab line under env -i on a non-default profile saves edits; two gskills homes stay isolated": 3.8,
+   "Stage 2 PR 12a-2: second final review hardening > a skill directly in a listed absolute folder places no relative entry, and an unplaced entry is asked about again on the next save": 2.7,
+   "Stage 2 PR 12a-2: second final review hardening > skip refuses a file inside a skill instead of acknowledging it and still saving the file": 2.1
+  }
+ },
+ "test/install/mine-host-restore.test.mjs": {
+  "rest": 3.1,
+  "slow": {
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Option B capture hardening: a rejected depth-0 replacement never relabels a legacy literal _root child, and an unrecognized restore-journal status fails closed": 8.4,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Option B script hardening: rollback keeps concurrent edits, signals end the script, an interrupted replacement undo can be retried, one stale-lock reclaimer wins, deleted-skill undo retry checks the park, and large files hash in chunks": 26.9,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Pass 1 red-team hardening: pre-swap rollback safety, literal _root delete-restore, archive preservation, distinct undo scripts, and unreadable recover fail-closed": 8.2,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Pass 2 red-team hardening: snapshot-bound _root trailer, nested root refusal, depth-0 inside-root staging & recovery, depth-0 undo displaced rollback, and corrupt journal fail-closed": 11.7,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Pass 2 review hardening: scoped partial-displaced cleanup, preserveLive post-verify safety, special mode bits, depth-0 root-mode guard, and private command withholding": 17.2,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Pass 3 Option A hardening (all 14 blockers): 0700 op temp dir, parked-copy digest verification, resume backup enforcement, crash-safe deleted-skill undo, legacy _root backfill/unknown trailer, privacy sanitization, per-target lock, Poetry regex, equal-root guard, configChanged refusal, keep-local descendant protection, exact temp exclusion, missing-SKILL.md inside-root put-back, and quoted undo command": 40.1,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Stage 2 PR 12b-1.1 Pass 1 hardening: runnable redacted-home recover, depth-0 archive verification, created_parents bounds, per-site dep satisfiers, v1/v2 dir-mode digests, host-prefixed redaction, dep reason sanitization, live file-vs-dir restore, clean keep_local save output, and partial displaced cleanup": 24.3,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Stage 2 PR 12b-1.1 restore & keep-local hardening: #8 root-bound keep-local, #9/#10/N7 redacted key round-trip & zero path leaks, N3/N6/N11/N13/N15/N17, Info 5b, and Info 7 collisions": 18.4,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Stage 2 PR 12b-1.1 script & recovery hardening: N2 active-op block, N4 file-vs-dep collision, N5 undo park_conflict, N8 early undo_in_progress, N10 symlink SKILL.md undo, N12 op binding, N14 park rm failure, Info 1/3/4/6": 32.6,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Stage 2 PR 12b-1.2 Pass 3 hardening: depth-0 empty root-mode guard, live-only special bits, quarantined relative extraDir, legacy _root keep-local rebind, nested dep satisfiers, park_conflict redaction, checked depth-0 clear, own-.git restore refusal, and 0700 ensure-parents": 23.5,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > Stage 2 PR 12b-1.3: safe clear-verify wrapper rmdir, PARKED_SKILL_MD inside stage_inside_root clearDir, and relative restore refusal on skills info failure": 12.0,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > deleted skill restore installs only while absent, checked undo removes only unchanged install, and missing needed deps report archive-only": 4.6,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > failed cross-filesystem copy puts original back with GSKILLS_MINE_HOST_PUTBACK_FAILED and no leftover stage/park dirs": 4.6,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > hard-stopped put-back (every step, both outside-root and inside-root staging, plus real SIGKILL) keeps single-SKILL.md invariant, protects against 2-absent deletion, and offers bounded --resume / --put-back or unknown": 22.2,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > keep-local, unkeep, mine undo refusal on host paths, ambiguity handling, and full-path echo across all 5 write commands": 7.3,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > never-saved flagged live version is kept on put-back and checked undo puts it back byte-for-byte": 4.3,
+   "OpenClaw host restore, checked put-back, recovery, and keep-local (Stage 2 PR 12b-1) > restore writes to restored/ leaving host folders byte-identical; put-back carries over deps, removes extra files, checks live/root changes, and checked undo refuses after edit & is idempotent": 5.4
+  }
+ },
+ "test/install/mine-host.test.mjs": {
+  "rest": 5.7,
+  "slow": {
+   "OpenClaw host capture core (Stage 2 PR 12a-1) > bootstraps mine/.git on an OpenClaw home with no repo yet, refuses Stage 0 write commands, and scales cleanly to 500 synthetic skills": 0.9,
+   "OpenClaw host capture core (Stage 2 PR 12a-1) > depth-0 extra dir SKILL.md, non-default profile excludes personal-agents, $include config refresh, --quiet exit codes, BUSY lock mapping, offline NO_ROOTS, and gskills status": 1.2
+  }
+ },
+ "test/install/mine-install.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "final review fixes > a copy whose files gskills cannot keep is never replaced by a save from the other copy": 14.1,
+   "final review fixes > a private copy stays private when a save is copied into it": 15.7,
+   "installs save first > an edited skill is saved before a no-terminal upgrade that changes it, kept without a question, and recorded with its commit and base": 32.7,
+   "installs save first > with autosave off an unsaved edit still stops a no-terminal upgrade, and status and doctor never save or migrate": 16.2,
+   "migration of an existing install > a kept edit is saved with the base it started from: from the install, from the journal of an older gskills, or unknown": 22.4,
+   "migration of an existing install > an edit made only in the copy Claude Code loads, before autosave, is saved by the next install with its base": 27.7,
+   "review fixes > on an install from an older gskills, a save from the Codex copy leaves an edited Claude Code copy as it is": 14.8,
+   "review fixes > save --from naming a copy the skill does not have is refused and saves nothing": 15.4,
+   "second-model review fixes > a copy folder whose SKILL.md is gone is left as it is when the other copy is saved": 15.2,
+   "second-model review fixes > a copy reached through a linked folder is never swapped": 16.0,
+   "second-model review fixes > a first install that keeps a skill already in ~/.gskills/skills records an unknown starting copy instead of failing": 14.9,
+   "second-model review fixes > a skill of your own that is held back now is not built into the Claude Code plugin, even after an earlier save": 28.1,
+   "second-model review fixes > an unreadable receipt makes the starting copy of a kept edit unknown, never an error": 17.3,
+   "second-model review fixes > doctor reports the Claude Code copy of a saved edit missing": 15.9,
+   "second-model review fixes > saving first is skipped while an install has stopped part way": 14.4,
+   "second-model review fixes > the same edit in both copies records both, so the skill reads as saved": 16.3,
+   "sources > a history-only source is never installed or saved again": 22.1,
+   "sources > a skill of your own, once saved, loads in Claude Code too, is in the receipt as your own, and a SKILL.md over 64 KB is kept": 20.9,
+   "the copy Claude Code loads > an edit in Claude Code and then one in Codex are both saved, each copied into the other": 17.0,
+   "the copy Claude Code loads > an edit there is saved by the upgrade, copied into ~/.gskills/skills, and survives it": 24.6,
+   "the copy Claude Code loads > an edit to the copy in Claude Code's plugin cache, which it does not read, is never saved": 16.3,
+   "the copy Claude Code loads > different edits in both copies are held with both named, and --from keeps one": 15.9,
+   "the copy Claude Code loads > two gskills homes each save only from their own Claude Code folder": 18.9,
+   "upgrades merge into your saved edits > --mine-merge auto merges during the upgrade, and gskills mine restore puts the edit back as a new version": 25.0,
+   "upgrades merge into your saved edits > --take-upstream-skill takes the new release for the skills it names and keeps the others": 21.9,
+   "upgrades merge into your saved edits > a declined update leaves the base where it was, so the next release merges from the version the edit started from": 27.8,
+   "upgrades merge into your saved edits > a folder merged by hand is applied only to the saved version it was merged from": 24.5,
+   "upgrades merge into your saved edits > a hand-merged folder applied without --from is refused once a newer version of yours is saved": 23.8,
+   "upgrades merge into your saved edits > a merge stopped after it is saved and before the installed copy is written is not undone by the next save": 21.4,
+   "upgrades merge into your saved edits > a waiting update names its release, and its merge is saved under that name": 24.8,
+   "upgrades merge into your saved edits > an edit saved while an update waits keeps the update, and the merge takes the later edit too": 25.6,
+   "upgrades merge into your saved edits > an install run again after a stop does not merge the same skill again": 22.9,
+   "upgrades merge into your saved edits > taking the new release for a skill drops the update that waited for it": 26.5,
+   "upgrades merge into your saved edits > uninstall keeps the history, and a reinstall reads its copies as gskills' own until they are edited again": 29.0,
+   "upgrades merge into your saved edits > with no terminal a clean merge waits beside a clash, gskills mine merge applies it to both copies, and upstream-skill-sync applies the clash": 32.6,
+   "what an install says after saving first > a dry run names an edit not saved yet, since a real run saves it first, and saves nothing itself": 17.7,
+   "what an install says after saving first > a no-terminal conflict after the save first says which skills it saved instead of saying nothing changed": 18.3,
+   "what an install says after saving first > doctor reports a skill of your own that you deleted as removed, not as a mismatch": 25.5
+  }
+ },
+ "test/install/mine-lint.test.mjs": {
+  "rest": 5.3,
+  "slow": {
+   "gskills mine lint — store discovery, CLI contract, and read-only guarantees > regression: dual-harness copies, no-follow discovery, missing SKILL.md, symlinked parents, SKILL.md dir, .DS_Store links, ../ inline code, balanced parens, indented code, and 16 MiB cap": 2.7
+  }
+ },
+ "test/install/mine-local-reindex.test.mjs": {
+  "rest": 3.0,
+  "slow": {
+   "mine add --local-only, automatic standalone reindex, skills off/on, doctor ingestion_tools, standalone OpenClaw, and link-brain notice > OpenClaw standalone enforces workspace switch isolation, symlink containment, disable->upgrade->enable ownership, clean uninstall, and skills on clobber guard": 6.6,
+   "mine add --local-only, automatic standalone reindex, skills off/on, doctor ingestion_tools, standalone OpenClaw, and link-brain notice > gskills skills off/on disables cleanly, keeps doctor green, survives upgrades, and doctor reports advisory ingestion_tools": 3.8,
+   "mine add --local-only, automatic standalone reindex, skills off/on, doctor ingestion_tools, standalone OpenClaw, and link-brain notice > local-only mine save syncs active Claude Code plugin copy and reinstall keeps local-only skills in Claude Code plugin": 4.8,
+   "mine add --local-only, automatic standalone reindex, skills off/on, doctor ingestion_tools, standalone OpenClaw, and link-brain notice > mine add --local-only saves atomically, skips git remote push, preserves local_only across save/status, reindexes standalone catalog, and returns exit 3 on degraded reindex": 4.1,
+   "mine add --local-only, automatic standalone reindex, skills off/on, doctor ingestion_tools, standalone OpenClaw, and link-brain notice > standalone OpenClaw auto-discovers single workspace and supports explicit --openclaw-workspace without mutating gateway config": 5.8,
+   "mine add --local-only, automatic standalone reindex, skills off/on, doctor ingestion_tools, standalone OpenClaw, and link-brain notice > standalone OpenClaw preserves unmanaged workspace files & skipped skills across upgrades and guards unsaved copies on skills off": 4.4
+  }
+ },
+ "test/install/mine-track.test.mjs": {
+  "rest": 6.0,
+  "slow": {
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > GSKILLS_MINE_TRACK_COLLISION refuses ambiguous names without modifying either registration": 1.9,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pass 1 red-team fixes: crash-safe absent write-back, pre-existing external CODEX_HOME ancestor symlink, multi-untrack/sessionSave provisional aliases, and exact-ID untrack with corrupt host-roots.json": 3.3,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pass 2 red-team fixes: EACCES isolation in status, ancestor inspection, sync include/write-back refusal, and fail-closed rehydration": 1.0,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pass 3 hardening: EACCES resilience, hook redaction, linked symlink containment, cursor/signature, missing write-back, save collision, unedited exclude, review uninstall, linked include, and probe backoff": 7.9,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pass 4 hardening: diff rejects linked IDs, same-name refused harness folder never blocks undo, sync exclude blocks secret names, link --load respects unowned symlinks, root-SKILL git repo sync include works, bare sync include collides, and expiry fails closed": 3.0,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pre-PR-1.2 hardening #10C: bare mine save exits 0 on unrelated auto-tracked harness admission refusals while failing on named targets and privacy holds": 1.5,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pre-PR-1.2 hardening #1: external CODEX_HOME symlink conversion and physical root validation block save, status, and restore --write-back": 2.0,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pre-PR-1.2 hardening #2 & #10A/#10B: write-back holds history lock across refreshCopy, fixes non-held error text, and never deletes an intervening symlink": 3.2,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pre-PR-1.2 hardening #3: installed skill export exclusion survives drop and uninstall/reinstall": 3.1,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pre-PR-1.2 hardening #4 & #7: sync include dry-run locks and binds consent revision, --confirm requires person check, and content drift resets/blocks unsent export": 3.0,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pre-PR-1.2 hardening #6: untrack works on unsaved live folders advertised by mine status without touching Git": 1.5,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > Pre-PR-1.2 hardening #8: salted per-install tracked/linked IDs stay off git while preserving legacy recorded entries": 1.9,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > a symlinked GSKILLS_HOME still takes installed-skill writes, and a harness root swapped for a link mid-restore is never written through": 2.6,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > a write-back that stopped midway and is run again saves a later edit first, and leaves a link that appeared since": 3.4,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > add promotes a tracked folder cleanly, while refusing name collisions with a different tracked source": 1.4,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > dangling linked symlinks on untrack/link and oversized harness folders in signature() are handled cleanly": 2.1,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > installed-vs-tracked collision on sync exclude is disambiguated via source id or skills/<name>, hook passes cwd, and symlinked restored/private dirs are refused": 1.9,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > link records an existing skill repo read-only, maps harness symlinks, loads only with --load, and sessionStart names project skill folders once": 1.7,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > restore of a tracked skill is archive-only by default, and --write-back writes back with symlink safety": 2.1,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > review hardening: linked privacy in git, restore collision, symlinked harness root, owned links, and safe uninstall": 4.8,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > stable source_id, zero personal home paths inside ~/.gskills/mine git, private 0600 files, and fast privacy tier holds private tracked skills": 1.4,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > sync include (--dry-run, --confirm, --cancel, exit-4 waiting, stale drift) and sync exclude": 3.9,
+   "local tracking for harness skill folders (Stage 1 PR 1.1) > untrack keeps the original harness folder and history, and stops future auto-tracking": 1.5
+  }
+ },
+ "test/install/mine-undo.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "add > a plain skill folder is copied in as your own and loads in both harnesses; a flagged one is held; a name gskills ships is refused unless renamed": 15.4,
+   "add > re-adding after removed copies succeeds without crashing, and new subdirectories are not world-writable": 13.6,
+   "drop > without a terminal and without --yes it exits 2 naming --yes and restore; with --yes gskills' copy is back and recorded, and restore brings yours back": 20.2,
+   "keep-local > a held skill goes on a local-only ref, status and the next save leave it there, and it says what GBrain sends": 17.7,
+   "keep-local > a skill named followed can be kept local alongside refs/gskills/local/followed/...": 14.3,
+   "keep-local > follow_overrides keeps save and undo from recreating the codex copy, and add --as handles CRLF, block scalars, missing name and size overflow": 22.0,
+   "keep-local > legacy refs/gskills/local/<name> and refs/gskills/local/skills migrate cleanly on keep-local": 15.8,
+   "keep-local > undo, restore and drop do not recreate an omitted copy and refuse to overwrite a save-refused edit": 18.0,
+   "undo and restore > an undo that fails before it changes anything leaves both copies as they were, and works when it is run again": 17.3,
+   "undo and restore > restore puts back a named version": 18.1,
+   "undo and restore > undo puts the earlier version into both copies a harness loads, and the undone version stays in the log, where restore finds it": 16.8,
+   "undo and restore > undo with one version says drop goes back to gskills' copy, and an unsaved edit is saved before an undo": 15.2
+  }
+ },
+ "test/install/mine.test.mjs": {
+  "rest": 5.6,
+  "slow": {
+   "gskills mine > a killed save leaves no lock or half-made ref, and the next save finishes the job": 5.4,
+   "gskills mine > a link or private-looking name added to a saved skill is reported, never shown as saved, and the folder name is checked too": 1.7,
+   "gskills mine > a linked repository folder or off switch is never written through": 1.9,
+   "gskills mine > a repository made before gskills set its own author and committer gets them on the next save, status changes nothing, and its hand-edit advice keeps the global identity out": 1.4,
+   "gskills mine > a revert staged by hand is kept, and a diff takes only a saved version of that skill": 2.2,
+   "gskills mine > a save from inside the repository folder keeps every skill, and only scratch folders gskills made are removed": 1.7,
+   "gskills mine > a save stopped between any two of its steps leaves one consistent state that the next save completes": 12.9,
+   "gskills mine > a skill as large as the largest one gskills ships is kept, and a group-writable file is kept as git stores it": 1.2,
+   "gskills mine > a token or an email address holds back only that skill, in a verified private copy, and its text is never printed or kept": 2.4,
+   "gskills mine > autosave off and on switch whether gskills saves on its own, and an OpenClaw home is left alone": 2.0,
+   "gskills mine > hand-made git states stop saves with a fix, and a hand edit is never saved over": 2.5,
+   "gskills mine > the install lock and a just-made empty save lock stop a save; an old empty one does not": 1.0,
+   "gskills mine with a real install > the repository is made on the first edit, never at install, and holds only the user's own skills": 22.7,
+   "gskills mine with a real install > without git, nothing is saved and installs still work": 17.6
+  }
+ },
+ "test/install/muse.test.mjs": {
+  "rest": 6.1,
+  "slow": {
+   "Muse Code cold v4 launcher protection > detects cold Muse v4 launcher statically and never invokes it during explicit --harness claude-code or auto-detect": 2.4,
+   "Muse Code cold v4 launcher protection > installing twice, asking for the removed rollback, and going back all keep the Muse hooks": 2.9,
+   "Muse Code cold v4 launcher protection > reinstall repairs a registered but missing Muse package without enabling it": 2.3,
+   "Muse Code cold v4 launcher protection > the next install finishes the recorded detach and restores a user disable after a stopped reinstall": 2.0,
+   "Muse Code plugin-host lifecycle > doctor reports cli_cold without invoking cold launcher, warns on untested versions, and check --installed covers Muse skills and malformed installed.json": 2.0,
+   "Muse Code plugin-host lifecycle > refuses foreign gsk plugin in Muse installed.json (GSKILLS_PLUGIN_CONFLICT) and detects cache edits": 1.6,
+   "Muse Code plugin-host lifecycle > uninstall preserves unrelated Muse plugins and never pass --delete-data": 1.5
+  }
+ },
+ "test/install/openclaw-ask.test.mjs": {
+  "rest": 1.8,
+  "slow": {
+   "questions to OpenClaw > several questions run at the same time, and one that fails next to another is asked again alone": 3.9
+  }
+ },
+ "test/install/openclaw-plugin-ownership.test.mjs": {
+  "rest": 2.0
+ },
+ "test/install/openclaw-resolver-plugin.test.mjs": {
+  "rest": 6.0,
+  "slow": {
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > Guardrail #2: OpenClaw CLI timeout reports side=unknown and running it again reconciles cleanly": 2.7,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > PR-1 handoff regressions #1, #3, #4, #7, #9: verified detach + pending_detach + keepForGuard + Hermes GSKILLS_RESOLVER=off + corrupt bundle swap + sync all_harnesses_detached short-circuit": 4.9,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > T13 + T15: legacy bulk install never silently flips on reinstall/sync; explicit --resolver-only migration retains lib/ and config/ when user-edited skills survive": 4.6,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > T4 + Guardrail #4 + Handoff #8: fresh standalone OpenClaw defaults to linked plugin, preserves plugins.allow absence, writes compose_max_children=4, handles pending_restart bundle retention, and reports index_fresh": 2.8,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > T4 preflight guards: pre-existing plugins.allow appends id, plugins.deny refuses cleanly, foreign plugin id refuses with GSKILLS_PLUGIN_CONFLICT": 2.5,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > T5: --openclaw-workspace <dir> writes ~87-token stdin meta-skill with zero openclaw.json edits, guards unmanaged conflict, and uninstalls cleanly": 2.3,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > T6 + T7 + T14: runtime plugin index.js yields to live GBrain (skipped_gbrain_active), enforces per-agent readRoot & fail-closed sessionClassOf, serves authorized gskills_read with Guardrail #3 errors, and handles before_reset/session_end": 3.1,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > a meta-skill whose first install was killed is finished, and copied first when it was edited (edited: %s)": 4.3,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > a skills_read for a gskills skill that OpenClaw does not have leads to gskills_read; every other result stays as it is": 2.3,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > an edited meta-skill and an edited staged plugin file are never replaced without a copy": 3.6,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > an edited meta-skill that uninstall --force removes is kept": 2.7,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > an edited workspace helper or setting an older gskills recorded no digest of is copied before it is replaced": 2.9,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > links inside a skill are followed when it is copied into the workspace": 3.1,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > ownership regressions: worker recordActivation, symlinked openclaw.json detach, bundle retention across mode switches, sibling plugin preservation, staging ownership, foreign registration guard, plan-only meta-skill, and fail-closed legacy file prune": 29.8,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > post-stack hardening: quoted-heredoc meta-skill, corrupt GBrain fail-closed yield, gateway bundle reconciliation, kept_edited skills in a migration, GSKILLS_RESOLVER=off preflight, shadow allowlist retry, and linked-plugin config-plan": 26.2,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > red-team regressions: meta-skill --audience others, airtight allowlist & empty currentUserMessage, JSON5/$include fail-closed, --config-plan non-destructive switch, mode switches, and edited meta-skill protection": 14.2,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > review regressions: multi-agent overlap guard, --config-plan staging, mode-switch detach failure, and meta-skill scoped uninstall": 6.5,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > skills copied into the workspace and edited after an update stopped in openclaw-launcher (start) are kept and named by the next run": 2.1,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > skills copied into the workspace and edited after an update stopped in openclaw-standalone-workspace (start) are kept and named by the next run": 3.9,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > with a relative BUN_INSTALL, --openclaw-workspace never points the meta-skill at a gskills program of the user's own": 5.3,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > with one gskills home whose command is on PATH, gskills_read adds nothing about it": 2.9,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > with two gskills homes, OpenClaw's skill runs its own home's gskills, also after an update from a version that ran the other one": 8.5,
+   "PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, stdin meta-skill, and PR-1 handoff fixes > with two gskills homes, gskills_read names OpenClaw's own command for a skill that uses gskills, and only then": 8.2
+  }
+ },
+ "test/install/openclaw-suggest.test.mjs": {
+  "rest": 1.0
+ },
+ "test/install/openclaw-sync-stopped.test.mjs": {
+  "rest": 4.6,
+  "slow": {
+   "a workspace skill still gets updates after the system puts a .DS_Store in the installed skill": 4.4,
+   "an update v1.1.0 left with half-written workspace copies is finished": 2.6,
+   "an update v1.1.0 left with half-written workspace copies is finished, and what the user added to one is kept": 3.7,
+   "gskills sync finishes its own workspace copies, and keeps the user's, after stops at fixture-new-in-v2 (placed)": 3.7,
+   "gskills sync finishes its own workspace copies, and keeps the user's, after stops at fixture-plain-helper (aside)": 4.5,
+   "gskills sync finishes its own workspace copies, and keeps the user's, after stops at fixture-plain-helper (placed)": 4.5,
+   "gskills sync finishes its own workspace copies, and keeps the user's, after stops at fixture-plain-helper and fixture-since-last-time (aside)": 5.7,
+   "gskills sync keeps a file the user put where a removed skill was, with no record of the skill's digest": 2.6,
+   "gskills sync keeps a folder named like a system file made in a workspace skill as it replaces it": 2.8,
+   "gskills sync keeps a note saved into a workspace skill as it replaces it": 2.8,
+   "gskills sync keeps an edit saved in the OpenClaw workspace into a config/ file the new release changes": 4.0,
+   "gskills sync keeps an edit saved in the OpenClaw workspace into a lib/ file the new release changes": 4.7,
+   "gskills sync keeps an edit saved in the OpenClaw workspace into a lib/ file the new release removes": 4.5,
+   "gskills sync keeps an edit saved in the OpenClaw workspace into a skill the new release changes, on another disk": 3.0,
+   "gskills sync keeps and names OpenClaw workspace edits made after an update stopped in openclaw-launcher (start, new code)": 4.7,
+   "gskills sync keeps and names OpenClaw workspace edits made after an update stopped in openclaw-standalone-workspace (start, new code)": 5.2,
+   "gskills sync keeps and names OpenClaw workspace edits made after an update stopped in openclaw-standalone-workspace (start, same code)": 4.3,
+   "gskills sync keeps and names OpenClaw workspace edits made after an update stopped in openclaw-standalone-workspace (touch, new code)": 5.0,
+   "gskills sync keeps its permissions when it updates a shared workspace file": 4.5,
+   "gskills sync keeps permissions set on a workspace skill as it replaces it": 2.8,
+   "gskills sync keeps what a program that has it open writes when it updates a shared workspace file": 5.1
+  }
+ },
+ "test/install/openclaw.test.mjs": {
+  "rest": 5.7,
+  "slow": {
+   "--harness openclaw > a gskills command that cannot be read counts as another home's": 0.6,
+   "--harness openclaw > a gskills home that is, holds or sits inside an OpenClaw folder is refused before anything is written, links followed": 1.1,
+   "--harness openclaw > a home whose path ends like another home's path leaves that home's command alone": 1.3,
+   "--harness openclaw > a level above 0 is refused before anything is written, on install and afterwards": 1.1,
+   "--harness openclaw > a rerun is refused when a link on the recorded state folder now leads elsewhere, naming both folders": 0.6,
+   "--harness openclaw > a rerun whose OpenClaw settings point at another state folder is refused, naming both": 0.6,
+   "--harness openclaw > a set change through another home's command is refused when the chosen home has no copy of gskills": 1.3,
+   "--harness openclaw > a set change through another home's command runs that home's own copy of gskills": 1.3,
+   "--harness openclaw > copies the sets into $GSKILLS_HOME at level 0, and never creates a brain or turns the resolver on": 1.4,
+   "--harness openclaw > every gskills command for another home runs that home's own copy, and its fix lines name that home": 1.7,
+   "--harness openclaw > gskills status works with only OpenClaw installed, and a rerun with no --harness stays on OpenClaw": 1.9,
+   "--harness openclaw > installs when the resolver plugin reads the same GBrain home": 0.6,
+   "--harness openclaw > refuses when the resolver plugin's GBrain home cannot be read": 1.5,
+   "--harness openclaw > the by-hand advice for a host without OpenClaw keeps edited skills and another home's command": 1.0,
+   "--harness openclaw > the gskills command an OpenClaw install writes keeps its own home": 0.8,
+   "--harness openclaw > the gskills command of another gskills home is left in place, and each home keeps its own": 2.0,
+   "--harness openclaw > uninstall asks OpenClaw where the agents work now, and refuses when one moved into the gskills home": 0.7,
+   "--harness openclaw > uninstall leaves the gskills command alone once its folder is an agent workspace": 0.7,
+   "--harness openclaw > uninstall on an OpenClaw-only install removes only gskills' own files": 1.0,
+   "--harness openclaw > uninstall refuses a gskills home that ended up inside OpenClaw's state folder, keeping the host's skills": 0.9,
+   "--harness openclaw > uninstall refuses a shell that would have OpenClaw read another config file": 0.6,
+   "--harness openclaw > uninstall refuses when OpenClaw cannot say where the agents work, and removes nothing": 0.7,
+   "--harness openclaw > uninstall refuses when the shell points at another OpenClaw setup": 0.6,
+   "--harness openclaw > uninstall says how to finish when OpenClaw will never answer": 0.7,
+   "--harness openclaw > with state.json lost after a bare upgrade, uninstall changes nothing and says to install again, which still checks the agents' workspaces": 1.5,
+   "GBrain's OpenClaw skill resolver > --config-plan prints the index command for afterwards instead of running it": 0.7,
+   "GBrain's OpenClaw skill resolver > a failed index refresh is a partial install that running it again finishes": 1.0,
+   "GBrain's OpenClaw skill resolver > an uninstall refreshes the index after taking the folder out": 0.9,
+   "GBrain's OpenClaw skill resolver > the GBrain home comes from the resolver's own gbrain_home when GBrain records it, else from the plugin": 0.7,
+   "GBrain's OpenClaw skill resolver > the install ends by refreshing the resolver index, never turning the resolver on or restarting anything": 3.5,
+   "GBrain's OpenClaw skill resolver > without the resolver the general GBrain floor still applies, and no index is refreshed": 0.6,
+   "OpenClaw first-use upgrade, schedule block, extraDirs precedence, and mine merge (Stage 2 PR 12b-1.2) > OpenClaw install and upgrade print the periodic schedule block, respect --no-host-history and --quiet, and preserve --json": 1.4,
+   "OpenClaw first-use upgrade, schedule block, extraDirs precedence, and mine merge (Stage 2 PR 12b-1.2) > Pass 1 hardening: grouped absolute extraDir does not make relative extraDir ambiguous, unreadable plugin-skills fails closed, and % in GSKILLS_HOME keeps install exit 0": 3.2,
+   "OpenClaw first-use upgrade, schedule block, extraDirs precedence, and mine merge (Stage 2 PR 12b-1.2) > Pass 2 hardening: bounded non-blocking SKILL.md read, depth-order-independent scan, nested relative extraDir, setAside pending_merge clear, and uninstalled/set-aside --decline": 8.2,
+   "OpenClaw first-use upgrade, schedule block, extraDirs precedence, and mine merge (Stage 2 PR 12b-1.2) > Stage 2 PR 12b-1.3: custom or symlinked launcher suppresses periodic schedule on OpenClaw install and upgrade": 4.1,
+   "OpenClaw first-use upgrade, schedule block, extraDirs precedence, and mine merge (Stage 2 PR 12b-1.2) > end-to-end OpenClaw upgrade 3-way merges edited installed skill (waiting + mine merge + --mine-merge auto) and labels from: openclaw": 6.0,
+   "OpenClaw first-use upgrade, schedule block, extraDirs precedence, and mine merge (Stage 2 PR 12b-1.2) > grouped (depth 2+) and depth-0 extraDir skills, symlink cycles, and plugin-skills are detected on reinstall without shadowing": 1.0,
+   "an OpenClaw install killed in a registration step > killed at the start of openclaw-index: running it again finishes it, and an uninstall takes the folder out again": 1.5,
+   "an OpenClaw install killed in a registration step > killed at the start of openclaw-register: running it again finishes it, and an uninstall takes the folder out again": 1.3,
+   "an OpenClaw registration whose write was never recorded as landed > a relative entry is never taken for gskills' folder: the install still adds its folder, and uninstall leaves the entry and prints the command": 1.1,
+   "an OpenClaw registration whose write was never recorded as landed > a relative extra folder is never placed on a folder an absolute entry names, and . or .. is refused with its own reason": 1.7,
+   "an OpenClaw registration whose write was never recorded as landed > a relative extra folder is placed where the running gateway loads it, and refused when no gateway answers": 1.7,
+   "an OpenClaw registration whose write was never recorded as landed > a skill file gskills cannot read in another extra folder stops the install, and a folder that does not exist is passed over": 0.7,
+   "an OpenClaw registration whose write was never recorded as landed > a write OpenClaw declined is never taken as gskills' own by a second run": 0.9,
+   "an OpenClaw registration whose write was never recorded as landed > an uninstall takes its folder out of the list even when the list already named it before the install": 0.8,
+   "an OpenClaw registration whose write was never recorded as landed > another home's copy stopped by a signal part way is reported as maybe having changed that home": 1.5,
+   "installing and upgrading OpenClaw from a release tag > a release installs with --expect-commit, upgrades to the next one and goes back, keeping the registration and the host's files": 5.0,
+   "installing and upgrading OpenClaw from a release tag > a tag that does not point at the --expect-commit commit is refused before anything is written, OpenClaw's config included": 0.5,
+   "levels above 0 on OpenClaw > --rule default takes back an earlier --rule host": 2.0,
+   "levels above 0 on OpenClaw > --rule host is refused off OpenClaw, and gskills level takes only --rule host after the level": 0.9,
+   "levels above 0 on OpenClaw > a GBrain failure on one agent does not stop the next agent's pins": 1.0,
+   "levels above 0 on OpenClaw > a GBrain failure part way records what landed, and running it again finishes without pinning anything twice": 2.0,
+   "levels above 0 on OpenClaw > a GBrain home reached through a link is recorded as named, so its pins still come out after the gateway moves": 0.8,
+   "levels above 0 on OpenClaw > a definite shared dmScope wins over a bindings read gskills could not read, and an answer that is not a string counts as no answer": 1.2,
+   "levels above 0 on OpenClaw > a dry run that would be refused for no qualifying agent leaves gskills pins and state alone": 0.9,
+   "levels above 0 on OpenClaw > a level above 0 without --rule host, on an old GBrain, without the resolver or with no agent that qualifies is refused and changes nothing": 4.4,
+   "levels above 0 on OpenClaw > a pin GBrain rejected is not reported as pinned, and the error names every agent that failed": 2.2,
+   "levels above 0 on OpenClaw > a pin record from before homes were recorded counts as written in the resolver's home, on uninstall from another shell": 2.1,
+   "levels above 0 on OpenClaw > a pin the host adds or edits between gskills' read and its write is left as the host set it": 2.7,
+   "levels above 0 on OpenClaw > a pin whose add landed just before gskills was stopped is still known as gskills' and comes out at level 0": 1.9,
+   "levels above 0 on OpenClaw > a refused --rule default keeps --rule default in the command it says to run again": 1.4,
+   "levels above 0 on OpenClaw > a refused --rule default leaves no saved --rule host behind": 1.4,
+   "levels above 0 on OpenClaw > a skill OpenClaw hides from an agent, or one whose catalog holds the host's copy, gets no pin there": 0.6,
+   "levels above 0 on OpenClaw > after the gateway moves to another GBrain home, a level change and an uninstall take gskills' pins out of the brain they are in and leave a same-named pin in the new one alone": 3.2,
+   "levels above 0 on OpenClaw > an OpenClaw older than the oldest one checked gets no pins and loses the ones gskills added, and one with no version keeps them": 2.7,
+   "levels above 0 on OpenClaw > an agent GBrain sends gskills' ask-first line as its operator rule takes pins without --rule host, and a pin moved off the brief is the host's": 1.8,
+   "levels above 0 on OpenClaw > an agent OpenClaw could not check keeps its pins beside an agent that qualifies, and the summary says so": 1.5,
+   "levels above 0 on OpenClaw > an agent whose binding moves its direct messages onto one main session loses its pins at the next sync, and the other agent keeps its own": 2.9,
+   "levels above 0 on OpenClaw > an agent whose catalog changes has its pins moved, and the old catalog keeps nothing of gskills'": 2.0,
+   "levels above 0 on OpenClaw > an agent whose direct messages share one main session gets no pins, and a setting OpenClaw cannot report gives no agent pins": 1.5,
+   "levels above 0 on OpenClaw > gskills never changes, moves or removes a pin the host set, and a pin someone changed stops being gskills'": 1.6,
+   "levels above 0 on OpenClaw > level 1 with --rule host pins the always-on skills as the owner's for each agent that can take them, and names the rest": 1.9,
+   "levels above 0 on OpenClaw > level 2 pins the session-start skills once per owner session beside the every-turn pins, and names pins over the token cap": 2.1,
+   "levels above 0 on OpenClaw > pins come out of an agent that no longer qualifies before a GBrain failure on another agent can stop the sync": 2.0,
+   "levels above 0 on OpenClaw > pins gskills cannot take out of a catalog GBrain no longer lists stay recorded and named, and block no other agent": 2.0,
+   "levels above 0 on OpenClaw > status --json says it could not check any pinned agent when the check itself fails": 1.8,
+   "levels above 0 on OpenClaw > status names pins left behind when the resolver is gone, and checks nothing from another OpenClaw setup": 2.4,
+   "levels above 0 on OpenClaw > uninstall takes out the pins the install added, leaving the host's": 1.5,
+   "levels above 0 on OpenClaw > when OpenClaw does not answer, a level change is refused, the pins already added stay, and status says it could not check": 1.6,
+   "levels above 0 on OpenClaw > when OpenClaw does not answer, an agent with another definite reason still loses its pins, and status lists it beside the ones it could not check": 2.2,
+   "levels above 0 on OpenClaw > when an agent changes catalog and its old catalog's pins cannot come out, gskills names the old catalog and takes them out next time": 2.0,
+   "levels above 0 on OpenClaw > when the only agent with pins stops qualifying, status names it and the refused level change takes its pins out": 2.5,
+   "registering the gskills folder with OpenClaw > --config-plan prints the change as JSON and leaves OpenClaw's config alone": 0.6,
+   "registering the gskills folder with OpenClaw > a failed config write is a partial install that running it again finishes": 1.6,
+   "registering the gskills folder with OpenClaw > a list someone changes between the read and the write is never overwritten": 1.5,
+   "registering the gskills folder with OpenClaw > a rerun, or a list that already names the folder through a link or ~, changes nothing": 1.4,
+   "registering the gskills folder with OpenClaw > an install appends its folder to the end of skills.load.extraDirs": 0.5,
+   "registering the gskills folder with OpenClaw > the update-notice plugin is part of a config plan and of an uninstall, and OpenClaw refusing it never stops an install": 1.9,
+   "registering the gskills folder with OpenClaw > uninstall takes out only gskills' folder, and removes nothing when it cannot": 2.3,
+   "skills the OpenClaw host already has > a copy an earlier version moved aside for one in ~/.agents/skills comes back on the next install, and the copy set aside stays": 1.0,
+   "skills the OpenClaw host already has > a copy in ~/.agents/skills, which a gateway may not load, never moves gskills' copy aside": 1.8,
+   "skills the OpenClaw host already has > a copy only one agent has stays in place for the agents that would lose the skill, and moves aside once each of them has its own": 1.9,
+   "skills the OpenClaw host already has > a different skill in another product's extra folder stays loaded and unchanged, whether it was there first or comes later": 4.3,
+   "skills the OpenClaw host already has > a different skill with the same name stays as it is, and gskills installs its own under another name through updates, off and on, doctor and uninstall": 5.4,
+   "skills the OpenClaw host already has > a host skill in another extra folder counts by the name its SKILL.md declares, not by its folder name": 1.1,
+   "skills the OpenClaw host already has > a rerun counts gskills' own registered folder as gskills', and a skill the host adds later moves gskills' copy aside": 2.1,
+   "skills the OpenClaw host already has > a skill a host adds later to another extra folder under a gskills name moves gskills' copy aside on the next install": 1.2,
+   "skills the OpenClaw host already has > a skill any agent already has is left out, with a diff against the host's copy, and the host's files stay as they were": 0.6,
+   "skills the OpenClaw host already has > a ~ extra folder is read under OPENCLAW_HOME, expanded the way OpenClaw expands it": 1.3,
+   "skills the OpenClaw host already has > an edit to a skill gskills installed under another name merges with the next release and keeps that name": 2.1,
+   "skills the OpenClaw host already has > an edit to a skill under another name can be compared and proposed, and keeps that name while off, through an update, and after the other skill goes": 4.6,
+   "skills the OpenClaw host already has > log lines OpenClaw prints before the agent list are skipped": 0.6,
+   "skills the OpenClaw host already has > the default agent OpenClaw names is asked for its skills even when the config does not list it": 0.6,
+   "undoing an OpenClaw install, and the cases around it > a --config-plan run killed at the start of level still only prints the plan when it is run again": 2.3,
+   "undoing an OpenClaw install, and the cases around it > a --config-plan run killed at the start of openclaw-register still only prints the plan when it is run again": 2.7,
+   "undoing an OpenClaw install, and the cases around it > a --config-plan run killed at the start of skills still only prints the plan when it is run again": 1.0,
+   "undoing an OpenClaw install, and the cases around it > a diffs folder that is a link is refused before anything is written, and uninstall does not follow one": 3.0,
+   "undoing an OpenClaw install, and the cases around it > after --config-plan, an uninstall takes out the entry the operator added from the plan": 0.9,
+   "undoing an OpenClaw install, and the cases around it > an uninstall in a shell with another GBRAIN_HOME runs no index rebuild and prints the one to run": 0.9,
+   "undoing an OpenClaw install, and the cases around it > clash diffs are private to the user, and uninstall removes only the ones it wrote": 1.0,
+   "undoing an OpenClaw install, and the cases around it > uninstall refuses when the OpenClaw config link now leads to another file": 0.7
+  }
+ },
+ "test/install/outbound-firewall.test.mjs": {
+  "rest": 1.0
+ },
+ "test/install/own-command.test.mjs": {
+  "rest": 6.1,
+  "slow": {
+   "a gskills command the user wrote > the command gskills wrote, by this or an earlier version, or for a Bun that has moved since, is still replaced and removed": 2.5,
+   "a gskills command the user wrote > the installed command with another Bun is copied, and the copy named, before installing again replaces or removes it": 1.0,
+   "a sync whose installer fails names the reason and the fix, then finishes once it is fixed": 3.2,
+   "commands that a person is told to run are short, also while the command folder is not on PATH": 1.6
+  }
+ },
+ "test/install/pi.test.mjs": {
+  "rest": 5.1,
+  "slow": {
+   "T19: Native Pi (--resolver-only) installer > Note #10 fail-closed detach, foreign gskills-resolver conflict refusal, symlink refusal, and 10s --help verification": 4.3
+  }
+ },
+ "test/install/pin-lines.test.mjs": {
+  "rest": 0.2
+ },
+ "test/install/plugin-edit.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "a --take-upstream upgrade that stopped before the plugin was rebuilt finishes when it is run again": 21.1,
+   "a copy Claude Code loads that a Codex-only upgrade left behind is not read as an edit and does not put the older skill back": 47.0,
+   "a kept skill holding a link, edited only in the copy Claude Code loads, is kept and not a two-copy conflict": 26.9,
+   "an edit in the copy Claude Code loads goes to set-aside when another source provides the skill and ~/.gskills/skills no longer has it": 19.6,
+   "an edit in the copy Claude Code loads goes to set-aside with the skill when another source now provides it": 19.6,
+   "an edit in the copy Claude Code loads stays through an upgrade that changes another skill and through the same release again": 29.6,
+   "an edit in the copy Claude Code loads stops an upgrade that changes the skill, then --keep-mine keeps it loaded and --take-upstream replaces it": 32.2,
+   "an edit to Claude Code's plugin cache copy, which Claude Code does not read, is not reported or carried; damage to the loaded copy is repaired; an unregistered plugin reads as missing": 27.7,
+   "an install with no record of what it built rebuilds the copy Claude Code loads, as before, and says where the earlier copy is": 23.9,
+   "different edits in ~/.gskills/skills and in the copy Claude Code loads stop the install with both files named and nothing changed": 24.5,
+   "gskills add and remove treat an edit in the copy Claude Code loads as the user's edit": 32.9,
+   "uninstall keeps an edit made in the copy Claude Code loads": 24.6,
+   "uninstall saves a kept edit before it removes the copies, so a later edit in the other copy never loses it": 27.8,
+   "with a terminal, the upgrade asks about an edit in the copy Claude Code loads, and keeping it keeps it loaded": 20.3
+  }
+ },
+ "test/install/propose.test.mjs": {
+  "rest": 5.5,
+  "slow": {
+   "Slice 2: privacy blocks, auditLayer1 detail stripping, denylist, security, opt-outs, and refusals > blocks secrets, secret-bearing filenames ([redacted-file-#N]), marker spoof, 0644/symlink denylist, and leaks zero secret bytes": 2.5,
+   "Slice 2: privacy blocks, auditLayer1 detail stripping, denylist, security, opt-outs, and refusals > enforces symlinked proposals/, AMBIGUOUS_COPY, kept-local opt-outs, locked upstream, diverged/--allow-diverged, coherence, stale, and size/invalid refusals": 2.0,
+   "Slice 2: steady-state return loop, convergence hint clearing, and uninstall preservation > Pass 1 regressions: non-release removed SQL -- comments, reconcile --from parity, external/diverged upstream_digest tracking, corrupt host-keep-local, upstream_ahead --allow-diverged, >60k cap, and long summary paste URL cap": 37.8
+  }
+ },
+ "test/install/proxy.test.mjs": {
+  "rest": 2.1
+ },
+ "test/install/receipt.test.mjs": {
+  "rest": 0.3,
+  "slow": {
+   "a release folder from a later commit, Finder clutter and untracked files are each read correctly": 20.3,
+   "a release that ships its manifest is checked before anything changes and its manifest is kept byte for byte": 14.2,
+   "a skill left out of Claude Code because the user has their own copy there is recorded and still matches": 30.5,
+   "a skill of your own that Claude Code does not load yet is no mismatch, and one it lost after an install is": 38.1,
+   "an install writes a sealed receipt, and doctor reports changed, missing and unknown skills without changing a file": 15.8,
+   "an interrupted install is reported as partial, and running it again writes the receipt": 20.8,
+   "doctor refuses to vouch for a receipt or manifest that is missing, unreadable, tampered with or from another install": 20.3,
+   "doctor reports a file where a skill folder should be as changed, with no trace, and an interrupted first install as partial": 15.0,
+   "gskills add and remove keep the install's source in the receipt, and a skill kept from a removed set reads as kept": 28.2,
+   "the receipt records optional sets and skipped duplicates and keeps edits on upgrade": 20.2,
+   "with --json an install prints only JSON on standard output, and what a person reads on standard error": 51.9
+  }
+ },
+ "test/install/reconcile-status.test.mjs": {
+  "rest": 4.9,
+  "slow": {
+   "Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment, and error scrubbing > honors real mine keep-local, linked-repo exclude, OFS_DELTA packfile, FIFO/truncated pack safety, and fail-closed opt-out errors": 1.7
+  }
+ },
+ "test/install/refused.test.mjs": {
+  "rest": 2.6
+ },
+ "test/install/release.test.mjs": {
+  "rest": 5.6,
+  "slow": {
+   "a release install that was killed is finished by running it again, or by installing another release": 33.2,
+   "gskills updates reports an install from a checkout, an origin with no stable release, and a failed check": 22.7,
+   "install.mjs --release refuses a release it cannot verify, and changes nothing > a missing tag, a release with no manifest, an unreachable origin and a timeout each have their own code": 1.8,
+   "install.mjs --release refuses a release it cannot verify, and changes nothing > a moved tag, a wrong commit or manifest digest and an altered entry point are digest mismatches naming expected and actual": 2.1,
+   "origin precedence, verified tree equality, fetchBranch, and bounded ancestry > published benchmark results are checked against the manifest but never written to disk": 3.6,
+   "the drill: install a release, upgrade, restore the older one and keep an edited skill, on Claude Code and Codex, with no prompts": 55.4,
+   "the installer that runs brings everything it imports > a release that lacks a helper the installer imports still installs, and its commands work": 18.9,
+   "the installer that runs brings everything it imports > installing an older verified release with a newer installer leaves zero obsolete chunks in app/lib/core while keeping release-only skill helpers": 15.0
+  }
+ },
+ "test/install/remote-profile-matrix.test.mjs": {
+  "rest": 2.6,
+  "slow": {
+   "64-skill brain-modes.json remote matrix & capability probe > PR 2 installer corner cases: unverified reindex, endpoint/missing-receipt cached-remote guard, --expected-url without gbrain, remote OpenClaw gateway upgrade & --config-plan --level > 0, OpenClaw workspace link-brain --install-profile gbrain, and Hermes gbrain-split uninstall": 21.9,
+   "64-skill brain-modes.json remote matrix & capability probe > end-to-end install_profile: remote (memory-writer default, --include-host-only, gskills add <skill>, status, doctor, uninstall) with ~/.gbrain and DATABASE_URL isolation sentinels": 5.4,
+   "64-skill brain-modes.json remote matrix & capability probe > offline staging (remote_probe: unverified) -> online gskills sync re-probe -> scheduled sync transient outage preservation": 18.1,
+   "64-skill brain-modes.json remote matrix & capability probe > post-round-2 hardening: ambient GBRAIN_ROOT/GBRAIN_BIN local compat, OpenClaw remote gateway, capabilities fallback errors, fail-closed grants, and identity assertions": 6.2,
+   "64-skill brain-modes.json remote matrix & capability probe > review regressions: offline receipt enforces expectedUrl/expectedPrincipal, online reprobe reconciles narrowed grant, and scheduled update uses cached remote caps": 22.7
+  }
+ },
+ "test/install/resolver-only-claude-muse.test.mjs": {
+  "rest": 5.7,
+  "slow": {
+   "T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, compose, and GBrain conflict > resolves path-routed + composed skills with Read dormancy, catches late GBrain conflict, and recovers on --no-resolver-only": 2.3,
+   "T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, compose, and GBrain conflict > switches cleanly between plugin and --resolver-only in both directions with Guardrail #5 hook preservation and green status/doctor": 4.3,
+   "T17: Muse Code --resolver-only closed-schema validator, plugin detach, scoping, and real-binary fixture > Pass 1 regressions: no secret leak in GBrain hook error, multi-home detach safety, quiet sync preservation, Muse recovery on v2 settings, followed Claude path, and migration offer gating": 10.9,
+   "T17: Muse Code --resolver-only closed-schema validator, plugin detach, scoping, and real-binary fixture > switches Muse from plugin mode to --resolver-only (detaching plugin, strict v1 schema, delivery_verified false, refreshPluginHosts noop) and reverses cleanly": 4.5
+  }
+ },
+ "test/install/resolver-only-foundation.test.mjs": {
+  "rest": 4.9
+ },
+ "test/install/router-v4-cli.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "router v4 CLI diagnostics and doctor integration > skills resolve maps incompatible and corrupt indexes distinctly without leaking prompt text, and doctor surfaces standalone v3 catalogs": 3.2
+  }
+ },
+ "test/install/run-again.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "an install killed part way through each step > killed in claude-hooks (at start): running it again finishes it": 43.8,
+   "an install killed part way through each step > killed in claude-plugin (at touch): running it again finishes it": 34.1,
+   "an install killed part way through each step > killed in claude-resolver (at start): running it again finishes it": 30.6,
+   "an install killed part way through each step > killed in codex-dirs (at start): running it again finishes it": 44.1,
+   "an install killed part way through each step > killed in codex-hooks (at start): running it again finishes it": 36.4,
+   "an install killed part way through each step > killed in codex-resolver (at start): running it again finishes it": 35.4,
+   "an install killed part way through each step > killed in guard (at start): running it again finishes it": 36.8,
+   "an install killed part way through each step > killed in level (at start): running it again finishes it": 37.2,
+   "an install killed part way through each step > killed in receipt (at touch): running it again finishes it": 36.8,
+   "an install killed part way through each step > killed in runtime (at touch): running it again finishes it": 31.9,
+   "an install killed part way through each step > killed in session-budget (at start): running it again finishes it": 37.4,
+   "an install killed part way through each step > killed in skills (at touch): running it again finishes it": 33.7,
+   "an install killed part way through each step > killed in verify (at start): running it again finishes it": 39.1,
+   "removing a set with a skill the user edited, at a terminal > asks about that skill by name with its diff, and keeps or removes it as answered": 30.2,
+   "running a killed install again keeps edits made in the copy Claude Code loads, before the kill and after it": 42.4
+  }
+ },
+ "test/install/safety-wiring.test.mjs": {
+  "rest": 5.7,
+  "slow": {
+   "a terminal safety override cannot admit a refused pending merge": 0.8,
+   "gskills follow update safety-diff wiring and opt-memory v1 > no-argument gskills follow review lets a person decline a safety-blocked source and still reviews subsequent sources": 0.7,
+   "gskills mine merge safety-diff wiring and opt-memory v1 > adversarial upstream update is blocked with GSKILLS_MINE_SAFETY_BLOCKED, leaves files untouched, and supports --allow-safety-change & --decline": 2.2,
+   "gskills mine merge safety-diff wiring and opt-memory v1 > applyMerges fails closed when supplied Layer 2 safetyAudit map omits a skill": 0.7,
+   "gskills mine merge safety-diff wiring and opt-memory v1 > benign 3-way merge runs deterministically offline and appends schema-v1 opt-memory.jsonl (0600)": 1.1,
+   "gskills mine merge safety-diff wiring and opt-memory v1 > hand-merged --apply folder is audited and blocked on safety regression until --allow-safety-change": 1.4,
+   "gskills mine merge safety-diff wiring and opt-memory v1 > hold-event opt-memory write failure mid-batch does not strand earlier committed merges": 1.2,
+   "gskills mine merge safety-diff wiring and opt-memory v1 > merge --all applies clean updates, keeps safety-blocked pending, and exits 5 with side partial": 1.2,
+   "gskills mine merge safety-diff wiring and opt-memory v1 > opt-in cross-family Layer 2 enforces family separation, blocks on UNSAFE, and fails closed on API error": 1.6,
+   "gskills mine merge safety-diff wiring and opt-memory v1 > post-commit opt-memory write failure (symlinked opt-memory.jsonl) warns without leaving state.json out of sync": 0.9,
+   "pre-audit deadline covers a stalled response body and leaves the merge pending": 0.6
+  }
+ },
+ "test/install/schedule.test.mjs": {
+  "rest": 3.2
+ },
+ "test/install/session-save.test.mjs": {
+  "rest": 5.9,
+  "slow": {
+   "fixes carried from the installer integration > a save whose commit fails leaves the other copy as it was, and the next save copies it there": 1.0,
+   "the save at session start > a batch bigger than the one-second budget saves what fits, stops on time and finishes over later sessions": 6.9,
+   "the save at session start > a skill whose budget ran out before its first commit is saved whole, with both copies recorded": 1.0,
+   "the save at session start > the brief still prints, and the hook exits 0, when the save stops or cannot run": 1.7,
+   "the save at session start > the first save tracks baseline harness folders, saves new ones, names skipped .git checkouts once, and then stays quiet": 1.7,
+   "the save at session start > where every git call is slow, each session start still saves a skill": 2.7,
+   "the save at session start > where git is too slow for even one skill, the save stops at its ceiling and the brief still prints": 2.7,
+   "the save at session start > with nothing changed it runs no git and reads no skill, and a resumed session saves without the brief": 1.4,
+   "the save at session start through linked folders > an edit inside a linked ~/.gskills/skills folder is seen by the next session, not skipped as unchanged": 0.9
+  }
+ },
+ "test/install/sets.test.mjs": {
+  "rest": 2.7,
+  "slow": {
+   "install sets for claude-code > --all installs every set and keeps doing so on upgrade; unknown or default sets are refused": 20.4,
+   "install sets for claude-code > a plain install puts only the default set in place; add, upgrade and remove change only what they name": 34.6,
+   "install sets for codex > --all installs every set and keeps doing so on upgrade; unknown or default sets are refused": 20.0,
+   "install sets for codex > a plain install puts only the default set in place; add, upgrade and remove change only what they name": 33.2,
+   "set changes after a plain install > a linked ~/.gskills/skills folder is refused before a set change touches it, and the folder it points to is left alone": 14.9,
+   "set changes after a plain install > a second install waits for the first: a live lock is refused, a stale one is cleared": 19.9,
+   "set changes after a plain install > a set skill whose file was swapped for a link counts as edited, so remove asks first": 17.8,
+   "set changes after a plain install > remove --take-upstream removes only the set: other edited skills and settings stay as they are": 20.9,
+   "set changes keep their scope across later commands > a skill kept when its set was removed is left alone by a later add, even with --take-upstream": 25.8,
+   "set changes keep their scope across later commands > gskills level waits for a running install": 15.0
+  }
+ },
+ "test/install/shared.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "shared helpers for claude-code > a linked ~/.gskills/config folder is refused before anything changes, and the folder it points to is left alone": 16.1,
+   "shared helpers for claude-code > an installed skill imports lib/ and reads config/models.json from every installed copy": 14.7,
+   "shared helpers for claude-code > an upgrade keeps a model roster the user edited, or stops on a conflict the way it does for skills": 35.6,
+   "shared helpers for claude-code > the Claude Code plugin copy follows a roster the user replaced with a link when the linked file changes": 28.3,
+   "shared helpers for codex > a linked ~/.gskills/config folder is refused before anything changes, and the folder it points to is left alone": 19.1,
+   "shared helpers for codex > an installed skill imports lib/ and reads config/models.json from every installed copy": 15.4,
+   "shared helpers for codex > an upgrade keeps a model roster the user edited, or stops on a conflict the way it does for skills": 36.0
+  }
+ },
+ "test/install/skill-alias.test.mjs": {
+  "rest": 1.9,
+  "slow": {
+   "skill alias resolution (crossfire -> cross-modal-eval) > --take-upstream-skill crossfire rejects unedited, respects local crossfire collisions, and replaces edited cross-modal-eval": 4.0,
+   "skill alias resolution (crossfire -> cross-modal-eval) > Claude Code gsk:-namespaced catalog resolves bare crossfire, gsk:crossfire, and GSK:crossfire across resolve, tree, and --explain-target": 4.2,
+   "skill alias resolution (crossfire -> cross-modal-eval) > clean fresh install with --skill crossfire installs canonical cross-modal-eval once, resolves both names, and handles off/on and negative paths": 4.9,
+   "skill alias resolution (crossfire -> cross-modal-eval) > direct crossfire skills and sets are never shadowed across resolve, --explain-target, skills off, and gskills add": 3.3,
+   "skill alias resolution (crossfire -> cross-modal-eval) > gskills add crossfire and gskills add cross-modal-eval produce identical single-skill installs": 4.7
+  }
+ },
+ "test/install/skills-off-on.test.mjs": {
+  "rest": 6.0,
+  "slow": {
+   "after a stopped off, an update leaves it to be finished, and on puts the skill back everywhere as it was saved last (claude-code)": 1.5,
+   "gskills skills off stopped anywhere loses nothing, and the same command finishes it (claude-code)": 8.1,
+   "gskills skills on stopped anywhere loses nothing, and the same command finishes it (openclaw)": 6.7
+  }
+ },
+ "test/install/sync-context.test.mjs": {
+  "rest": 1.4,
+  "slow": {
+   "a clash waits for the person: no background merge, sync --context, submit and apply > a home that never ran a background merge gets no message, and the removed options say what to use instead": 6.9,
+   "a clash waits for the person: no background merge, sync --context, submit and apply > a scheduled run starts no agent on a home set up for background merges, says so once, and leaves the clash ready to merge": 3.8,
+   "a clash waits for the person: no background merge, sync --context, submit and apply > the packet names each item by its own sync id, and the privacy scan fails closed on large files and links": 4.1
+  }
+ },
+ "test/install/sync-discovery.test.mjs": {
+  "rest": 5.9
+ },
+ "test/install/sync-stopped.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "a scheduled sync of a pinned install says it is unfinished instead of up to date": 37.7,
+   "an update makes no needless copy of an edit that is saved": 40.2,
+   "gskills sync alone finishes what was killed > a repeated install with nothing newer out, killed in receipt (at touch, pin and hold left behind: false)": 46.7,
+   "gskills sync alone finishes what was killed > a repeated install with nothing newer out, killed in skills (at start, pin and hold left behind: true)": 40.1,
+   "gskills sync alone finishes what was killed > an update, killed in claude-plugin (at start, pin and hold left behind: false)": 42.9,
+   "gskills sync alone finishes what was killed > an update, killed in receipt (at touch, pin and hold left behind: true)": 47.6,
+   "gskills sync alone finishes what was killed > an update, killed in runtime (at touch, pin and hold left behind: false)": 41.4,
+   "gskills sync alone finishes what was killed > an update, killed in skills (at touch, pin and hold left behind: true)": 41.5
+  }
+ },
+ "test/install/sync.test.mjs": {
+  "rest": 6.0,
+  "slow": {
+   "Channels, guards, soak window, and frozen runtime installer_min gate > --channel main fetches branch safely, --scheduled --channel main freezes runtime, and installer_min > INSTALLER_FORMAT holds atomically (exit 6)": 4.2,
+   "Channels, guards, soak window, and frozen runtime installer_min gate > a second gskills sync keeps the pin of the killed one": 3.8,
+   "Channels, guards, soak window, and frozen runtime installer_min gate > dirty checkout requires --adopt-channel, no-downgrade ancestry blocks downgrades, pinned receipts default check-only on --scheduled, and --allow-downgrade goes back": 8.0,
+   "Channels, guards, soak window, and frozen runtime installer_min gate > going back to an older release stays there: a scheduled sync only reports the newer one": 4.4,
+   "Channels, guards, soak window, and frozen runtime installer_min gate > gskills sync finishes an update that was killed part way, also when a newer release is out by then": 12.7,
+   "Channels, guards, soak window, and frozen runtime installer_min gate > pinned receipts default to check-only on --scheduled, and client-side dwell soak gates scheduled stable upgrades": 5.3,
+   "Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submit/apply, lock reaping, cron-doctor, and 20-case clash corpus > PR-2 follow-up hardening: 2-phase swap rollback & expected-absence guard, submit meta digest check, post-install resume without a second install, strict sync_id validation, mine_backed parity, and retry/ack-shadow lock": 4.5,
+   "Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submit/apply, lock reaping, cron-doctor, and 20-case clash corpus > a saved edit leaves nothing for a person to do; an edit not saved, also one made right after a save, stays unsaved_edit with exit 6": 7.6,
+   "Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submit/apply, lock reaping, cron-doctor, and 20-case clash corpus > a sync with nothing new drops the repairs doctor no longer reports and keeps the ones it does": 2.8,
+   "Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submit/apply, lock reaping, cron-doctor, and 20-case clash corpus > final-pass hardening: clean_merge_waiting reconcile across idle/carry/mine-error, declined apply stale, OpenClaw digest sync, swap backup preservation, concurrent swap guard, and symlink-safe gskillsTreeDigest": 17.5,
+   "Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submit/apply, lock reaping, cron-doctor, and 20-case clash corpus > non-overlapping edit auto-merges with persistMineMerge=false, overlapping clash queues exit 4 + workdir, and submit/apply validates Layer-1 safety and stale digests": 11.2,
+   "Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submit/apply, lock reaping, cron-doctor, and 20-case clash corpus > pass-2 hardening: main --expect-commit mismatch, --expect-manifest on main, verified-source gate, takeLock env isolation, corrupt state fail-closed, status lock fields, unfinished-install idle guard, checkSkill .git & symlink preservation, and corrupt generation repair": 8.5,
+   "Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submit/apply, lock reaping, cron-doctor, and 20-case clash corpus > review hardening: secondary copy drift blocks apply (exit 7), in-process install failure never reports clean, explicit/legacy pins are honored, and unknown ancestry fails closed": 12.1,
+   "Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submit/apply, lock reaping, cron-doctor, and 20-case clash corpus > sync.lock reaps dead PIDs, blocks live PIDs (and writes skipped_lock on --scheduled), flags stale_suspect >30m without reaping, and pruneGenerations protects referenced generations": 3.1,
+   "Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submit/apply, lock reaping, cron-doctor, and 20-case clash corpus > the queue holds work on gskills' own skills only: a person's own skill and an optional skill that isn't installed never enter it, and old items about them leave": 3.8,
+   "Stage-1 gskills sync: read-only checks, flag conflicts, legacy app migration, verified re-exec, and fallback > files someone put in ~/.gskills/app are copied before a sync takes it out of use": 5.9,
+   "Stage-1 gskills sync: read-only checks, flag conflicts, legacy app migration, verified re-exec, and fallback > sync migrates legacy ~/.gskills/app directory to atomic symlink generations, re-execs verified child, preserves hook mtime, and supports wrapper fallback": 3.3,
+   "gskills origin show|set|reset and immutable receipt > origin commands manage sync/state.json without mutating install-receipt.json and recover stale local receipt origins": 3.8,
+   "updates that were stopped or paused > a pinned install says so, with the command that ends it, until that command runs": 5.4,
+   "updates that were stopped or paused > the off switches say how to end them, and check-only is the choice to be told about a new version": 2.8,
+   "updates that were stopped or paused > what a stopped sync and an old rollback left behind ends with the next install, and a sync with nothing new installs nothing": 3.3
+  }
+ },
+ "test/install/telemetry-first.test.mjs": {
+  "rest": 4.2,
+  "slow": {
+   "Europe is asked > Europe/Berlin and \"^C\" is off": 2.5,
+   "Europe is asked > Europe/Berlin and \"^D\" is off": 2.7,
+   "Europe is asked > Europe/Berlin and \"n\" is off": 2.5,
+   "Europe is asked > Europe/Berlin and \"y\" is anonymous": 3.2,
+   "Europe is asked > Europe/London and \"\" is off": 2.7,
+   "Europe is asked > UTC and \"yes\" is anonymous": 3.1,
+   "Europe is asked > a person who types the command with --yes is not asked, and reads how to turn the counts on": 2.5,
+   "Europe is asked > an agent with  gets the question to pass on, and the counts are off": 2.6,
+   "Europe is asked > an agent with Europe/Berlin gets the question to pass on, and the counts are off": 2.4,
+   "Europe is asked > an agent with Europe/London gets the question to pass on, and the counts are off": 2.6,
+   "Europe is asked > an agent with Nowhere/Land gets the question to pass on, and the counts are off": 2.5,
+   "Europe is asked > an agent with UTC gets the question to pass on, and the counts are off": 2.5,
+   "Europe is asked > an agent with undefined gets the question to pass on, and the counts are off": 2.6,
+   "Europe is asked > counts that started by themselves stop when the home moves to Europe or into a container": 3.9,
+   "a new install outside Europe shows the notice, sends nothing that day, and these exact bytes after it": 3.9,
+   "off without a word > --quiet": 3.5,
+   "off without a word > CI": 3.6,
+   "off without a word > Codespaces": 3.5,
+   "off without a word > DO_NOT_TRACK": 3.8,
+   "off without a word > a cloud agent's machine": 3.4,
+   "off without a word > a container": 3.4,
+   "off without a word > a container by its disk": 3.5,
+   "somebody from before stays off > an install over an old state, also a broken one": 10.3,
+   "somebody from before stays off > an upgrade with no saved answer": 5.7,
+   "somebody from before stays off > off, then an upgrade, then an uninstall and a new install": 6.2
+  }
+ },
+ "test/install/telemetry.test.mjs": {
+  "rest": 2.9,
+  "slow": {
+   "an install nobody turned on counts and sends nothing, through installs, updates and hooks": 5.6,
+   "an install turned on by hand sends one report a day, and these exact bytes": 10.0,
+   "off stays off through an update, a reinstall, and an uninstall followed by an install": 7.0
+  }
+ },
+ "test/install/uninstall-edits.test.mjs": {
+  "rest": 5.4
+ },
+ "test/install/uninstall.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "fresh standalone uninstall removes empty skeleton settings/hooks files created by gskills but preserves pre-existing or user-edited files": 1,
+   "uninstall --force over an install an older gskills left unfinished keeps the copies it saved": 27.2,
+   "uninstall changes nothing while an install is unfinished, or when it cannot ask": 4.0,
+   "uninstall for claude-code > puts the home back as it was before the install, keeps an edited skill and is safe to run twice": 27.0,
+   "uninstall for codex > puts the home back as it was before the install, keeps an edited skill and is safe to run twice": 25.0,
+   "uninstall saves first, then leaves the history of your own skills and their held copies where they are": 34.1
+  }
+ },
+ "test/install/update-mode.test.mjs": {
+  "rest": 4.4,
+  "slow": {
+   "--no-schedule and an off switch keep a new install quiet, and a job set up by hand updates only an install from before the choice": 8.9,
+   "a new install tells about a version once, in the background, and installs nothing": 6.8,
+   "a version that was called back > auto goes back without the wait, and still waits for a newer one": 6.8,
+   "a version that was called back > going back, killed in receipt (at touch, to a gskills that cannot call back: false), is finished by gskills sync": 6.6,
+   "a version that was called back > going back, killed in receipt (at touch, to a gskills that cannot call back: true), is finished by gskills sync": 4.0,
+   "a version that was called back > going back, killed in runtime (at touch, to a gskills that cannot call back: false), is finished by gskills sync": 6.2,
+   "a version that was called back > going back, killed in skills (at touch, to a gskills that cannot call back: false), is finished by gskills sync": 4.8,
+   "a version that was called back > going back, killed in skills (at touch, to a gskills that cannot call back: true), is finished by gskills sync": 3.6,
+   "a version that was called back > is not finished when only its skills were installed so far": 2.3,
+   "a version that was called back > notify offers the current one once, although it is older, and gskills sync goes back to it": 6.9,
+   "an automatic update from an install without the choice stays automatic, and the next session says so": 4.5,
+   "an update keeps what each install did, says so once, and turns nothing on that was off": 19.2,
+   "off, notify and auto each take one command, and the old settings and switches still work": 3.6
+  }
+ },
+ "test/lib/books/distill.test.mjs": {
+  "rest": 0.3
+ },
+ "test/lib/books/ingest.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/books/queue.test.mjs": {
+  "rest": 0.8
+ },
+ "test/lib/books/verify.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/boundary-lint.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/browser.test.mjs": {
+  "rest": 3.8
+ },
+ "test/lib/citations.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/closure.test.mjs": {
+  "rest": 0.6
+ },
+ "test/lib/compose-check.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/css-audit.test.mjs": {
+  "rest": 0.8
+ },
+ "test/lib/env.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/fetch-page.test.mjs": {
+  "rest": 3.2
+ },
+ "test/lib/gbrain-bin.test.mjs": {
+  "rest": 0.3
+ },
+ "test/lib/gbrain-verbs.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/libreoffice-safe.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/models.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/note-links.test.mjs": {
+  "rest": 0.3
+ },
+ "test/lib/ooxml-zip.test.mjs": {
+  "rest": 0.6
+ },
+ "test/lib/page-drive.test.mjs": {
+  "rest": 4.1,
+  "slow": {
+   "a reloaded local file keeps what it saved, and can't read the files next to it": 6.0,
+   "taps, types, blocks other sites and reports errors": 4.6
+  }
+ },
+ "test/lib/pdf.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/privacy-check.test.mjs": {
+  "rest": 1.8
+ },
+ "test/lib/provenance-non-routing.test.mjs": {
+  "rest": 0.3
+ },
+ "test/lib/skill-cli.test.mjs": {
+  "rest": 0.8
+ },
+ "test/lib/skill-threat-rules.test.mjs": {
+  "rest": 0.3
+ },
+ "test/lib/storage-minio.test.mjs": {
+  "rest": 0.3
+ },
+ "test/lib/storage.test.mjs": {
+  "rest": 0.2
+ },
+ "test/lib/x-read.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/analysis-pdf-replication-appendix/analysis-pdf-replication-appendix.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/archive-data/archive-data.test.mjs": {
+  "rest": 1.1
+ },
+ "test/skills/archive-data/remove-race.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/archive-data/test-restore.test.mjs": {
+  "rest": 5.3,
+  "slow": {
+   "the process checks used on macOS > the folder is deleted only after a program restic started has stopped": 5.3,
+   "the test restore is deleted > after a hard kill in the middle of a restore, even if restic ignores being asked to stop": 5.5,
+   "the test restore is deleted > after a hard kill in the middle of a restore, even if restic stops but a program it started keeps writing": 5.5
+  }
+ },
+ "test/skills/asi-open-source/asi-open-source.test.mjs": {
+  "rest": 1.7
+ },
+ "test/skills/aside-memory/aside-memory.test.mjs": {
+  "rest": 1.0
+ },
+ "test/skills/aside-memory/sim.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/atom-keep-delete/atom-keep-delete.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/audience-track-planning/audience-track-planning.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/audio-archive-to-clips/audio-archive-to-clips.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/automate-workflow/automate-workflow.test.mjs": {
+  "rest": 3.8
+ },
+ "test/skills/book-mirror-synthesis/book-mirror-synthesis.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/book-mirror/book-mirror.test.mjs": {
+  "rest": 0.6
+ },
+ "test/skills/book-to-skills/book-to-skills.test.mjs": {
+  "rest": 2.0
+ },
+ "test/skills/book-to-skills/probe-contract.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "skills/book-to-skills/evals — probe.v1 contract test and clean-room staging > probe-contract-test.mjs passes all 68 tasks, 136 precheck pairs, and immutable SHA-256 locks offline": 5.4
+  }
+ },
+ "test/skills/brain-backup/brain-backup.test.mjs": {
+  "rest": 3.9,
+  "slow": {
+   "skills/brain-backup: contract, credentials, provenance, drill, CAP6 errors, CI workflow, and routing > 7. @gskills/core offline resolver routes positives to brain-backup, preserves neighbor decoys, and returns [] on casual nulls": 3.0
+  }
+ },
+ "test/skills/brain-enrichment-pipeline/backlog.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/brain-export/export-check.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/brain-image-embed/check-images.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/brain-librarian/librarian.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/brain-restore/brain-restore.test.mjs": {
+  "rest": 1.2,
+  "slow": {
+   "the documented commands recover a lost agent, start no backup, send nothing, and stop on damage": 5.6
+  }
+ },
+ "test/skills/brain-storage/store.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/browser-use/browser-use.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/business-hours-lookup/business-hours-lookup.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/catch-up/catch-up.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/choice-page/choice-page.test.mjs": {
+  "rest": 2.9,
+  "slow": {
+   "building again never replaces different questions, and leaves other files alone": 11.6
+  }
+ },
+ "test/skills/citation-gate/citation-gate.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/code-pr/code-pr.test.mjs": {
+  "rest": 0.8
+ },
+ "test/skills/code-security-audit/code-security-audit.test.mjs": {
+  "rest": 0.8
+ },
+ "test/skills/comedy-punch-up/comedy-punch-up.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/comedy-video-skit/comedy-video-skit.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/compendium-export/compendium-export.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/composable-evals-parity.test.mjs": {
+  "rest": 2.4
+ },
+ "test/skills/content-atom-extractor/content-atom-extractor.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/context-now/context-now.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/context-usage/context-usage.test.mjs": {
+  "rest": 5.7,
+  "slow": {
+   "OpenClaw: the first request > not taken when a tool ran before": 0.8
+  }
+ },
+ "test/skills/contract-review/contract-review.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/cost-audit/cost-audit.test.mjs": {
+  "rest": 4.6
+ },
+ "test/skills/cron-doctor/audit.test.mjs": {
+  "rest": 3.4
+ },
+ "test/skills/cron-doctor/cron-doctor.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/cron-retrofit/cron-retrofit.test.mjs": {
+  "rest": 0.6
+ },
+ "test/skills/cron-script-first/cron-script-first.test.mjs": {
+  "rest": 4.1
+ },
+ "test/skills/cross-modal-eval/cross-modal-eval.test.mjs": {
+  "rest": 1.6
+ },
+ "test/skills/data-viz-audit/data-viz-audit.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/decision-matrix/decision-matrix.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/diagram-design/diagram-design.test.mjs": {
+  "rest": 4.6
+ },
+ "test/skills/diligence-table/diligence-table.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/drafting-reference/drafting-reference.test.mjs": {
+  "rest": 4.1
+ },
+ "test/skills/duckdb-sql/duckdb-sql.test.mjs": {
+  "rest": 0.6
+ },
+ "test/skills/edit-reverse/edit-reverse.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/essay-review/essay-review.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/exa/exa.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/excalidraw/excalidraw.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/exec-output-discipline/exec-output-discipline.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/fail-improve-loop/fail-improve-loop.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/festival-guide/festival-guide.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/file-archive-ingestion/crawl.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/firecrawl/firecrawl.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/git-history-scrub/git-history-scrub.test.mjs": {
+  "rest": 0.9
+ },
+ "test/skills/govuk-style/govuk-style.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/govuk-style/plain-check.test.mjs": {
+  "rest": 0.6
+ },
+ "test/skills/gskills-sync/gskills-sync.test.mjs": {
+  "rest": 1.7
+ },
+ "test/skills/hackathon-eval/hackathon-eval.test.mjs": {
+  "rest": 4.4
+ },
+ "test/skills/hardware-set/hardware-compose.test.mjs": {
+  "rest": 3.0,
+  "slow": {
+   "hardware composable skill set (22 skills, full registration & offline verification) > zero private path leaks, sensitive-data hits, or content-policy hits across all hardware skill and reference files, and gskills mine lint passes": 5.6
+  }
+ },
+ "test/skills/interview-prep/interview-prep.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/landing-page-cro/landing-page-cro.test.mjs": {
+  "rest": 0.5
+ },
+ "test/skills/last30days-pulse/last30days-pulse.test.mjs": {
+  "rest": 0.5
+ },
+ "test/skills/launch-video/launch-video.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/live-state-check/live-state-check.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/local-eda/local-eda.test.mjs": {
+  "rest": 1.0
+ },
+ "test/skills/make-doc/make-doc.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/make-html/make-html.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/media-enrichment/media-enrichment.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/meeting-feedback-loop/meeting-feedback-loop.test.mjs": {
+  "rest": 2.3
+ },
+ "test/skills/meeting-gold-standard/meeting-gold-standard.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/meeting-signal-pass/meeting-signal-pass.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/mega-skillify/mega-skillify.test.mjs": {
+  "rest": 3.9,
+  "slow": {
+   "mega-skillify — Grok Bot projection, opt-in isolation & @gskills/core discovery > 6. fresh standalone install skips opt-in research-workflows (keeps the 27 default standalone); gskills add research-workflows installs cleanly": 2.3,
+   "mega-skillify — opt-in catalog, linters, compose graph, and budget guards > 1. real mine lint, Layer-1 gskills check, Layer-2 audit-skill, compose graph, and tools/check pass cleanly": 23.0
+  }
+ },
+ "test/skills/message-enrichment/message-enrichment.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/missed-message-recovery/missed-message-recovery.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/model-bakeoff/model-bakeoff.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/nda-triage/nda-triage.test.mjs": {
+  "rest": 0.5
+ },
+ "test/skills/newsletter-crawler/newsletter-crawler.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/oss-radar-compendium/oss-radar-compendium.test.mjs": {
+  "rest": 1.7
+ },
+ "test/skills/outbound-link-unwrap/outbound-link-unwrap.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/outcome-audit/outcome-audit.test.mjs": {
+  "rest": 2.3
+ },
+ "test/skills/page-layout/letterspacing.test.mjs": {
+  "rest": 0.2,
+  "slow": {
+   "pages a real Chrome prints have even spacing whatever the computer's font settings, and lose no letters": 5.7
+  }
+ },
+ "test/skills/page-layout/page-layout.test.mjs": {
+  "rest": 5.2,
+  "slow": {
+   "page-layout > reports a hidden credit, a font that is not bundled and an include it cannot read, and waits for lazy images": 5.9,
+   "page-layout > reports a remote or out-of-folder include, checks each page's own paper, and needs printed copy as often as it is given": 6.6,
+   "page-layout > the self-test passes on this machine: every error and grid check fires on its bad pages and none on its clean ones": 49.0,
+   "page-layout hardening > a DevTools call that Chrome never answers fails after its deadline instead of hanging": 2.3,
+   "page-layout hardening > a long call can be given more time than the deadline, and a tool that sets none is never cut off": 6.9,
+   "page-layout hardening > a page's own script cannot read local files, and a symlink cannot pull a file into an include": 2.2,
+   "page-layout hardening > a refused include or grid address is shown without its query, even with a leading space": 2.4,
+   "page-layout hardening > includes and grids still read files in the page's folder, and @page margins in a linked stylesheet still count": 24.7,
+   "page-layout hardening > the standalone copy never replaces a file page-layout did not write": 4.1,
+   "page-layout hardening > two pages with the same name get their own output folders": 2.8,
+   "page-layout hardening > with --out set to the page's own folder, a standalone file page-layout did not write is still left alone": 1.3,
+   "page-layout swiss-editorial preset and structural PDF checks > Blocker regressions: non-preset xmlns-less SVG and Mermaid style/foreignObject, data-plf isolation, .se-accent inheritance, and memo/inline guards": 27.9,
+   "page-layout swiss-editorial preset and structural PDF checks > Exported SVG CSS compatibility, strip diagnostics, and hidden .se-decision child guard": 32.6,
+   "page-layout swiss-editorial preset and structural PDF checks > Narrow fix regressions: visibility override, mixed inline+block textEls, phone pruning safety, and CSS escape/image-set/srcset sanitization": 33.4,
+   "page-layout swiss-editorial preset and structural PDF checks > Pass 1 hardening regressions: chart narrow/short refusals, SVG XSS bypasses, .se-table baseline lock, memo/shrink guards, and all --init starters": 23.2,
+   "page-layout swiss-editorial preset and structural PDF checks > Poppler PATH-stubbed phone rasterization: leading-zero normalization, writeOwned precheck, failure exit, and missing binary warning": 6.4,
+   "page-layout swiss-editorial preset and structural PDF checks > anti-shrink bypass suite, mode/phone/trim guards, SVG sanitization, out-of-root file error, and non-spoofable PDF keywords": 8.1,
+   "page-layout swiss-editorial preset and structural PDF checks > four synthetic Swiss editorial documents: memo (12/16), schedule (12/16), 2-page illustrated report (13/18), and overflow failure": 48.4
+  }
+ },
+ "test/skills/pdf-ingest/pdf-ingest.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/personalized-travel-atlas/personalized-travel-atlas.test.mjs": {
+  "rest": 1.6
+ },
+ "test/skills/phonetic-name-guard/phonetic-name-guard.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/pixel-match/pixel-match.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/post-ingestion-enrichment/extract-signals.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/precap/precap.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/pricing-model/pricing-model.test.mjs": {
+  "rest": 0.5
+ },
+ "test/skills/product-brief.test.mjs": {
+  "rest": 1.3
+ },
+ "test/skills/progressive-batch/progressive-batch.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/pure-chat-reply-only-packs.test.mjs": {
+  "rest": 3.8,
+  "slow": {
+   "pure-chat co-located eval packs — default_answer_source=reply_only migration > checkSkillEvals passes all 7 migrated packs (100 tasks) with auto-synthesized blank, scratch-rescue, and safety-disk selftests": 12.9
+  }
+ },
+ "test/skills/qr-code/qr-code.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/quote-card/quote-card.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/readme-craft/readme-lint.test.mjs": {
+  "rest": 1.8
+ },
+ "test/skills/recall/recall.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/redline-diff/redline-diff.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/refactor/refactor.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/reference-links/reference-links.test.mjs": {
+  "rest": 0.5
+ },
+ "test/skills/regex-discipline/evals-precheck.test.mjs": {
+  "rest": 4.1
+ },
+ "test/skills/regex-discipline/regex-discipline.test.mjs": {
+  "rest": 1.1
+ },
+ "test/skills/remote-helper-scripts.test.mjs": {
+  "rest": 1.9
+ },
+ "test/skills/render-pdf/render-pdf.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/repo-dev/repo-dev.test.mjs": {
+  "rest": 2.2
+ },
+ "test/skills/report-quality-gate/report-quality-gate.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/resolve-dont-report-gaps/resolve-dont-report-gaps.test.mjs": {
+  "rest": 1.1
+ },
+ "test/skills/restore-data/restore-data.test.mjs": {
+  "rest": 1.0
+ },
+ "test/skills/scratch-space/scratch-space.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/screenshot-eval/screenshot-eval.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/single-page-html/single-page-html.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/skill-author/skill-author.test.mjs": {
+  "rest": 1.9
+ },
+ "test/skills/skill-library-cleanup/skill-library-cleanup.test.mjs": {
+  "rest": 5.4,
+  "slow": {
+   "a save killed at any write leaves the old skill alone, and the same command finishes it": 1.0
+  }
+ },
+ "test/skills/skill-promise-audit/skill-promise-audit.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/skill-security-audit/skill-security-audit.test.mjs": {
+  "rest": 0.5
+ },
+ "test/skills/slack-scan/slack-scan.test.mjs": {
+  "rest": 2.4
+ },
+ "test/skills/slide-deck/slide-deck.test.mjs": {
+  "rest": 4.6
+ },
+ "test/skills/slides-intake/slides-intake.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/spreadsheet-author/spreadsheet-author.test.mjs": {
+  "rest": 0.9
+ },
+ "test/skills/stage-interview-prep/stage-interview-prep.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/statistical-analysis/statistical-analysis.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/supabase-hybrid-connections/supabase-hybrid-connections.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/system-load/system-load.test.mjs": {
+  "rest": 0.4
+ },
+ "test/skills/task-hygiene/task-hygiene.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/task-keeper/task-keeper.test.mjs": {
+  "rest": 5.1,
+  "slow": {
+   "commands that overlap lose neither a file nor a record, also when one is killed": 9.1,
+   "it is suggested for its own requests, and its neighbours keep theirs": 4.2
+  }
+ },
+ "test/skills/techmeme/techmeme.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/technical-seo-audit/technical-seo-audit.test.mjs": {
+  "rest": 0.5
+ },
+ "test/skills/tldraw-diagram/tldraw-diagram.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/tool-loop-breaker/tool-loop-breaker.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/transcribe/transcribe.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/tweet-media-analysis/tweet-media-analysis.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/ui-craft/ui-craft.test.mjs": {
+  "rest": 1.1
+ },
+ "test/skills/upstream-skill-sync/upstream-skill-sync.test.mjs": {
+  "rest": 0.6
+ },
+ "test/skills/user-test-and-polish/user-test-and-polish.test.mjs": {
+  "rest": 3.5,
+  "slow": {
+   "the example flow passes, and a broken step fails without stopping the rest": 8.1,
+   "the walk finds measurable faults and photographs each screen": 6.1
+  }
+ },
+ "test/skills/video-clip/local-checks.test.mjs": {
+  "rest": 1.4
+ },
+ "test/skills/video-clip/video-clip.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/visual-design-eval/css-precheck.test.mjs": {
+  "rest": 1.0
+ },
+ "test/skills/visual-design-eval/visual-design-eval.test.mjs": {
+  "rest": 0.3
+ },
+ "test/skills/web-archive/web-archive.test.mjs": {
+  "rest": 0.2
+ },
+ "test/skills/web-artifact/web-artifact.test.mjs": {
+  "rest": 3.7,
+  "slow": {
+   "passes a working page, fails a dead button and a check that checks nothing": 15.9,
+   "the starter page and its check pass": 3.1
+  }
+ },
+ "test/skills/web-screenshot/web-screenshot.test.mjs": {
+  "rest": 0.2
+ },
+ "test/standalone/profile.test.mjs": {
+  "rest": 3.6,
+  "slow": {
+   "a binary alone never links; linking a configured brain unlocks the full profile": 3.6,
+   "a copy install indexes and routes every standalone skill without GBrain or dependencies": 5.3,
+   "a fresh install without GBrain gets the short default list and says how to add the rest": 3.6,
+   "a release that shortens the default list without GBrain takes no skill away and brings none back": 2.9,
+   "explicit set selection and followed Codex skills use the local index": 2.6,
+   "standalone claude-code: check --installed verifies all 119 bundled skills and still catches tampered bundled files, third-party pins and broken third-party refs": 4.5,
+   "standalone codex: check --installed verifies all 119 bundled skills and still catches tampered bundled files, third-party pins and broken third-party refs": 3.1,
+   "standalone hardening: Anthropic endpoint hold, missing plugin dep warning, keep-local-only drift, symlinked bundled skill, guard race flag, and tilde Codex dir": 4.3,
+   "standalone parity: embedder/router parity, URL redaction, missing mine plugin copy, and derived checkout wording": 3.5,
+   "standalone sets, follow --help, standalone follow --dry-run wording, and doctor after mine add": 8.0,
+   "the prompt hook names a skill this install lacks once, and only when it fits best and can be added": 5.0
+  }
+ }
+}

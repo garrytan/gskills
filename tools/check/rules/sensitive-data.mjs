@@ -14,9 +14,15 @@ const RULES = [
   { id: "ip-address", label: "an IP address", re: /(?<![\w.])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![\w.])/g, ok: (m, line, index) => /^(127\.|0\.0\.0\.0$|255\.255\.255\.255$|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(m) || /\bv(?:ersion)?\s*$/i.test(line.slice(Math.max(0, index - 9), index)) },
 ];
 
-export function scanLine(line) {
+// Each rule read over a whole text: a line that matches always makes the text
+// match, so only the rules that match read its lines. An email address is looked
+// for from the last character before its @, which is much quicker.
+const WHOLE = new Map(RULES.map((r) => [r, new RegExp(r.id === "email" ? r.re.source.replace("{1,64}@", "@") : r.re.source, r.re.flags.replace(/[gm]/g, "") + "m")]));
+const possible = (text) => RULES.filter((r) => WHOLE.get(r).test(text));
+
+export function scanLine(line, rules = RULES) {
   const hits = [];
-  for (const r of RULES) {
+  for (const r of rules) {
     r.re.lastIndex = 0;
     let m;
     while ((m = r.re.exec(line))) {
@@ -31,9 +37,12 @@ export function run(ctx) {
   for (const rel of ctx.files) {
     const text = ctx.text(rel);
     const hits = new Map();
-    const read = (body, secretsOnly) => body.split(/\r?\n/).forEach((line, i) => {
-      for (const r of scanLine(line)) if (!secretsOnly || r.id === "secret") hits.set(i + ":" + r.label, [i + 1, r]);
-    });
+    const read = (body, secretsOnly) => {
+      const rules = possible(body).filter((r) => !secretsOnly || r.id === "secret");
+      if (rules.length) body.split(/\r?\n/).forEach((line, i) => {
+        for (const r of scanLine(line, rules)) hits.set(i + ":" + r.label, [i + 1, r]);
+      });
+    };
     if (text != null) read(text, false);
     else {
       const buf = readFileSync(join(ctx.root, rel));

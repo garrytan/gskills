@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOOKUP_TIMEOUT_MS, MARKER, MAX_PARENT_HOPS, SHARDS, WORKFLOW, advisoryMatrix, decide, findPassedRun, floorVersion, fullMatrixPassed, isDoc, isInstallSkip, markerName, matrix, resolveGbrain, scope } from "../../tools/ci/install-plan.mjs";
+import { LOOKUP_TIMEOUT_MS, MARKER, MAX_PARENT_HOPS, SHARDS, SHARDS_WITHOUT_GBRAIN, WORKFLOW, advisoryMatrix, decide, findPassedRun, floorVersion, fullMatrixPassed, isDoc, isInstallSkip, markerName, matrix, resolveGbrain, scope } from "../../tools/ci/install-plan.mjs";
 
 setDefaultTimeout(120_000);
 
@@ -18,10 +18,11 @@ const BEFORE = "6".repeat(40);
 const HEAD = "7".repeat(40);
 const REPO_ID = 1001;
 const GBRAIN = { floor: { ref: "v1.2.3", commit: FLOOR }, stable: { ref: "stable", commit: STABLE }, newest: { ref: "master", commit: "3".repeat(40) } };
-const jobs = (shards, overrides = {}) => {
+const WITHOUT = Array.from({ length: SHARDS_WITHOUT_GBRAIN }, (_, i) => "none" + (i + 1));
+const jobs = (shards, overrides = {}, without = SHARDS_WITHOUT_GBRAIN) => {
   const out = [];
-  for (const g of ["floor", "stable", "newest"]) for (let k = 1; k <= shards; k++) {
-    const name = "install tests (GBrain " + g + ", shard " + k + "/" + shards + ")";
+  for (const [g, count] of [["floor", shards], ["stable", shards], ["newest", shards], ["none", without]]) for (let k = 1; k <= count; k++) {
+    const name = "install tests (GBrain " + g + ", shard " + k + "/" + count + ")";
     out.push({ name, status: "completed", conclusion: "success", ...(overrides[name] ?? {}) });
   }
   return out;
@@ -83,12 +84,13 @@ describe("which GBrain versions a pull request runs", () => {
   });
 
   test("required and advisory matrices stay separate, pinned to one GBrain commit each", () => {
-    expect(SHARDS).toBe(8);
+    expect(SHARDS).toBe(12);
     const full = matrix("full", GBRAIN, "1.2.3").include;
-    expect(full.length).toBe(2 * SHARDS);
-    expect([...new Set(full.map((m) => m.gbrain))]).toEqual(["floor", "stable"]);
+    expect(full.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
+    expect([...new Set(full.map((m) => m.gbrain))]).toEqual(["floor", "stable", "none"]);
     expect(full.some((m) => m.gbrain === "newest")).toBe(false);
-    for (const m of full) expect(m).toMatchObject({ ref: GBRAIN[m.gbrain].ref, commit: GBRAIN[m.gbrain].commit, floor: "1.2.3", shards: SHARDS });
+    for (const m of full.filter((m) => m.gbrain === "none")) expect(m).toMatchObject({ ref: "", commit: "", shards: SHARDS_WITHOUT_GBRAIN });
+    for (const m of full.filter((m) => m.gbrain !== "none")) expect(m).toMatchObject({ ref: GBRAIN[m.gbrain].ref, commit: GBRAIN[m.gbrain].commit, floor: "1.2.3", shards: SHARDS });
     const adv = advisoryMatrix("full", GBRAIN, "1.2.3").include;
     expect(adv.length).toBe(SHARDS);
     expect([...new Set(adv.map((m) => m.gbrain))]).toEqual(["newest"]);
@@ -102,7 +104,7 @@ describe("which GBrain versions a pull request runs", () => {
     expect(advisoryMatrix("skip", GBRAIN, "1.2.3").include).toEqual([]);
     expect(matrix("advisory-only", GBRAIN, "1.2.3").include).toEqual([]);
     const stable = matrix("stable", GBRAIN).include;
-    expect(stable.map((m) => m.gbrain + m.shard)).toEqual(Array.from({ length: SHARDS }, (_, i) => "stable" + (i + 1)));
+    expect(stable.map((m) => m.gbrain + m.shard)).toEqual([...Array.from({ length: SHARDS }, (_, i) => "stable" + (i + 1)), ...WITHOUT]);
   });
 });
 
@@ -171,6 +173,14 @@ describe("reusing an earlier pass of the same tree on main", () => {
       expect(fullMatrixPassed(jobs(count, { ["install tests (GBrain stable, shard 1/" + count + ")"]: { conclusion: "skipped" } }))).toBe(false);
       expect(fullMatrixPassed(jobs(count, { ["install tests (GBrain stable, shard " + count + "/" + count + ")"]: { status: "in_progress", conclusion: null } }))).toBe(false);
     }
+  });
+
+  test("the tests without GBrain must have passed too, all of them, when the run had shards of their own", () => {
+    const name = (k) => "install tests (GBrain none, shard " + k + "/" + SHARDS_WITHOUT_GBRAIN + ")";
+    expect(fullMatrixPassed(jobs(SHARDS, {}, 0))).toBe(true); // older runs tested those files with stable
+    expect(fullMatrixPassed(jobs(SHARDS, { [name(1)]: { conclusion: "failure" } }))).toBe(false);
+    expect(fullMatrixPassed(jobs(SHARDS, { [name(2)]: { status: "in_progress", conclusion: null } }))).toBe(false);
+    expect(fullMatrixPassed(jobs(SHARDS).filter((j) => j.name !== name(SHARDS_WITHOUT_GBRAIN)))).toBe(false);
   });
 
   test("a stable-only run, a missing shard or mixed shard counts never count as a full pass", () => {
@@ -396,10 +406,10 @@ describe("the outputs the workflow reads", () => {
     git(repo, "commit", "-qm", "change");
     return { root, repo, gbrain, commit };
   };
-  const cli = ({ root, repo, gbrain }, env) => {
+  const cli = ({ root, repo, gbrain }, env, args = []) => {
     const outFile = path.join(root, "github-output");
     fs.rmSync(outFile, { force: true });
-    const r = spawnSync(process.execPath, [SCRIPT], { cwd: repo, encoding: "utf8", env: { PATH: process.env.PATH, HOME: root, ...gitEnv, GITHUB_OUTPUT: outFile, GSKILLS_GBRAIN_REMOTE: gbrain, ...env } });
+    const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: repo, encoding: "utf8", env: { PATH: process.env.PATH, HOME: root, ...gitEnv, GITHUB_OUTPUT: outFile, GSKILLS_GBRAIN_REMOTE: gbrain, ...env } });
     expect(r.status, r.stderr).toBe(0);
     return Object.fromEntries(fs.readFileSync(outFile, "utf8").trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
   };
@@ -412,9 +422,9 @@ describe("the outputs the workflow reads", () => {
       expect(out.tree).toMatch(/^[0-9a-f]{40}$/);
       expect(out.marker).toBe(markerName(out.tree, s.commit, s.commit));
       const include = JSON.parse(out.matrix).include;
-      expect(include.length).toBe(2 * SHARDS);
-      expect([...new Set(include.map((m) => m.gbrain))]).toEqual(["floor", "stable"]);
-      expect(include.every((m) => m.commit === s.commit && m.floor === "1.2.3")).toBe(true);
+      expect(include.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
+      expect([...new Set(include.map((m) => m.gbrain))]).toEqual(["floor", "stable", "none"]);
+      expect(include.filter((m) => m.gbrain !== "none").every((m) => m.commit === s.commit && m.floor === "1.2.3")).toBe(true);
       expect(include.map((m) => m.ref)).toContain("v1.2.3");
       expect(JSON.parse(out.advisory_matrix).include).toEqual([]);
 
@@ -429,14 +439,52 @@ describe("the outputs the workflow reads", () => {
     }
   });
 
+  test("a pull request's shard asks for its own GBrain version, and runs only when the plan has it", () => {
+    for (const [moves, runs] of [[["lib/a.mjs", "lib/b.mjs"], ["floor", "stable", "none"]], [["skills/a/SKILL.md", "skills/b/SKILL.md"], ["stable", "none"]], [["README.md", "docs/README.md"], []]]) {
+      const s = scratch({ [moves[0]]: "x\n" }, [moves]);
+      try {
+        for (const gbrain of ["floor", "stable", "none"]) {
+          const run = runs.includes(gbrain);
+          const pinned = run && gbrain !== "none";
+          expect(cli(s, { GITHUB_EVENT_NAME: "pull_request" }, ["--for", gbrain])).toEqual({ run: String(run), ref: pinned ? { floor: "v1.2.3", stable: "stable" }[gbrain] : "", commit: pinned ? s.commit : "", floor: run ? "1.2.3" : "" });
+        }
+      } finally {
+        fs.rmSync(s.root, { recursive: true, force: true });
+      }
+    }
+    expect(spawnSync(process.execPath, [SCRIPT, "--for", "newest"], { encoding: "utf8" }).status).toBe(1);
+  });
+
+  test("the marker is left only while GBrain's stable tag still names the plan's commit", () => {
+    const step = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8")).jobs.result.steps.find((x) => x.id === "marker");
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gskills-marker-"));
+    try {
+      const record = (marker, answer) => {
+        fs.writeFileSync(path.join(dir, "git"), "#!/bin/sh\n" + answer.map((l) => "printf '" + l.join("\\t") + "\\n'").join("\n") + "\n", { mode: 0o755 });
+        const output = path.join(dir, "output");
+        fs.writeFileSync(output, "");
+        const r = spawnSync("bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: { PATH: dir + ":" + process.env.PATH, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, TREE, MARKER: marker } });
+        expect(r.status, r.stderr).toBe(0);
+        return fs.readFileSync(output, "utf8");
+      };
+      const marker = markerName(TREE, FLOOR, STABLE);
+      expect(record(marker, [["a".repeat(40), "refs/tags/stable"], [STABLE, "refs/tags/stable^{}"]])).toBe("recorded=true\n");
+      expect(record(marker, [[STABLE, "refs/tags/stable"]])).toBe("recorded=true\n");
+      expect(record(marker, [[STABLE, "refs/tags/stable"], ["a".repeat(40), "refs/tags/stable^{}"]])).toBe("");
+      expect(record(marker, [])).toBe("");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a stable-only pull request leaves the advisory matrix empty and disables install-advisory", () => {
     const s = scratch({ "skills/a/SKILL.md": "x\n" }, [["skills/a/SKILL.md", "skills/b/SKILL.md"]]);
     try {
       const out = cli(s, { GITHUB_EVENT_NAME: "pull_request" });
       expect(out).toMatchObject({ scope: "stable", run: "true", run_advisory: "false" });
       const include = JSON.parse(out.matrix).include;
-      expect(include.length).toBe(SHARDS);
-      expect([...new Set(include.map((m) => m.gbrain))]).toEqual(["stable"]);
+      expect(include.length).toBe(SHARDS + SHARDS_WITHOUT_GBRAIN);
+      expect([...new Set(include.map((m) => m.gbrain))]).toEqual(["stable", "none"]);
       expect(JSON.parse(out.advisory_matrix).include).toEqual([]);
     } finally {
       fs.rmSync(s.root, { recursive: true, force: true });
@@ -457,8 +505,8 @@ describe("the outputs the workflow reads", () => {
     try {
       const push = cli(s, { GITHUB_EVENT_NAME: "push", GITHUB_API_URL: "http://127.0.0.1:9", GITHUB_REPOSITORY: "o/r", GITHUB_REPOSITORY_ID: "1", GITHUB_TOKEN: "unused" });
       expect(push).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
-      expect([...new Set(JSON.parse(push.matrix).include.map((m) => m.gbrain))]).toEqual(["floor", "stable"]);
-      expect(JSON.parse(push.matrix).include.length).toBe(2 * SHARDS);
+      expect([...new Set(JSON.parse(push.matrix).include.map((m) => m.gbrain))]).toEqual(["floor", "stable", "none"]);
+      expect(JSON.parse(push.matrix).include.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
       expect(JSON.parse(push.advisory_matrix).include).toEqual([]);
       expect(push.reused_run).toBeUndefined();
 
@@ -472,7 +520,7 @@ describe("the outputs the workflow reads", () => {
 
       const manual = cli(s, { GITHUB_EVENT_NAME: "workflow_dispatch" });
       expect(manual).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
-      expect(JSON.parse(manual.matrix).include.length).toBe(2 * SHARDS);
+      expect(JSON.parse(manual.matrix).include.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
       expect(JSON.parse(manual.advisory_matrix).include.length).toBe(SHARDS);
 
       expect(cli(s, { GITHUB_EVENT_NAME: "pull_request" })).toMatchObject({ scope: "skip", run: "false", run_advisory: "false" });
@@ -566,7 +614,7 @@ describe("the outputs the workflow reads", () => {
         .toMatchObject({ scope: "skip", run: "false", run_advisory: "false", reused_run: "99" });
       const tooDeep = await runPushCli(s, { markedRef: "HEAD~" + (MAX_PARENT_HOPS + 1), beforeRef: "HEAD^1" });
       expect(tooDeep).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
-      expect(JSON.parse(tooDeep.matrix).include.length).toBe(2 * SHARDS);
+      expect(JSON.parse(tooDeep.matrix).include.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
       expect(JSON.parse(tooDeep.advisory_matrix).include).toEqual([]);
       expect(tooDeep.reused_run).toBeUndefined();
     } finally {
@@ -580,7 +628,7 @@ describe("the outputs the workflow reads", () => {
       // Direct installer change on top of marked parent must run full floor+stable without per-push advisory.
       const installerPush = await runPushCli(s, { markedRef: "HEAD^1", beforeRef: "HEAD^1" });
       expect(installerPush).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
-      expect(JSON.parse(installerPush.matrix).include.length).toBe(2 * SHARDS);
+      expect(JSON.parse(installerPush.matrix).include.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
       expect(JSON.parse(installerPush.advisory_matrix).include).toEqual([]);
       expect(installerPush.reused_run).toBeUndefined();
 
@@ -588,19 +636,19 @@ describe("the outputs the workflow reads", () => {
       addCommit(s.repo, "README.md", "docs\n", "docs");
       const pastInstaller = await runPushCli(s, { markedRef: "HEAD~2", beforeRef: "HEAD^1" });
       expect(pastInstaller).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
-      expect(JSON.parse(pastInstaller.matrix).include.length).toBe(2 * SHARDS);
+      expect(JSON.parse(pastInstaller.matrix).include.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
       expect(pastInstaller.reused_run).toBeUndefined();
 
       // Multi-commit push (event.before != HEAD^1) must NOT use parent fallback even if HEAD is skip-scope and HEAD^1 is marked.
       const multiCommit = await runPushCli(s, { markedRef: "HEAD^1", beforeRef: "HEAD~2" });
       expect(multiCommit).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
-      expect(JSON.parse(multiCommit.matrix).include.length).toBe(2 * SHARDS);
+      expect(JSON.parse(multiCommit.matrix).include.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
       expect(multiCommit.reused_run).toBeUndefined();
 
       // No marker on any ancestor must run full floor+stable.
       const noMarker = await runPushCli(s, { markedRef: null, beforeRef: "HEAD^1" });
       expect(noMarker).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
-      expect(JSON.parse(noMarker.matrix).include.length).toBe(2 * SHARDS);
+      expect(JSON.parse(noMarker.matrix).include.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
       expect(noMarker.reused_run).toBeUndefined();
     } finally {
       fs.rmSync(s.root, { recursive: true, force: true });
@@ -622,8 +670,8 @@ describe("the outputs the workflow reads", () => {
       const out = cli(s, { GITHUB_EVENT_NAME: "workflow_dispatch" });
       expect(out).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
       const include = JSON.parse(out.matrix).include;
-      expect([...new Set(include.map((m) => m.gbrain))]).toEqual(["floor", "stable"]);
-      expect(include.length).toBe(2 * SHARDS);
+      expect([...new Set(include.map((m) => m.gbrain))]).toEqual(["floor", "stable", "none"]);
+      expect(include.length).toBe(2 * SHARDS + SHARDS_WITHOUT_GBRAIN);
       expect(JSON.parse(out.advisory_matrix).include).toEqual([]);
 
       const schedOutFile = path.join(s.root, "sched-out");
@@ -674,12 +722,13 @@ describe("the outputs the workflow reads", () => {
   });
 
   // Every job is on exactly one of these lists. Ubicloud's machines are paid for
-  // by the minute, so only jobs that pull requests need go there. GitHub keeps
+  // by the minute, so only jobs that pull requests need go there, on the small
+  // machine unless LARGE names a bigger one. GitHub keeps install.yml's plan,
   // the release workflow, the jobs a pull request never runs, install.yml's
   // result, which starts even for a fork, and the Windows job.
   const GITHUB_JOBS = [
     "check.yml:release-floor", "harness-proof-drift.yml:offline-drift", "hermes-wire-proof.yml:hermes-main-drift",
-    "install.yml:install-advisory", "install.yml:result",
+    "install.yml:plan", "install.yml:install-advisory", "install.yml:result",
     "release-train.yml:plan-and-verify", "release-train.yml:publish-release",
     "research-freshness.yml:freshness-audit",
     "telemetry.yml:test",
@@ -695,7 +744,7 @@ describe("the outputs the workflow reads", () => {
     "custody.yml:test",
     "gate.yml:test",
     "hermes-wire-proof.yml:hermes-wire-proof",
-    "install.yml:plan", "install.yml:install",
+    "install.yml:install", "install.yml:install-pull-request",
     "lib.yml:test",
     "research-freshness.yml:test",
     "resolver-evals.yml:harness", "resolver-evals.yml:baseline-and-scale", "resolver-evals.yml:critical-violation-gate",
@@ -703,12 +752,23 @@ describe("the outputs the workflow reads", () => {
     "skills.yml:test",
   ];
   const UBICLOUD = "ubicloud-standard-2-ubuntu-2604";
+  const LARGE = {
+    "check.yml:checks": "ubicloud-standard-8-ubuntu-2604",
+    "core.yml:core": "ubicloud-standard-8-ubuntu-2604",
+    "coverage.yml:coverage": "ubicloud-standard-8-ubuntu-2604",
+    "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-standard-8-ubuntu-2604",
+    "install.yml:install": "ubicloud-standard-16-ubuntu-2604",
+    "install.yml:install-pull-request": "ubicloud-standard-16-ubuntu-2604",
+    "lib.yml:test": "ubicloud-standard-8-ubuntu-2604",
+    "skills.yml:test": "ubicloud-standard-16-ubuntu-2604",
+  };
 
   test("every job uses its expected machine, guards PR jobs against forks, and disables checkout credential persistence", () => {
     const dir = path.join(REPO_ROOT, ".github", "workflows");
     const files = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort();
     expect(files.length).toBeGreaterThanOrEqual(11);
     const guard = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository";
+    const PULL_REQUEST = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository";
     const seen = [];
     for (const f of files) {
       const doc = Bun.YAML.parse(fs.readFileSync(path.join(dir, f), "utf8"));
@@ -717,15 +777,15 @@ describe("the outputs the workflow reads", () => {
         const key = f + ":" + jobId;
         const paid = UBICLOUD_JOBS.includes(key);
         seen.push(key);
-        expect(job["runs-on"], key + " runs-on").toBe(paid ? UBICLOUD : key === "windows.yml:start" ? "windows-latest" : "ubuntu-latest");
+        expect(job["runs-on"], key + " runs-on").toBe(paid ? LARGE[key] ?? UBICLOUD : key === "windows.yml:start" ? "windows-latest" : "ubuntu-latest");
         if (paid) {
           expect(hasPr, key + " runs on pull requests").toBe(true);
-          expect([guard, "(" + guard + ") && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")"], key + " fork guard").toContain(job.if);
+          expect([guard, PULL_REQUEST, "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")"], key + " fork guard").toContain(job.if);
           expect(job["timeout-minutes"], key + " time limit").toBeGreaterThan(0);
         }
         const hasCheckout = (job.steps ?? []).some((s) => String(s.uses ?? "").startsWith("actions/checkout@"));
         if (hasPr && hasCheckout && !String(job.if ?? "").includes("startsWith(github.ref, 'refs/tags/")) {
-          expect(String(job.if ?? ""), f + ":" + jobId + " fork guard").toContain(guard);
+          expect(String(job.if ?? ""), f + ":" + jobId + " fork guard").toContain(key.startsWith("install.yml:install") && key !== "install.yml:install-advisory" ? job.if === PULL_REQUEST ? PULL_REQUEST : "github.event_name != 'pull_request'" : guard);
         }
         for (const step of job.steps ?? []) {
           if (String(step.uses ?? "").startsWith("actions/checkout@")) {
@@ -753,8 +813,20 @@ describe("the outputs the workflow reads", () => {
       matrix: "${{ steps.plan.outputs.matrix }}",
       advisory_matrix: "${{ steps.plan.outputs.advisory_matrix }}",
     });
-    expect(doc.jobs.install.if).toBe("(" + guard + ") && needs.plan.outputs.run == 'true'");
-    expect(doc.jobs.install["runs-on"]).toBe(UBICLOUD);
+    expect(doc.jobs.install.if).toBe("github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'");
+    expect(doc.jobs.install.needs).toBe("plan");
+    // A pull request's shards wait for nothing, are the plan's full list, and do the same as every other event's.
+    const now = doc.jobs["install-pull-request"];
+    expect(now.if).toBe("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository");
+    expect(now.needs).toBeUndefined();
+    expect(now.name).toBe(doc.jobs.install.name);
+    expect(now.steps).toEqual(doc.jobs.install.steps);
+    expect(now.strategy).toEqual({ "fail-fast": true, matrix: { include: matrix("full").include.map(({ gbrain, shard, shards }) => ({ gbrain, shard, shards })) } });
+    expect(now["runs-on"]).toBe(doc.jobs.install["runs-on"]);
+    expect(now["continue-on-error"]).toBeUndefined();
+    const chosen = now.steps.findIndex((s) => s.id === "shard");
+    expect(now.steps.slice(chosen + 1).every((s) => s.if.startsWith("steps.shard.outputs.run == 'true'"))).toBe(true);
+    expect(doc.jobs.install["runs-on"]).toBe(LARGE["install.yml:install"]);
     expect(doc.jobs.result["runs-on"]).toBe("ubuntu-latest");
     expect(doc.jobs.install["continue-on-error"]).toBeUndefined();
     expect(doc.jobs.install["timeout-minutes"]).toBe(30);
@@ -785,7 +857,8 @@ describe("the outputs the workflow reads", () => {
     expect(releaseIsAdvisory("install tests (GBrain newest, shard 1/8)")).toBe(true);
     expect(releaseIsAdvisory("plan install tests")).toBe(false);
     expect(releaseIsAdvisory("install tests")).toBe(false);
-    expect(doc.jobs.result.needs).toEqual(["plan", "install"]);
+    expect(doc.jobs.result.needs).toEqual(["plan", "install-pull-request", "install"]);
+    expect(doc.jobs.result.steps[0].env.INSTALL).toBe("${{ github.event_name == 'pull_request' && needs.install-pull-request.result || needs.install.result }}");
     expect(doc.jobs.result.if).toBe("${{ !cancelled() }}");
     expect(doc.jobs.result.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@"))).toBe(false);
     expect(String(doc.jobs.result.steps[0]?.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');

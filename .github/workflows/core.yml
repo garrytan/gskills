@@ -16,7 +16,7 @@ jobs:
   core:
     name: core (Node ${{ matrix.node }}, Bun ${{ matrix.bun }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    runs-on: ubicloud-standard-8-ubuntu-2604
     timeout-minutes: 10
     strategy:
       matrix:
@@ -36,11 +36,11 @@ jobs:
         with:
           bun-version: ${{ matrix.bun }}
       - name: Route the standalone skill catalog without GBrain or installed dependencies
-        run: bun --no-env-file --config=/dev/null test test/standalone
+        run: node tools/ci/run-tests.mjs test/standalone -- --no-env-file --config=/dev/null
       - run: npm ci --ignore-scripts
       - run: node packages/core/scripts/build.mjs --check
       - run: npm test -w packages/core
-      - run: bun --no-env-file --config=/dev/null test packages/core/test/*.test.mjs
+      - run: node tools/ci/run-tests.mjs packages/core/test -- --no-env-file --config=/dev/null
       - run: node packages/core/scripts/package-smoke.mjs
       - name: Compare indexes against both GBrain readers
         if: matrix.node == 24

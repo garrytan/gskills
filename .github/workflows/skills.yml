@@ -24,6 +24,7 @@ on:
       - "runner/pin.json"
       - "runner/policy.json"
       - "tools/check/**"
+      - "tools/ci/run-tests.mjs"
       - "tools/catalog/**"
       - "tools/guard/rule.mjs"
       - "tools/guard/table.mjs"
@@ -57,7 +58,7 @@ jobs:
   test:
     name: skill tests
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    runs-on: ubicloud-standard-16-ubuntu-2604
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,4 +70,4 @@ jobs:
       - name: Install Poppler, which the PDF tests read pages with
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - name: Unit tests for every skill's scripts, offline
-        run: sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" bun test test/skills
+        run: sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" node tools/ci/run-tests.mjs test/skills

@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// Decides what the install workflow runs, before any test machine starts.
+// Decides what the install workflow runs. A pull request's shards start together
+// with the plan, so that nothing waits, and each asks for its own GBrain version
+// with --for floor, --for stable or --for none. Every other event's shards start
+// once the plan is made.
 //
 // Pull requests: a change limited to human-facing docs or isolated non-installer
 // subsystems runs nothing; a change to the installer, its manifest, its checks
@@ -16,8 +19,8 @@
 // without re-running required floor and stable shards or writing pass markers.
 // Manual runs: every GBrain version (floor, stable and advisory newest), always.
 //
-// GBrain's tags and branches are resolved to commits once, here, so every
-// shard tests the same GBrain and the caches are keyed by commit. Newest is
+// GBrain's tags and branches are resolved to commits here, and the caches are
+// keyed by commit. Newest is
 // advisory and emitted into its own matrix/job outside the required result
 // gate: when its branch can't be resolved its job is skipped, and floor and
 // stable still run.
@@ -26,10 +29,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pickCommit } from "../check/rules/action-pins.mjs";
-import { discover, partition, verify } from "./install-shards.mjs";
+import { filesFor } from "./install-files.mjs";
+import { parts, readTimes, share } from "./run-tests.mjs";
 
 export const WORKFLOW = ".github/workflows/install.yml";
-export const SHARDS = 8;
+// Machines for each GBrain version, and for the tests that never use GBrain.
+export const SHARDS = 12;
+export const SHARDS_WITHOUT_GBRAIN = 3;
 export const MAX_PARENT_HOPS = 10;
 export const LOOKUP_TIMEOUT_MS = 30_000;
 export const MARKER = "install-passed-";
@@ -94,11 +100,12 @@ function matrixEntries(versions, gbrain, floor, shards) {
 }
 
 // gbrain maps each version to { ref, commit }; floor is the floor version.
-// Emits required versions only (floor and stable), or empty for advisory-only.
+// Emits required versions only (floor and stable), then the tests that never use
+// GBrain, or nothing for advisory-only.
 export function matrix(kind, gbrain = {}, floor = "", shards = SHARDS) {
   if (kind === "advisory-only") return { include: [] };
   const versions = kind === "stable" ? ["stable"] : REQUIRED_GBRAIN;
-  return matrixEntries(versions, gbrain, floor, shards);
+  return { include: [...matrixEntries(versions, gbrain, floor, shards).include, ...matrixEntries(["none"], {}, floor, SHARDS_WITHOUT_GBRAIN).include] };
 }
 
 // Emits advisory GBrain versions (newest) for the isolated install-advisory
@@ -147,24 +154,24 @@ export function resolveGbrain(floor, lsRemote, { includeRequired = true, include
 export const markerName = (tree, floorCommit, stableCommit) => MARKER + tree + "-" + floorCommit + "-" + stableCommit;
 
 const EVENTS = new Set(["pull_request", "push", "workflow_dispatch"]);
-const JOB = /^install tests \(GBrain (floor|stable|newest), shard (\d+)\/(\d+)\)$/;
+const JOB = /^install tests \(GBrain (floor|stable|newest|none), shard (\d+)\/(\d+)\)$/;
 
-// True when the jobs of one run include every floor and every stable shard,
-// each finished with success.
+// True when the jobs of one run include every floor and every stable shard, and
+// every shard without GBrain if the run had any, each finished with success.
+// Runs before those had shards of their own tested the same files with stable.
 export function fullMatrixPassed(jobs) {
-  const seen = { floor: new Map(), stable: new Map() };
-  let total = null;
+  const seen = {};
   for (const job of jobs) {
     const m = JOB.exec(job.name ?? "");
     if (!m || m[1] === "newest") continue;
-    const [shard, of] = [Number(m[2]), Number(m[3])];
-    if (total === null) total = of;
-    if (of !== total) return false;
-    seen[m[1]].set(shard, job.status === "completed" && job.conclusion === "success");
+    const of = Number(m[3]);
+    const group = (seen[m[1]] ??= { of, passed: new Set() });
+    if (group.of !== of) return false;
+    if (job.status === "completed" && job.conclusion === "success") group.passed.add(Number(m[2]));
+    else return false;
   }
-  if (!total) return false;
-  for (const g of ["floor", "stable"]) for (let k = 1; k <= total; k++) if (seen[g].get(k) !== true) return false;
-  return true;
+  if (!seen.floor || seen.floor.of !== seen.stable?.of) return false;
+  return Object.values(seen).every((g) => Array.from({ length: g.of }, (_, i) => g.passed.has(i + 1)).every(Boolean));
 }
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -269,13 +276,21 @@ export function decide({ event, tree = "", changed = null, found = null, gbrain 
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
 
-async function main() {
+// What one shard of a pull request does, from decide's outputs.
+export function shardOf(out, gbrain) {
+  const mine = out.run === "true" ? JSON.parse(out.matrix).include.find((m) => m.gbrain === gbrain) : null;
+  return { run: String(Boolean(mine)), ref: mine?.ref ?? "", commit: mine?.commit ?? "", floor: mine?.floor ?? "" };
+}
+
+async function main([option, version]) {
+  const shard = option === "--for" && [...REQUIRED_GBRAIN, "none"].includes(version) ? version : null;
+  if (option && !shard) throw new Error("usage: node tools/ci/install-plan.mjs [--for floor|stable|none]");
   const event = process.env.GITHUB_EVENT_NAME;
-  const files = discover();
-  const shards = partition(files, SHARDS);
-  const problems = verify(files, shards);
-  if (problems.length) throw new Error("the install test shards are wrong: " + problems.join("; "));
-  shards.forEach((s, i) => console.log("shard " + (i + 1) + "/" + SHARDS + ": ~" + s.seconds + "s  " + s.files.map((f) => f.slice("test/install/".length)).join(" ")));
+  const times = readTimes();
+  for (const [group, count] of [["floor", SHARDS], ["stable", SHARDS], ["none", SHARDS_WITHOUT_GBRAIN]]) {
+    const shards = share(parts(filesFor(group), times), count);
+    console.log("GBrain " + group + ": " + count + " shards, about " + shards.map((s) => Math.round(s.seconds)).join(", ") + "s of tests");
+  }
   let tree = "";
   try { tree = git("rev-parse", "HEAD^{tree}").trim(); } catch {}
   let changed = null;
@@ -347,16 +362,17 @@ async function main() {
       found = { error: e.message };
     }
   }
-  const { out, note } = decide({ event, tree, changed, found, gbrain, floor });
+  const { out: whole, note } = decide({ event, tree, changed, found, gbrain, floor });
+  const out = shard ? shardOf(whole, shard) : whole;
   console.log(note);
   const lines = Object.entries(out).map(([k, v]) => k + "=" + v).join("\n") + "\n";
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, lines);
   else process.stdout.write(lines);
-  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "Install tests: " + note + ".\n");
+  if (process.env.GITHUB_STEP_SUMMARY && !shard) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "Install tests: " + note + ".\n");
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await main().catch((e) => {
+  await main(process.argv.slice(2)).catch((e) => {
     console.error("install-plan: " + e.message);
     process.exit(1);
   });

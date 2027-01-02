@@ -17,7 +17,7 @@ jobs:
   checks:
     name: checks (GBrain ${{ matrix.gbrain }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    runs-on: ubicloud-standard-8-ubuntu-2604
     timeout-minutes: 20
     continue-on-error: ${{ matrix.advisory }}
     strategy:
@@ -92,25 +92,23 @@ jobs:
             ~/.bun/install/global
             ~/.bun/bin/gbrain
           key: ${{ steps.gbrain-cache.outputs.cache-primary-key }}
-      - name: Create a throwaway brain
-        run: |
-          export GBRAIN_HOME="$RUNNER_TEMP/gbrain-home"
-          echo "GBRAIN_HOME=$GBRAIN_HOME" >> "$GITHUB_ENV"
-          gbrain --version
-          gbrain init --pglite --no-embedding
       - name: Confirm the floor job runs the floor version
         if: matrix.gbrain == 'floor'
         run: |
           want="$(node -p 'require("./gskills.json").requires.gbrain.version')"
           gbrain --version | grep -F "$want"
-      - name: Unit tests for the checks
-        run: bun test test/check
-      - name: Run the checks
-        run: node tools/check/run.mjs --require-gbrain
-      - name: Build a release manifest from this tree and check it against the tree
+      # Nothing under test/ci reads GBrain, so one of these machines runs it.
+      - name: A throwaway brain, the unit tests, the checks, and a release manifest built from this tree and checked against it
+        env:
+          GBRAIN_HOME: ${{ runner.temp }}/gbrain-home
+          TESTS: test/check ${{ matrix.gbrain == 'stable' && 'test/ci' || '' }}
         run: |
-          node tools/release/manifest.mjs build --out "$RUNNER_TEMP/release"
-          node tools/check/run.mjs --require-gbrain --manifest "$RUNNER_TEMP/release/gskills-manifest.json"
+          gbrain --version
+          node tools/ci/side-by-side.mjs \
+            'gbrain init --pglite --no-embedding' \
+            'node tools/ci/run-tests.mjs $TESTS' \
+            'node tools/check/run.mjs --require-gbrain' \
+            'node tools/release/manifest.mjs build --out "$RUNNER_TEMP/release" && node tools/check/run.mjs --require-gbrain --manifest "$RUNNER_TEMP/release/gskills-manifest.json"'
 
   release-floor:
     name: release needs a stable GBrain floor

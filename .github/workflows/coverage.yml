@@ -24,7 +24,7 @@ jobs:
   coverage:
     name: GBrain ${{ matrix.name }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    runs-on: ubicloud-standard-8-ubuntu-2604
     timeout-minutes: 20
     continue-on-error: ${{ matrix.advisory }}
     strategy:
@@ -70,35 +70,33 @@ jobs:
           cd "$RUNNER_TEMP/gbrain"
           echo "GBrain $(cat VERSION) at $(git rev-parse HEAD)"
 
-      - name: Set up a keyless brain in a temporary folder
+      - name: A keyless brain, the unit tests, the map of GBrain's skills and the skills copied from GBrain
+        env:
+          FLOOR: ${{ matrix.floor }}
         run: |
           mkdir -p "$GBRAIN_HOME"
-          bun "$GBRAIN_ROOT/src/cli.ts" init --pglite --no-embedding
-
-      - name: Unit tests
-        run: bun test test/coverage test/bench
-
-      - name: Every GBrain skill is mapped
-        run: bun coverage/check.ts --gbrain-root "$GBRAIN_ROOT"
-
-      - name: GBrain-origin skills match the release they were copied from
-        if: matrix.floor
-        run: |
-          copies_tag="$(node -p 'require("./gskills.json").requires.gbrain.copies_tag')"
-          for attempt in 1 2 3; do
-            rm -rf "$RUNNER_TEMP/gbrain-copies"
-            git clone --quiet --depth 1 --branch "$copies_tag" https://github.com/garrytan/gbrain.git "$RUNNER_TEMP/gbrain-copies" && break
-            [ "$attempt" -lt 3 ] || exit 1
-            sleep $((attempt * 5))
-          done
-          bun coverage/identity.ts --gbrain-root "$RUNNER_TEMP/gbrain-copies" --tag "$copies_tag" --ignore-dir evals
-
-      - name: GBrain-origin skills match this release (drift report)
-        if: ${{ !matrix.floor }}
-        continue-on-error: true
-        run: |
-          git -C "$GBRAIN_ROOT" tag --force bench-ref HEAD
-          bun coverage/identity.ts --gbrain-root "$GBRAIN_ROOT" --tag bench-ref --ignore-dir evals
+          copies_match() {
+            tag="$(node -p 'require("./gskills.json").requires.gbrain.copies_tag')"
+            for attempt in 1 2 3; do
+              rm -rf "$RUNNER_TEMP/gbrain-copies"
+              git clone --quiet --depth 1 --branch "$tag" https://github.com/garrytan/gbrain.git "$RUNNER_TEMP/gbrain-copies" && break
+              [ "$attempt" -lt 3 ] || return 1
+              sleep $((attempt * 5))
+            done
+            bun coverage/identity.ts --gbrain-root "$RUNNER_TEMP/gbrain-copies" --tag "$tag" --ignore-dir evals
+          }
+          # Copies may drift from a release newer than the one they came from.
+          copies_drift() {
+            git -C "$GBRAIN_ROOT" tag --force bench-ref HEAD
+            bun coverage/identity.ts --gbrain-root "$GBRAIN_ROOT" --tag bench-ref --ignore-dir evals || echo "::warning::skills copied from GBrain differ from this release"
+          }
+          export -f copies_match copies_drift
+          [ "$FLOOR" = true ] && copies=copies_match || copies=copies_drift
+          node tools/ci/side-by-side.mjs \
+            'bun "$GBRAIN_ROOT/src/cli.ts" init --pglite --no-embedding' \
+            'node tools/ci/run-tests.mjs test/coverage test/bench' \
+            'bun coverage/check.ts --gbrain-root "$GBRAIN_ROOT"' \
+            "$copies"
 
   archive:
     name: archived bench results are unchanged
