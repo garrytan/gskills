@@ -899,7 +899,13 @@ describe("the outputs the workflow reads", () => {
     expect(releaseIsAdvisory("install tests")).toBe(false);
     expect(doc.jobs.result.needs).toBe("plan");
     expect(doc.jobs.result.permissions).toEqual({ actions: "read" });
-    const [wait, decide, marker, upload] = doc.jobs.result.steps.slice(1);
+    const [started, marker, upload, wait, decide] = doc.jobs.result.steps.slice(1);
+    expect(started.id).toBe("started");
+    expect(started.env.MATRIX).toBe("${{ needs.plan.outputs.matrix }}");
+    expect(started.if).toBe(marker.if);
+    expect(marker.id).toBe("marker");
+    expect(String(upload.uses)).toStartWith("actions/upload-artifact@");
+    expect(upload.background).toBe(true);
     expect(wait.id).toBe("shards");
     expect(wait.if).toBe("needs.plan.outputs.run == 'true'");
     expect(wait.env.MATRIX).toBe("${{ needs.plan.outputs.matrix }}");
@@ -980,6 +986,19 @@ describe("the outputs the workflow reads", () => {
       const at = (name, conclusion) => jobs((i) => i < last ? passed : { status: "in_progress", conclusion: null, steps: [{ name: "Install GBrain", conclusion: "success" }, { name, conclusion }] });
       expect(wait(at(tests, "success"))).toEqual(["install=success", 1]);
       expect(wait(at(tests, null), at(tests, "failure"), at("Post Install GBrain", "success"), all)).toEqual(["install=success", 4]);
+
+      // The marker goes up once every shard has its GBrain, which is before its tests start, and not earlier.
+      const started = (...answers) => {
+        fs.rmSync(path.join(dir, "asked"), { force: true });
+        answers.forEach((a, i) => fs.writeFileSync(path.join(dir, String(i + 1)), a));
+        const r = spawnSync("bash", ["-eo", "pipefail", "-c", doc.jobs.result.steps.find((s) => s.id === "started").run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, MATRIX: JSON.stringify({ include }), POLL_SECONDS: "0" } });
+        expect(r.status, r.stderr).toBe(0);
+        return fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n").length - 1;
+      };
+      const on = (...steps) => jobs((i) => i < last ? { status: "in_progress", conclusion: null, steps: [{ name: tests, status: "in_progress", conclusion: null }] } : { status: "in_progress", conclusion: null, steps });
+      expect(started(on({ name: tests, status: "in_progress", conclusion: null }))).toBe(1);
+      expect(started(all)).toBe(1);
+      expect(started("", "no answer", jobs((i) => i < last ? passed : null), on(), on({ name: "Install GBrain", status: "in_progress", conclusion: null }, { name: tests, status: "pending", conclusion: null }), on({ name: tests, status: "completed", conclusion: "success" }))).toBe(6);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
