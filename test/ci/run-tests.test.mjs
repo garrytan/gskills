@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { REPO, filesFor } from "../../tools/ci/install-files.mjs";
+import { REPO, filesFor, leavesOut } from "../../tools/ci/install-files.mjs";
 import { label, parts, pattern, readTimes, share, together } from "../../tools/ci/run-tests.mjs";
 
 setDefaultTimeout(120_000);
@@ -76,6 +76,31 @@ describe("running test files side by side", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test("tests named in a --leave-out list don't run, and every other one does, a renamed one too", () => {
+    const { root, run } = fixture({
+      "test/a.test.mjs": TESTS + 'test("slow", () => {});\ntest("also slow", () => {});\ntest("quick", () => {});\ntest("renamed since", () => {});\ndescribe("g", () => test("nested", () => {}));\n',
+      "test/b.test.mjs": TESTS + 'test("slow", () => {});\n',
+      "list.json": JSON.stringify({ "test/a.test.mjs": ["slow", "quick", "g > nested", "old name"] }),
+    }, { "test/a.test.mjs": { rest: 1, slow: { slow: 30, "also slow": 30, "g > nested": 30 } } });
+    try {
+      const r = run("--leave-out", "list.json", "test");
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(r.stdout.split("\n").filter((l) => l.startsWith("(pass)")).map((l) => l.replace(/ \[.*/, "")).sort()).toEqual(["(pass) also slow", "(pass) renamed since", "(pass) slow"]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the list for the oldest GBrain names timed tests of files that use GBrain, none of them in a block that stays together", () => {
+    const list = leavesOut("floor-small"), times = readTimes();
+    expect(Object.keys(list).length).toBeGreaterThan(0);
+    for (const [file, names] of Object.entries(list)) {
+      expect(filesFor("floor-small")).toContain(file);
+      expect(names.filter((n) => !(n in times[file].slow) || together(file).some((block) => n.startsWith(block + " > ")))).toEqual([]);
+    }
+    for (const gbrain of ["floor", "stable", "newest", "none"]) expect(leavesOut(gbrain)).toEqual({});
   });
 
   test("what comes after -- goes to bun", () => {

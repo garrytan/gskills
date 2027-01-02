@@ -3,7 +3,7 @@
 // are found on disk each run with the names bun test itself picks up, in any
 // subfolder, so a new test file always runs; tools/ci/run-tests.mjs divides them.
 //
-//   node tools/ci/install-files.mjs stable    the files that use GBrain (also floor, newest)
+//   node tools/ci/install-files.mjs stable    the files that use GBrain (also floor, floor-small, newest)
 //   node tools/ci/install-files.mjs none      the files that don't, run once with no GBrain installed
 import fs from "node:fs";
 import path from "node:path";
@@ -75,7 +75,12 @@ export const WITHOUT_GBRAIN = [
   "update-mode",
 ].map((name) => TEST_DIR + "/" + name + ".test.mjs");
 
-export const GBRAIN = ["floor", "stable", "newest", "none"];
+export const GBRAIN = ["floor", "floor-small", "stable", "newest", "none"];
+
+// The tests of each file that a change leaves out with the oldest GBrain.
+// tools/ci/README.md says how they were chosen.
+export const LEFT_OUT = path.join(REPO, "tools", "ci", "floor-leaves-out.json");
+export const leavesOut = (gbrain) => (gbrain === "floor-small" ? JSON.parse(fs.readFileSync(LEFT_OUT, "utf8")) : {});
 
 export function filesFor(gbrain, files = discover()) {
   if (!GBRAIN.includes(gbrain)) throw new Error("name one of " + GBRAIN.join(", ") + ", got " + gbrain);

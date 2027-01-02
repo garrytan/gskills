@@ -26,7 +26,7 @@ describe("which install test files run where", () => {
     };
     expect([...print("stable"), ...print("none")].sort()).toEqual(onDisk());
     expect(print("none")).toEqual(onDisk().filter((f) => WITHOUT_GBRAIN.includes(f)));
-    for (const gbrain of ["floor", "newest"]) expect(print(gbrain)).toEqual(print("stable"));
+    for (const gbrain of ["floor", "floor-small", "newest"]) expect(print(gbrain)).toEqual(print("stable"));
     expect(cli("old").status).not.toBe(0);
     expect(cli().status).not.toBe(0);
   });

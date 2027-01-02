@@ -103,7 +103,7 @@ test("an absent job is judged by its newest finished run", () => {
 });
 
 // A repository with this one's workflows on origin/main, three commits, and a gh that answers from past runs.
-function fixture() {
+function fixture(added = {}) {
   const dir = mkdtempSync(join(tmpdir(), "gskills-main-checks-"));
   const [work, bin] = [join(dir, "work"), join(dir, "bin")];
   const env = { PATH: bin + delimiter + process.env.PATH, HOME: dir, REPO: "o/r" };
@@ -124,6 +124,7 @@ function fixture() {
   git("init", "-q");
   const old = commit("skills/a/SKILL.md", "one");
   const skill = commit("skills/a/SKILL.md", "two");
+  for (const [file, text] of Object.entries(added)) commit(file, text);
   const head = commit("CHANGELOG.md", "notes");
   git("update-ref", "refs/remotes/origin/main", head);
   writeFileSync(join(bin, "gh"), `#!/bin/bash\n[ ! -e "${dir}/down" ] || exit 1\ncat "${dir}/$(printf %s "$2" | sed -E 's/&created=[^&]*//' | tr '/?&=' '____')" 2>/dev/null || true\n`, { mode: 0o755 });
@@ -152,6 +153,29 @@ test("the command exits 1 when anything blocks, 75 while it should wait, and 0 o
   expect(f.cli(green())).toMatchObject({ status: 75, output: expect.stringContaining("couldn't look up") });
   expect(f.cli([...green(), run("install tests", "failure")]).status).toBe(1);
   f.done();
+});
+
+test("a commit that leaves floor tests out of a change is released only after the complete floor run on that very commit", () => {
+  const floor = (n, of = 16, ...state) => Array.from({ length: n }, (_, i) => run(`install tests (GBrain floor, shard ${i + 1}/${of})`, ...state));
+  const small = () => Array.from({ length: 5 }, (_, i) => run(`install tests (GBrain floor-small, shard ${i + 1}/5)`));
+  const f = fixture({ "tools/ci/floor-leaves-out.json": "{}" });
+  for (const job of LOOKED_UP) f.past(job, f.skill);
+  const missing = "the complete set hasn't passed on this commit. Start it: gh workflow run install.yml --repo o/r --ref main";
+  for (const shards of [[], small(), floor(15), floor(16, 17), [...floor(8, 8), ...floor(16)]]) {
+    const r = f.cli([...green(), ...small(), ...shards]);
+    expect([shards.length, r.status]).toEqual([shards.length, 1]);
+    expect(r.output).toContain(missing);
+    expect(r.last).toContain("1 blocking");
+  }
+  expect(f.cli([...green(), ...small(), ...floor(16)])).toMatchObject({ status: 0 });
+  expect(f.cli([...green(), ...small(), ...floor(16, 16, null, "in_progress")]).status).toBe(75);
+  expect(f.cli([...green(), ...small(), ...floor(15), run("install tests (GBrain floor, shard 16/16)", "failure")]).status).toBe(1);
+  f.done();
+
+  const older = fixture();
+  for (const job of LOOKED_UP) older.past(job, older.skill);
+  expect(older.cli(green()).status).toBe(0);
+  older.done();
 });
 
 test("the command names every job that didn't run on the commit, and stops for a red one or one whose files changed", () => {

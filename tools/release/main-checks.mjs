@@ -6,6 +6,7 @@
 // Every CI job is listed here once, as safety or information. A red or unlisted job blocks unless it is information.
 // A conditional job that didn't run on the commit is judged by its newest earlier run: red blocks, and so does a file
 // the job looks at (the paths in its workflow on origin/main) that changed since. Green and unchanged is carried over.
+// The complete install tests with the oldest GBrain are never carried over: they must have passed on this very commit.
 // Exits 0 when the release may go on, 1 when something blocks, and 75 when a safety job is unfinished or hasn't started.
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
@@ -28,6 +29,8 @@ export const REQUIRED = [
 
 const SHARDS = /^install tests \(GBrain (?!newest,).+, shard .+\)$/;
 const FLOOR = "release needs a stable GBrain floor";
+// Every install test with the oldest GBrain. A change runs fewer of them, in jobs of another name.
+const COMPLETE_FLOOR = /^install tests \(GBrain floor, shard (\d+)\/(\d+)\)$/;
 const PARTS = /^(custody dry run|gskills on Windows) \(.+\)$/;
 // Never looked up: install.yml's plan finds the earlier pass itself, the floor job runs on version tags only, and
 // "custody dry run on Docker" and "gskills on Windows" pass only when each of their parts did.
@@ -92,7 +95,9 @@ export function judge(runs) {
   }
   const absent = (rules) => rules.filter((rule) => ![...latest.keys()].some((name) => matches(rule, name)));
   for (const rule of absent(REQUIRED)) waiting.push(`${label(rule)}: not started`);
-  return { blocking, waiting, warnings, checked, absent: absent(CONDITIONAL) };
+  const floor = [...latest].filter(([, r]) => r.conclusion === "success").map(([name]) => COMPLETE_FLOOR.exec(name)).filter(Boolean);
+  const complete = floor.length > 0 && floor.every((m) => m[2] === floor[0][2]) && floor.length === Number(floor[0][2]);
+  return { blocking, waiting, warnings, checked, absent: [...absent(CONDITIONAL), ...(complete ? [] : [COMPLETE_FLOOR])] };
 }
 
 // The workflow a job is in, the paths that start it, and whether it can be started by hand. files maps names to YAML text.
@@ -141,6 +146,13 @@ function lookUp(absent, sha, repo, installTestsPassed) {
   for (const job of absent) {
     if (job === SHARDS && !installTestsPassed) { out.missing++; out.warnings.push("install tests by shard: didn't run on this commit"); continue; }
     if (job === SHARDS) { out.carried.push("install tests by shard: this commit's install plan found an earlier pass of the same files"); continue; }
+    if (job === COMPLETE_FLOOR) {
+      // Commits from before a change left tests out ran all of them.
+      if (!succeeds("git", "cat-file", "-e", `${sha}:tools/ci/floor-leaves-out.json`)) continue;
+      out.missing++;
+      out.blocking.push(`install tests with the oldest GBrain: the complete set hasn't passed on this commit. Start it: gh workflow run install.yml --repo ${repo} --ref ${ref}`);
+      continue;
+    }
     if (job === PARTS) continue;
     if (job === FLOOR) { out.later.push(`${FLOOR}: runs on the version tag, and this release run checks the same before it tags`); continue; }
     const { file, paths, byHand } = workflowOf(job, files);

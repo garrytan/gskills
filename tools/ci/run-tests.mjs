@@ -13,6 +13,7 @@
 //   node tools/ci/run-tests.mjs --shard 2/3 test/install          the second third of them
 //   node tools/ci/run-tests.mjs --at-once 8 test/check test/lib   8 parts at a time
 //   node tools/ci/run-tests.mjs --list test/skills                only show the parts
+//   node tools/ci/run-tests.mjs --leave-out list.json test/install   without the tests the list names for each file
 //   node tools/ci/run-tests.mjs test/standalone -- --no-env-file  options for bun itself
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -58,10 +59,12 @@ export const together = (file, root = ROOT) => [...fs.readFileSync(path.join(roo
 // The parts of each file: the blocks that stay together, groups of its slow
 // tests, then everything else in it. A part has only (the tests it runs) or
 // except (the tests it leaves out); a name that ends in " > " is a whole block.
-export function parts(files, times, { size = PART_SECONDS, blocks = together } = {}) {
+// leaveOut names the tests of each file that no part runs. Any other test runs.
+export function parts(files, times, { size = PART_SECONDS, blocks = together, leaveOut = {} } = {}) {
   return files.flatMap((file) => {
     const known = times[file] ?? { rest: UNKNOWN_SECONDS };
-    const slow = Object.entries(known.slow ?? {}).sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1));
+    const left = leaveOut[file] ?? [];
+    const slow = Object.entries(known.slow ?? {}).filter(([name]) => !left.includes(name)).sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1));
     const whole = blocks(file).map((name) => name + " > ");
     const groups = whole.map((name) => ({ file, only: [name], seconds: slow.reduce((sum, [n, s]) => sum + (n.startsWith(name) ? s : 0), 1) }));
     const singles = [];
@@ -70,7 +73,7 @@ export function parts(files, times, { size = PART_SECONDS, blocks = together } =
       if (fits) { fits.only.push(name); fits.seconds += seconds; } else singles.push({ file, only: [name], seconds });
     }
     groups.push(...singles);
-    return [...groups, { file, except: groups.flatMap((g) => g.only), seconds: known.rest ?? UNKNOWN_SECONDS }];
+    return [...groups, { file, except: [...groups.flatMap((g) => g.only), ...left], seconds: known.rest ?? UNKNOWN_SECONDS }];
   });
 }
 
@@ -157,7 +160,7 @@ export async function runAll(list, { atOnce, bun = "bun", flags = [], env = proc
 async function main(args) {
   const end = args.indexOf("--");
   const [argv, flags] = end < 0 ? [args, []] : [args.slice(0, end), args.slice(end + 1)];
-  const opts = { "--at-once": String(os.availableParallelism()), "--shard": "1/1", "--times": TIMES };
+  const opts = { "--at-once": String(os.availableParallelism()), "--shard": "1/1", "--times": TIMES, "--leave-out": "" };
   const places = [];
   let list = false;
   for (let i = 0; i < argv.length; i++) {
@@ -172,7 +175,8 @@ async function main(args) {
   if (!Number.isInteger(atOnce) || atOnce < 1) throw new Error("--at-once must be a whole number of at least 1");
   if (!places.length) throw new Error("name the test files or folders to run");
   const times = readTimes(opts["--times"]);
-  const shards = share(parts(discover(places), times), Number(of));
+  const leaveOut = opts["--leave-out"] ? JSON.parse(fs.readFileSync(opts["--leave-out"], "utf8")) : {};
+  const shards = share(parts(discover(places), times, { leaveOut }), Number(of));
   const mine = shards[Number(shard) - 1];
   console.log("shard " + shard + "/" + of + ": " + mine.parts.length + " parts, about " + Math.round(mine.seconds) + "s of tests, " + atOnce + " at once");
   if (list) return mine.parts.forEach((p) => console.log("  " + p.seconds.toFixed(1) + "s " + label(p)));
