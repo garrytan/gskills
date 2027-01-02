@@ -53,3 +53,4 @@ Key options:
 
 Run `node skills/data-viz-audit/scripts/viz-audit.mjs --selftest --json`.
 See [ERRORS.md](ERRORS.md) for exit codes and coded errors.
+
