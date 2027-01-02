@@ -473,6 +473,51 @@ jobs:
       - name: Give up on a broken connection after 10 seconds, not 30
         run: sudo sysctl -w net.ipv4.tcp_retries2=4
 
+      # The marker only says where to look: a later run reuses this one after it
+      # has seen every floor and stable shard of it pass. So it goes up while the
+      # shards test, as soon as each of them has looked up its GBrain.
+      - name: Wait until every shard has its GBrain
+        id: started
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'full'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?filter=latest&per_page=100
+        run: |
+          until gh api "$JOBS" | jq -e --argjson matrix "$MATRIX" '
+            .jobs as $jobs
+            | all($matrix.include[]; "install tests (GBrain \(.gbrain), shard \(.shard)/\(.shards))" as $name
+              | any($jobs[]; .name == $name and (.status == "completed" or any(.steps[]?; (.name | startswith("Run this shard")) and .status != "pending" and .status != "queued"))))' > /dev/null
+          do sleep "${POLL_SECONDS:-2}"; done
+
+      - name: Record the tree these shards test
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'full'
+        id: marker
+        env:
+          TREE: ${{ needs.plan.outputs.tree }}
+          MARKER: ${{ needs.plan.outputs.marker }}
+        run: |
+          # The shards looked GBrain's stable tag up themselves. Only if it still names the plan's commit did all of them test that one.
+          now="$(git ls-remote https://github.com/garrytan/gbrain.git 'refs/tags/stable^{}' refs/tags/stable refs/heads/stable | awk '{ at[$2] = $1 } END { print at["refs/tags/stable^{}"] ? at["refs/tags/stable^{}"] : at["refs/tags/stable"] ? at["refs/tags/stable"] : at["refs/heads/stable"] }')"
+          if [ -z "$now" ] || [ "${MARKER%-"$now"}" = "$MARKER" ]; then
+            echo "GBrain's stable tag moved during this run, so main runs these tests again"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/marker"
+          echo "$TREE" > "$RUNNER_TEMP/marker/tree"
+          echo "recorded=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the marker that lets main reuse this pass
+        if: steps.marker.outputs.recorded == 'true' && needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'full'
+        background: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.plan.outputs.marker }}
+          path: ${{ runner.temp }}/marker/tree
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
       # A shard has passed once the step with its tests has. GitHub reports the job
       # itself as finished 5 seconds later, and at times 35, when an upload of its
       # log hangs.
@@ -522,30 +567,3 @@ jobs:
           if [ "$RUN" = true ]; then
             [ "$INSTALL" = success ] || { echo "::error::A floor or stable shard did not pass"; exit 1; }
           fi
-
-      - name: Record that this tree passed floor and stable
-        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'full'
-        id: marker
-        env:
-          TREE: ${{ needs.plan.outputs.tree }}
-          MARKER: ${{ needs.plan.outputs.marker }}
-        run: |
-          # The shards looked GBrain's stable tag up themselves. Only if it still names the plan's commit did all of them test that one.
-          now="$(git ls-remote https://github.com/garrytan/gbrain.git 'refs/tags/stable^{}' refs/tags/stable refs/heads/stable | awk '{ at[$2] = $1 } END { print at["refs/tags/stable^{}"] ? at["refs/tags/stable^{}"] : at["refs/tags/stable"] ? at["refs/tags/stable"] : at["refs/heads/stable"] }')"
-          if [ -z "$now" ] || [ "${MARKER%-"$now"}" = "$MARKER" ]; then
-            echo "GBrain's stable tag moved during this run, so main runs these tests again"
-            exit 0
-          fi
-          mkdir -p "$RUNNER_TEMP/marker"
-          echo "$TREE" > "$RUNNER_TEMP/marker/tree"
-          echo "recorded=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the marker that lets main reuse this pass
-        if: steps.marker.outputs.recorded == 'true' && needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'full'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ needs.plan.outputs.marker }}
-          path: ${{ runner.temp }}/marker/tree
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
