@@ -755,12 +755,12 @@ describe("the outputs the workflow reads", () => {
   const UBICLOUD = "ubicloud-standard-2-ubuntu-2604";
   const LARGE = {
     "brain-backup-drill.yml:real-restic-drill": "ubicloud-standard-4-ubuntu-2604",
-    "check.yml:checks": "ubicloud-standard-8-ubuntu-2604",
-    "core.yml:core": "ubicloud-standard-8-ubuntu-2604",
-    "coverage.yml:coverage": "ubicloud-standard-8-ubuntu-2604",
+    "check.yml:checks": "ubicloud-standard-4-ubuntu-2604",
+    "core.yml:core": "ubicloud-standard-4-ubuntu-2604",
+    "coverage.yml:coverage": "ubicloud-standard-4-ubuntu-2604",
     "custody-docker.yml:dry-run": "ubicloud-standard-16-ubuntu-2604",
     "custody.yml:test": "ubicloud-standard-8-ubuntu-2604",
-    "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-standard-8-ubuntu-2604",
+    "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-standard-4-ubuntu-2604",
     "install.yml:install": "ubicloud-premium-8-ubuntu-2604",
     "install.yml:install-pull-request": "ubicloud-premium-8-ubuntu-2604",
     "lib.yml:test": "ubicloud-standard-8-ubuntu-2604",
