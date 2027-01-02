@@ -42,7 +42,7 @@ jobs:
   real-restic-drill:
     name: brain-backup real-restic drill
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    runs-on: ubicloud-standard-4-ubuntu-2604
     timeout-minutes: 10
     env:
       RESTIC_VERSION: v0.20.0
@@ -61,11 +61,9 @@ jobs:
           bzip2 -dc "$RUNNER_TEMP/$RESTIC_ARCHIVE" > "$RUNNER_TEMP/restic-bin/restic"
           chmod 0755 "$RUNNER_TEMP/restic-bin/restic"
           echo "$RUNNER_TEMP/restic-bin" >> "$GITHUB_PATH"
-      - name: Run skills/brain-backup/scripts/drill.py offline against real restic
+      - name: The backup drill against real restic, and the restore commands on a simulated fresh machine, offline
         run: |
-          sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" CI=true \
-            python3 skills/brain-backup/scripts/drill.py
-      - name: Run the skills/brain-restore commands offline on a simulated fresh machine
-        run: |
-          sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" CI=true \
-            python3 test/skills/brain-restore/recovery-flow.py
+          offline='sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" CI=true'
+          node tools/ci/side-by-side.mjs \
+            "$offline python3 skills/brain-backup/scripts/drill.py" \
+            "$offline python3 test/skills/brain-restore/recovery-flow.py"

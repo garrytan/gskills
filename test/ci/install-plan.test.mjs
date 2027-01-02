@@ -753,13 +753,16 @@ describe("the outputs the workflow reads", () => {
   ];
   const UBICLOUD = "ubicloud-standard-2-ubuntu-2604";
   const LARGE = {
+    "brain-backup-drill.yml:real-restic-drill": "ubicloud-standard-4-ubuntu-2604",
     "check.yml:checks": "ubicloud-standard-8-ubuntu-2604",
     "core.yml:core": "ubicloud-standard-8-ubuntu-2604",
     "coverage.yml:coverage": "ubicloud-standard-8-ubuntu-2604",
+    "custody.yml:test": "ubicloud-standard-8-ubuntu-2604",
     "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-standard-8-ubuntu-2604",
     "install.yml:install": "ubicloud-standard-16-ubuntu-2604",
     "install.yml:install-pull-request": "ubicloud-standard-16-ubuntu-2604",
     "lib.yml:test": "ubicloud-standard-8-ubuntu-2604",
+    "runner.yml:test": "ubicloud-standard-8-ubuntu-2604",
     "skills.yml:test": "ubicloud-standard-16-ubuntu-2604",
   };
 
