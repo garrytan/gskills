@@ -13,12 +13,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [plain, quick]
+        mode: [8, 4, 3]
         n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Give up on a dead connection sooner
-        if: matrix.mode == 'quick'
-        run: sudo sysctl -w net.ipv4.tcp_retries2=4
+        run: sudo sysctl -w net.ipv4.tcp_retries2=${{ matrix.mode == 8 && 15 || matrix.mode }}
       - name: Print as the tests do
         run: |
           for i in $(seq 12); do echo "::group::part $i"; seq -f "(pass) a test with a long name that says what it checks %g [12.34ms]" 100; echo "::endgroup::"; sleep 1; done
@@ -28,7 +27,7 @@ jobs:
           for i in $(seq 400); do
             sudo ss -tnpH state established | grep Runner.Worker | grep -v '140\.82\.\|:20\.85\.\|:20\.96\.' | while read -r _ _ me peer _; do
               port=${me##*:}; grep -qx "$port" /tmp/was && continue; echo "$port" >> /tmp/was
-              [ "$(wc -l < /tmp/was)" -le 2 ] && sudo iptables -I OUTPUT -p tcp --sport "$port" -j DROP && echo "$(date -u +%T) cut $me $peer"
+              [ "$(wc -l < /tmp/was)" -le 1 ] && sudo iptables -I OUTPUT -p tcp --sport "$port" -j DROP && echo "$(date -u +%T) cut $me $peer"
             done
             sleep 0.1
           done
