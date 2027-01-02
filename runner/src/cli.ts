@@ -287,7 +287,7 @@ export function runnerNames(arms: readonly ArmKind[]): Record<string, ArmKind> {
   return names;
 }
 
-/** Builds every arm of a call on the call's Docker daemon, telling built about each arm as soon as its image exists; returns the builds by the runner's arm names. */
+/** Builds every arm of a call at the same time on the call's Docker daemon and waits for all of them, also when one fails; tells built about each arm as soon as its image exists; returns the builds by the runner's arm names. */
 export async function buildArms(o: ArmOptions, env: Env = process.env, built: (b: ArmBuild) => void = () => {}): Promise<Record<string, ArmBuild>> {
   const docker = dockerBin(env);
   const { checkImagePin, stateRoot } = await load("src/trial/image.ts", env);
@@ -296,12 +296,15 @@ export async function buildArms(o: ArmOptions, env: Env = process.env, built: (b
   const state = join(baseDir(env), "state");
   mkdirSync(state, { recursive: true });
   const host = hostImage({ trialImage: pin.pin.tag, state, docker });
-  const out: Record<string, ArmBuild> = {};
-  for (const [name, kind] of Object.entries(runnerNames(o.arms))) {
-    out[name] = build(loadoutFor(kind, o), { state, hostImage: host, skill: o.skill, docker, log: (l) => io.err(l) });
-    built(out[name]!);
-  }
-  return out;
+  const names = Object.entries(runnerNames(o.arms));
+  const builds = await Promise.allSettled(names.map(async ([, kind]) => {
+    const b = await build(loadoutFor(kind, o), { state, hostImage: host, skill: o.skill, docker, log: (l) => io.err(l) });
+    built(b);
+    return b;
+  }));
+  const failed = builds.find((b) => b.status === "rejected");
+  if (failed) throw failed.reason;
+  return Object.fromEntries(builds.map((b, i) => [names[i]![0], (b as PromiseFulfilledResult<ArmBuild>).value]));
 }
 
 /** Arms built from a custom seed or an edited folder: inputs a sealed task could be in. */

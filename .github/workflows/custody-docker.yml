@@ -32,11 +32,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: custody dry run on Docker
+  # Each dry run prunes its Docker daemon, so each gets a machine of its own.
+  dry-run:
+    name: custody dry run (${{ matrix.run }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    runs-on: ubicloud-standard-8-ubuntu-2604
     timeout-minutes: 45
+    strategy:
+      fail-fast: ${{ github.event_name == 'pull_request' }}
+      matrix:
+        include:
+          - { run: sealed set, test: "^(?!.*new-skill)" }
+          - { run: new skill, test: new-skill }
     env:
       AGE_VERSION: v1.3.2
       AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
@@ -56,11 +63,40 @@ jobs:
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
       - name: Fetch the pinned skill-eval runner
         run: ./runner/bin/gskills-eval fetch
+      - name: Restore the runner's trial image and the host image
+        id: images
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/images
+          key: custody-images-v1-${{ hashFiles('runner/pin.json', 'runner/host.Dockerfile') }}
+      - name: Load the images
+        if: steps.images.outputs.cache-hit == 'true'
+        run: |
+          mkdir -p "$HOME/.local/state/gstack-evals"
+          cp -R "$RUNNER_TEMP/images/pins" "$HOME/.local/state/gstack-evals/images"
+          zstd -dc "$RUNNER_TEMP/images/images.tar.zst" | docker load
       - name: Build the runner's trial image and the host image
+        if: steps.images.outputs.cache-hit != 'true'
         # The doctor also checks tools this job doesn't need, such as the agent
         # CLIs; the test's own preflight refuses if either image is missing.
-        run: ./runner/bin/gskills-eval doctor || true
+        run: |
+          ./runner/bin/gskills-eval doctor || true
+          mkdir -p "$RUNNER_TEMP/images"
+          cp -R "$HOME/.local/state/gstack-evals/images" "$RUNNER_TEMP/images/pins"
+          docker save $(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^(gstack-evals-trial|gskills-eval-host):') | zstd -T0 -3 -o "$RUNNER_TEMP/images/images.tar.zst"
       - name: Custody dry run on Docker (no keys)
-        run: bun test test/custody-docker
+        run: bun test test/custody-docker -t "${{ matrix.test }}"
         env:
           GSKILLS_CUSTODY_REAL_DOCKER: "1"
+
+  test:
+    name: custody dry run on Docker
+    needs: dry-run
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Both dry runs passed
+        run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.dry-run.result }}
