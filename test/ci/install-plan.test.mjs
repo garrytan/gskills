@@ -860,21 +860,26 @@ describe("the outputs the workflow reads", () => {
     expect(releaseIsAdvisory("install tests (GBrain newest, shard 1/8)")).toBe(true);
     expect(releaseIsAdvisory("plan install tests")).toBe(false);
     expect(releaseIsAdvisory("install tests")).toBe(false);
-    expect(doc.jobs.result.needs).toEqual(["plan", "install-pull-request", "install"]);
-    expect(doc.jobs.result.steps[0].env.INSTALL).toBe("${{ github.event_name == 'pull_request' && needs.install-pull-request.result || needs.install.result }}");
+    expect(doc.jobs.result.needs).toBe("plan");
+    expect(doc.jobs.result.permissions).toEqual({ actions: "read" });
+    const [wait, decide, marker, upload] = doc.jobs.result.steps;
+    expect(wait.id).toBe("shards");
+    expect(wait.if).toBe("needs.plan.outputs.run == 'true'");
+    expect(wait.env.MATRIX).toBe("${{ needs.plan.outputs.matrix }}");
+    expect(decide.env.INSTALL).toBe("${{ steps.shards.outputs.install }}");
     expect(doc.jobs.result.if).toBe("${{ !cancelled() }}");
     expect(doc.jobs.result.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@"))).toBe(false);
-    expect(String(doc.jobs.result.steps[0]?.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');
-    expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain(guard);
-    expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
-    expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain("needs.plan.outputs.scope == 'full'");
-    expect(String(doc.jobs.result.steps[2]?.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
-    expect(String(doc.jobs.result.steps[2]?.if ?? "")).toContain("needs.plan.outputs.scope == 'full'");
+    expect(String(decide.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');
+    expect(String(marker.if ?? "")).toContain(guard);
+    expect(String(marker.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
+    expect(String(marker.if ?? "")).toContain("needs.plan.outputs.scope == 'full'");
+    expect(String(upload.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
+    expect(String(upload.if ?? "")).toContain("needs.plan.outputs.scope == 'full'");
   });
 
   test("negative controls: install.yml result aggregator allows advisory-only strictly on schedule and fails closed on PR, push, manual, or failed required shards", () => {
     const doc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8"));
-    const script = String(doc.jobs.result.steps[0]?.run ?? "");
+    const script = String(doc.jobs.result.steps[1]?.run ?? "");
     const runResultStep = (env) => spawnSync("bash", ["-c", script], {
       encoding: "utf8",
       env: {
@@ -908,6 +913,33 @@ describe("the outputs the workflow reads", () => {
       expect(shardFail.status, eventName + " must fail when required shards fail").not.toBe(0);
       const shardPass = runResultStep({ EVENT_NAME: eventName, RUN: "true", SCOPE: "full", INSTALL: "success" });
       expect(shardPass.status, shardPass.stdout + shardPass.stderr).toBe(0);
+    }
+  });
+
+  test("install.yml's result waits for every shard the plan names, passes only when all did, and fails as soon as one didn't", () => {
+    const doc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8"));
+    const { include } = matrix("stable");
+    const name = (m) => doc.jobs.install.name.replace(/\$\{\{ matrix\.(\w+) \}\}/g, (_, key) => m[key]);
+    const jobs = (state) => JSON.stringify({ jobs: [{ name: "plan install tests", status: "completed", conclusion: "success" }, { name: "install tests (GBrain floor, shard 1/12)", status: "completed", conclusion: "failure" }, ...include.flatMap((m, i) => state(i) ? [{ name: name(m), ...state(i) }] : [])] });
+    const passed = { status: "completed", conclusion: "success" };
+    const last = include.length - 1;
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gskills-result-"));
+    try {
+      const wait = (...answers) => {
+        fs.rmSync(path.join(dir, "asked"), { force: true });
+        answers.forEach((a, i) => fs.writeFileSync(path.join(dir, String(i + 1)), a));
+        fs.writeFileSync(path.join(dir, "gh"), '#!/bin/sh\necho x >> "$DIR/asked"\ncat "$DIR/$(grep -c x "$DIR/asked")"\n', { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, "output"), "");
+        const r = spawnSync("bash", ["-eo", "pipefail", "-c", doc.jobs.result.steps[0].run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, GITHUB_OUTPUT: path.join(dir, "output"), MATRIX: JSON.stringify({ include }), POLL_SECONDS: "0" } });
+        expect(r.status, r.stderr).toBe(0);
+        return [fs.readFileSync(path.join(dir, "output"), "utf8").trim(), fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n").length - 1];
+      };
+      const all = jobs(() => passed);
+      expect(wait(all)).toEqual(["install=success", 1]);
+      expect(wait(jobs((i) => i < last ? passed : { status: "in_progress", conclusion: null }), "", "no answer", jobs((i) => i < last ? passed : null), all)).toEqual(["install=success", 5]);
+      for (const conclusion of ["failure", "cancelled", "skipped", "timed_out"]) expect(wait(jobs((i) => i ? null : { status: "completed", conclusion }))).toEqual(["install=failure", 1]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
