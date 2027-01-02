@@ -732,7 +732,7 @@ describe("the outputs the workflow reads", () => {
     "release-train.yml:plan-and-verify", "release-train.yml:publish-release",
     "research-freshness.yml:freshness-audit",
     "telemetry.yml:test",
-    "windows.yml:start",
+    "windows.yml:start", "windows.yml:result",
   ];
   const UBICLOUD_JOBS = [
     "brain-backup-drill.yml:real-restic-drill",
@@ -765,6 +765,15 @@ describe("the outputs the workflow reads", () => {
     "runner.yml:test": "ubicloud-standard-8-ubuntu-2604",
     "skills.yml:test": "ubicloud-standard-16-ubuntu-2604",
   };
+
+  test("the Windows parts are all there, so every test folder is tested", () => {
+    const { jobs } = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "windows.yml"), "utf8"));
+    const parts = jobs.start.strategy.matrix.part;
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts).toEqual(parts.map((_, i) => i + 1 + "/" + parts.length));
+    expect(jobs.start.steps.at(-1).env.GSKILLS_TEST_PART).toBe("${{ matrix.part }}");
+    expect(jobs.result.needs).toBe("start");
+  });
 
   test("every job uses its expected machine, guards PR jobs against forks, and disables checkout credential persistence", () => {
     const dir = path.join(REPO_ROOT, ".github", "workflows");
