@@ -150,6 +150,7 @@ jobs:
             /*
             !/bench/results/
           sparse-checkout-cone-mode: false
+          filter: blob:limit=1g # every file in one download; without this, a second one asks for them and at times takes half a minute
 
       - name: Choose whether this shard runs, and with which GBrain commit
         id: shard
@@ -394,6 +395,7 @@ jobs:
             /*
             !/bench/results/
           sparse-checkout-cone-mode: false
+          filter: blob:limit=1g # every file in one download; without this, a second one asks for them and at times takes half a minute
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:

@@ -813,6 +813,7 @@ describe("the outputs the workflow reads", () => {
           expect(String(job.if ?? ""), f + ":" + jobId + " fork guard").toContain(key.startsWith("install.yml:install") && key !== "install.yml:install-advisory" ? job.if === PULL_REQUEST ? PULL_REQUEST : "github.event_name != 'pull_request'" : guard);
         }
         for (const step of job.steps ?? []) {
+          if (step.with?.["sparse-checkout"]) expect(step.with.filter, key + " gets its files in one download").toBe("blob:limit=1g");
           if (String(step.uses ?? "").startsWith("actions/checkout@")) {
             expect(step.with?.["persist-credentials"], f + ":" + jobId + " persist-credentials").toBe(false);
           }

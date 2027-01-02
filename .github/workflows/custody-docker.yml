@@ -87,6 +87,7 @@ jobs:
             /*
             !/bench/results/
           sparse-checkout-cone-mode: false
+          filter: blob:limit=1g # every file in one download; without this, a second one asks for them and at times takes half a minute
       - name: Wait for Bun
         wait: bun
       - name: Fetch the pinned skill-eval runner
