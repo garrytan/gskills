@@ -744,7 +744,7 @@ describe("the outputs the workflow reads", () => {
     "custody.yml:test",
     "gate.yml:test",
     "hermes-wire-proof.yml:hermes-wire-proof",
-    "install.yml:plan", "install.yml:install", "install.yml:install-pull-request", "install.yml:result",
+    "install.yml:plan", "install.yml:install", "install.yml:install-pull-request", "install.yml:install-tools", "install.yml:result",
     "lib.yml:test",
     "research-freshness.yml:test",
     "resolver-evals.yml:harness", "resolver-evals.yml:baseline-and-scale", "resolver-evals.yml:critical-violation-gate",
@@ -796,7 +796,7 @@ describe("the outputs the workflow reads", () => {
         expect(job["runs-on"], key + " runs-on").toBe(paid ? LARGE[key] ?? UBICLOUD : key === "windows.yml:start" ? "windows-latest" : "ubuntu-latest");
         if (paid) {
           expect(hasPr, key + " runs on pull requests").toBe(true);
-          if (key !== "install.yml:result") expect([guard, PULL_REQUEST, "${{ !cancelled() && (" + guard + ") }}", "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")"], key + " fork guard").toContain(job.if);
+          if (key !== "install.yml:result") expect([guard, PULL_REQUEST, "${{ !cancelled() && (" + guard + ") }}", "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")", "github.event_name != 'pull_request'"], key + " fork guard").toContain(job.if);
           expect(job["timeout-minutes"], key + " time limit").toBeGreaterThan(0);
           expect(job.steps[0].run, key + " gives up on a broken connection early").toBe("sudo sysctl -w net.ipv4.tcp_retries2=4");
         }
@@ -850,6 +850,20 @@ describe("the outputs the workflow reads", () => {
     expect(doc.jobs.install["timeout-minutes"]).toBe(30);
     expect(doc.jobs.install.strategy["fail-fast"]).toBe(false);
     expect(doc.jobs.install.strategy.matrix).toBe("${{ fromJSON(needs.plan.outputs.matrix) }}");
+
+    // main saves what a pull request's shards restore, under the same keys.
+    const tools = doc.jobs["install-tools"];
+    const shardSteps = doc.jobs["install-pull-request"].steps;
+    expect(tools.name).toEndWith("(advisory)");
+    expect(tools["continue-on-error"]).toBe(true);
+    for (const id of ["clis-cache", "gbrain-cache"]) {
+      const looks = tools.steps.find((s) => s.id === id);
+      const restores = shardSteps.find((s) => s.id === id);
+      expect(looks.with["lookup-only"]).toBe(true);
+      expect([looks.with.key, looks.with.path]).toEqual([restores.with.key, restores.with.path]);
+      const save = tools.steps.find((s) => String(s.uses ?? "").startsWith("actions/cache/save@") && s.with.key.includes("steps." + id + "."));
+      expect(save.with.path).toBe(restores.with.path);
+    }
 
     const advisory = doc.jobs["install-advisory"];
     expect(advisory.needs).toBe("plan");
