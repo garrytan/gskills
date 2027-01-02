@@ -248,10 +248,10 @@ export function hostImage(o: { trialImage: string; docker?: string; state: strin
   return tag;
 }
 
-/** The docker build that puts a folder's files over an image's HOME, and what to do with its result. */
+/** The docker build that puts a folder's files over the HOME the host image sets, and what to do with its result. */
 function layerBuild(base: string, layer: string, tag: string, uid: string) {
   const file = layer + ".Dockerfile";
-  writeFileSync(file, "FROM " + base + "\nCOPY --chown=" + uid + " . /home/agent/\n");
+  writeFileSync(file, "FROM " + base + "\nCOPY --chown=" + uid + " . $HOME/\n");
   return {
     args: ["build", "-q", "-f", file, "-t", tag, layer],
     done(r: { status: number | null; stdout: string; stderr: string }) {
