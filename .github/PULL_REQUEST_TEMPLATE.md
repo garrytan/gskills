@@ -14,9 +14,11 @@ Thanks for sharing a pull request with `gskills`!
 
 ## Minimal reproduction or test case
 <!-- Exact command, inputs, or test case that demonstrates the issue or verifies the expected behavior. -->
+<!-- For a bug fix: the same test failing for the reported reason before it, and passing after it. Check the result a person sees, not a word or a function name in the source. Share slow setup between cases and reset whatever they change. Keep separate tests for saving, parallel writers and recovery after a crash, and for missing or unreadable input. -->
 
 ## Reference diff notes
 <!-- Point out key files, root cause, or design trade-offs so maintainers can reproduce and rebuild the fix accurately. -->
+<!-- If behavior changes, name the one rule that changes and the callers that use it. -->
 
 ## Public-repo privacy check
 - [ ] I removed personal paths, private names, real transcripts, and any keys, tokens, or passwords.

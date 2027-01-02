@@ -375,6 +375,14 @@ export function auditSvg(source, { file = "figure.svg", config = {}, disable = [
     const c = parseColor(t);
     return c ? c : null;
   };
+  // An opacity as 0 to 1; anything unset or unreadable is opaque, as in a browser.
+  const opacityOf = (value, mode) => {
+    const v = (subst(value ?? "1", mode) ?? "1").trim();
+    const percent = v.endsWith("%"), raw = percent ? v.slice(0, -1) : v;
+    const n = Number(raw);
+    return !raw.trim() || !Number.isFinite(n) ? 1 : Math.min(1, Math.max(0, percent ? n / 100 : n));
+  };
+  const fillAlpha = (c, st, mode) => c.a * opacityOf(st["fill-opacity"], mode) * opacityOf(st.opacity, mode);
   const lengthOf = (value, mode, em = 16) => {
     if (value == null) return null;
     const v = (subst(value, mode) ?? "").trim();
@@ -401,7 +409,7 @@ export function auditSvg(source, { file = "figure.svg", config = {}, disable = [
   (function draw(node, m, hidden) {
     if (SKIP_SUBTREE.has(node.tag)) return;
     const st = styleOf(node, "light");
-    if (hidden || st.display === "none" || st.visibility === "hidden" || st.opacity === "0") return;
+    if (hidden || st.display === "none" || st.visibility === "hidden" || opacityOf(st.opacity, "light") === 0) return;
     if (node !== root && node.tag === "svg") return;
     if (node.attrs.transform) m = mul(m, parseTransform(node.attrs.transform));
     const a = node.attrs, f = (k, d = 0) => (a[k] === undefined ? d : parseFloat(a[k]));
@@ -563,7 +571,7 @@ export function auditSvg(source, { file = "figure.svg", config = {}, disable = [
         const c = s.kind === "image" ? null : paint(st.fill ?? "#000", st, mode);
         if (c === null) { bg = null; continue; }
         if (c.none) continue;
-        const alpha = c.a * (parseFloat(st["fill-opacity"] ?? "1") || 1) * (parseFloat(st.opacity ?? "1") || 1);
+        const alpha = fillAlpha(c, st, mode);
         bg = bg ? blend({ ...c, a: alpha }, bg) : alpha >= 0.99 ? { ...c, a: 1 } : null;
       }
       return bg;
@@ -572,8 +580,8 @@ export function auditSvg(source, { file = "figure.svg", config = {}, disable = [
       const st = styleOf(l.node, mode);
       const fg = paint(st.fill ?? "#000", st, mode);
       const bg = under((l.box.x1 + l.box.x2) / 2, (l.box.y1 + l.box.y2) / 2, l.order);
-      if (!fg || fg.none || !bg) { unchecked.contrast++; continue; }
-      const alpha = fg.a * (parseFloat(st["fill-opacity"] ?? "1") || 1) * (parseFloat(st.opacity ?? "1") || 1);
+      const alpha = fg && !fg.none ? fillAlpha(fg, st, mode) : 0;
+      if (!alpha || !bg) { unchecked.contrast++; continue; }
       const ratio = contrastRatio({ ...fg, a: alpha }, bg);
       const px = l.fs * scale, need = px >= 24 || (px >= 18.66 && l.weight >= 700) ? T.contrastLarge : T.contrastNormal;
       if (ratio < need) add("svg/low-contrast", l.node.line, "\"" + clip(l.text) + "\" is " + toHex(fg) + " on " + toHex(bg) + (hasDark ? " in the " + mode + " colour set" : "") + ": " + ratio.toFixed(2) + ":1, needs " + need + ":1.", { text: clip(l.text), mode, foreground: toHex(fg), background: toHex(bg), ratio: Number(ratio.toFixed(2)) });
@@ -617,7 +625,7 @@ export function formatAudit(result) {
     lines.push((result.figures.length > 1 ? "Figure " + (i + 1) + " of " : "") + result.file + ": " + fig.verdict + " (" + s.high + " high, " + s.medium + " medium, " + s.low + " low; " + (s.labels ?? 0) + " labels, " + (s.shapes ?? 0) + " shapes" + (s.colour_sets ? ", colour sets: " + s.colour_sets.join(" + ") : "") + ")");
     for (const f of fig.findings) lines.push("  " + f.severity.toUpperCase().padEnd(6) + " " + f.rule_id + (f.line ? "  line " + f.line : "") + "\n         " + f.message + "\n         Fix: " + f.fix);
     for (const [id, n] of Object.entries(s.not_listed ?? {})) lines.push("  " + n + " more " + id + " findings are not listed; the first " + MAX_PER_RULE + " are.");
-    if (s.contrast_unchecked) lines.push("  Contrast not checked for " + s.contrast_unchecked + " labels (gradient, image or unresolved colour underneath); look at those yourself.");
+    if (s.contrast_unchecked) lines.push("  Contrast not checked for " + s.contrast_unchecked + " labels (fully see-through text, or a gradient, image or unresolved colour); look at those yourself.");
   });
   if (!result.figures.length) lines.push(result.file + ": no <svg> found");
   return lines.join("\n") + "\n";
