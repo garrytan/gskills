@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/show-the-result. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"It says 7 places found. Stop making me hunt for it and list them.","expected_skill":"show-the-result"}
+{"intent":"This notification is useless. It only says 'Done'.","expected_skill":"show-the-result"}
+{"intent":"The message should link to the items it found.","expected_skill":"show-the-result"}
+{"intent":"Show the items, not a count, when the import finishes.","expected_skill":"show-the-result"}
+{"intent":"Our success message should say what changed.","expected_skill":"show-the-result"}
+{"intent":"Turn off notifications on my phone.","expected_skill":null}
+{"intent":"Count the rows in this CSV.","expected_skill":null}
+{"intent":"What were the election results?","expected_skill":null}

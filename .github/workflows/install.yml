@@ -19,12 +19,15 @@ concurrency:
 env:
   CLAUDE_CODE_VERSION: 2.1.332
   CODEX_VERSION: 0.172.0
+  BUN_VERSION: 1.4.4
+  # The version the machines already have, so nothing is downloaded.
+  NODE_VERSION: 24.24.0
 
 jobs:
   plan:
     name: ${{ github.event_name == 'schedule' && 'plan install tests (advisory)' || 'plan install tests' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubicloud-premium-2-ubuntu-2604
     timeout-minutes: 5
     permissions:
       contents: read
@@ -40,6 +43,12 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       advisory_matrix: ${{ steps.plan.outputs.advisory_matrix }}
     steps:
+      # When the connection that carries a job's log breaks, GitHub's runner waits 30
+      # seconds before it tries again, and only then is the job reported as finished.
+      # That hit 1 job in 50 to 500.
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -61,46 +70,86 @@ jobs:
   install-pull-request:
     name: install tests (GBrain ${{ matrix.gbrain }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-16-ubuntu-2604
+    runs-on: ubicloud-premium-8-ubuntu-2604
     timeout-minutes: 30
     strategy:
       fail-fast: false
       # The same list as matrix("full") in tools/ci/install-plan.mjs.
       matrix:
         include:
-          - { gbrain: floor, shard: 1, shards: 12 }
-          - { gbrain: floor, shard: 2, shards: 12 }
-          - { gbrain: floor, shard: 3, shards: 12 }
-          - { gbrain: floor, shard: 4, shards: 12 }
-          - { gbrain: floor, shard: 5, shards: 12 }
-          - { gbrain: floor, shard: 6, shards: 12 }
-          - { gbrain: floor, shard: 7, shards: 12 }
-          - { gbrain: floor, shard: 8, shards: 12 }
-          - { gbrain: floor, shard: 9, shards: 12 }
-          - { gbrain: floor, shard: 10, shards: 12 }
-          - { gbrain: floor, shard: 11, shards: 12 }
-          - { gbrain: floor, shard: 12, shards: 12 }
-          - { gbrain: stable, shard: 1, shards: 12 }
-          - { gbrain: stable, shard: 2, shards: 12 }
-          - { gbrain: stable, shard: 3, shards: 12 }
-          - { gbrain: stable, shard: 4, shards: 12 }
-          - { gbrain: stable, shard: 5, shards: 12 }
-          - { gbrain: stable, shard: 6, shards: 12 }
-          - { gbrain: stable, shard: 7, shards: 12 }
-          - { gbrain: stable, shard: 8, shards: 12 }
-          - { gbrain: stable, shard: 9, shards: 12 }
-          - { gbrain: stable, shard: 10, shards: 12 }
-          - { gbrain: stable, shard: 11, shards: 12 }
-          - { gbrain: stable, shard: 12, shards: 12 }
-          - { gbrain: none, shard: 1, shards: 3 }
-          - { gbrain: none, shard: 2, shards: 3 }
-          - { gbrain: none, shard: 3, shards: 3 }
+          - { gbrain: floor, shard: 1, shards: 16 }
+          - { gbrain: floor, shard: 2, shards: 16 }
+          - { gbrain: floor, shard: 3, shards: 16 }
+          - { gbrain: floor, shard: 4, shards: 16 }
+          - { gbrain: floor, shard: 5, shards: 16 }
+          - { gbrain: floor, shard: 6, shards: 16 }
+          - { gbrain: floor, shard: 7, shards: 16 }
+          - { gbrain: floor, shard: 8, shards: 16 }
+          - { gbrain: floor, shard: 9, shards: 16 }
+          - { gbrain: floor, shard: 10, shards: 16 }
+          - { gbrain: floor, shard: 11, shards: 16 }
+          - { gbrain: floor, shard: 12, shards: 16 }
+          - { gbrain: floor, shard: 13, shards: 16 }
+          - { gbrain: floor, shard: 14, shards: 16 }
+          - { gbrain: floor, shard: 15, shards: 16 }
+          - { gbrain: floor, shard: 16, shards: 16 }
+          - { gbrain: stable, shard: 1, shards: 16 }
+          - { gbrain: stable, shard: 2, shards: 16 }
+          - { gbrain: stable, shard: 3, shards: 16 }
+          - { gbrain: stable, shard: 4, shards: 16 }
+          - { gbrain: stable, shard: 5, shards: 16 }
+          - { gbrain: stable, shard: 6, shards: 16 }
+          - { gbrain: stable, shard: 7, shards: 16 }
+          - { gbrain: stable, shard: 8, shards: 16 }
+          - { gbrain: stable, shard: 9, shards: 16 }
+          - { gbrain: stable, shard: 10, shards: 16 }
+          - { gbrain: stable, shard: 11, shards: 16 }
+          - { gbrain: stable, shard: 12, shards: 16 }
+          - { gbrain: stable, shard: 13, shards: 16 }
+          - { gbrain: stable, shard: 14, shards: 16 }
+          - { gbrain: stable, shard: 15, shards: 16 }
+          - { gbrain: stable, shard: 16, shards: 16 }
+          - { gbrain: none, shard: 1, shards: 5 }
+          - { gbrain: none, shard: 2, shards: 5 }
+          - { gbrain: none, shard: 3, shards: 5 }
+          - { gbrain: none, shard: 4, shards: 5 }
+          - { gbrain: none, shard: 5, shards: 5 }
     steps: &install-shard
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
+
+      # What a shard needs is fetched at the same time. Steps that run in the
+      # background give their outputs and programs only after wait-all.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        background: true
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        background: true
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Restore Claude Code and Codex
+        id: clis-cache
+        background: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gskills-agent-clis
+          key: agent-clis-${{ runner.os }}-${{ runner.arch }}-node-v${{ env.NODE_VERSION }}-claude-code-${{ env.CLAUDE_CODE_VERSION }}-codex-${{ env.CODEX_VERSION }}
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # A pull request's merge commit and its base, to list the changed files.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          # 700 MB of archived benchmark results, which no install test reads and
+          # four of them would copy into a repository of their own.
+          sparse-checkout: |
+            /*
+            !/bench/results/
+          sparse-checkout-cone-mode: false
 
       - name: Choose whether this shard runs, and with which GBrain commit
         id: shard
@@ -120,31 +169,22 @@ jobs:
           else
             echo "$PLANNED" >> "$GITHUB_OUTPUT"
           fi
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
 
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: steps.shard.outputs.run == 'true'
-        id: bun
-        with:
-          bun-version: 1.4.4
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.shard.outputs.run == 'true'
-        id: node
-        with:
-          node-version: 24
-
-      - name: Name the Claude Code and Codex cache by OS, architecture, Node and both versions
-        if: steps.shard.outputs.run == 'true'
-        id: clis
-        run: echo "cache=agent-clis-$RUNNER_OS-$RUNNER_ARCH-node-${{ steps.node.outputs.node-version }}-claude-code-$CLAUDE_CODE_VERSION-codex-$CODEX_VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Claude Code and Codex
-        if: steps.shard.outputs.run == 'true'
-        id: clis-cache
+      # The key names the commit GBrain's tag names now. If a tag moves during a pull request's run, result leaves no marker, so main tests again.
+      # The week in it makes a fresh install, with GBrain's dependencies as a new user would get them, at least once a week.
+      - name: Restore GBrain
+        id: gbrain-cache
+        if: steps.shard.outputs.run == 'true' && matrix.gbrain != 'none'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/gskills-agent-clis
-          key: ${{ steps.clis.outputs.cache }}
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: gbrain-${{ runner.os }}-${{ runner.arch }}-bun-${{ env.BUN_VERSION }}-${{ steps.shard.outputs.commit }}-${{ steps.shard.outputs.week }}
+
+      - name: Wait for Bun, Node, Claude Code and Codex
+        wait-all:
 
       - name: Install Claude Code and Codex (no sign-in; the tests use a local stand-in for the model API)
         if: steps.shard.outputs.run == 'true'
@@ -169,28 +209,10 @@ jobs:
           path: ~/.cache/gskills-agent-clis
           key: ${{ steps.clis-cache.outputs.cache-primary-key }}
 
-      # The cache key is the commit GBrain's tag names now. If a tag moves during a pull request's run, result leaves no marker, so main tests again.
-      # The week in the key makes a fresh install, with GBrain's dependencies as a new user would get them, at least once a week.
-      - name: Name the GBrain cache by OS, architecture, Bun, the GBrain commit and the week
-        id: ref
-        if: steps.shard.outputs.run == 'true' && matrix.gbrain != 'none'
-        run: |
-          echo "GBrain ${{ matrix.gbrain }}: ${{ steps.shard.outputs.ref }} at ${{ steps.shard.outputs.commit }} (floor ${{ steps.shard.outputs.floor }})"
-          echo "cache=gbrain-$RUNNER_OS-$RUNNER_ARCH-bun-${{ steps.bun.outputs.bun-version }}-${{ steps.shard.outputs.commit }}-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore GBrain
-        id: gbrain-cache
-        if: steps.shard.outputs.run == 'true' && matrix.gbrain != 'none'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.bun/install/global
-            ~/.bun/bin/gbrain
-          key: ${{ steps.ref.outputs.cache }}
-
       - name: Install GBrain
         if: steps.shard.outputs.run == 'true' && matrix.gbrain != 'none'
         run: |
+          echo "GBrain ${{ matrix.gbrain }}: ${{ steps.shard.outputs.ref }} at ${{ steps.shard.outputs.commit }} (floor ${{ steps.shard.outputs.floor }})"
           if [ "${{ steps.gbrain-cache.outputs.cache-hit }}" != true ]; then
             for attempt in 1 2 3; do
               bun install -g "github:garrytan/gbrain#${{ steps.shard.outputs.commit }}" && break
@@ -227,7 +249,7 @@ jobs:
           fi
           node tools/ci/install-files.mjs "${{ matrix.gbrain }}" > "$RUNNER_TEMP/files"
           mapfile -t files < "$RUNNER_TEMP/files"
-          node tools/ci/run-tests.mjs --shard "${{ matrix.shard }}/${{ matrix.shards }}" --at-once 12 "${files[@]}"
+          node tools/ci/run-tests.mjs --shard "${{ matrix.shard }}/${{ matrix.shards }}" --at-once 8 "${files[@]}"
           if [ -n "${brain:-}" ]; then
             wait "$brain" || { cat "$RUNNER_TEMP/gbrain-init.log"; echo "::error::gbrain init did not create a brain"; exit 1; }
           fi
@@ -237,7 +259,7 @@ jobs:
     name: install tests (GBrain ${{ matrix.gbrain }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
     needs: plan
     if: github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'
-    runs-on: ubicloud-standard-16-ubuntu-2604
+    runs-on: ubicloud-premium-8-ubuntu-2604
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -348,17 +370,112 @@ jobs:
           mapfile -t files < "$RUNNER_TEMP/files"
           node tools/ci/run-tests.mjs --shard "${{ matrix.shard }}/${{ matrix.shards }}" "${files[@]}"
 
+  # A pull request can only read a cache that main saved. After a new week, a new
+  # GBrain or a version bump, a push whose tests are reused would leave every pull
+  # request to install these programs on each of its machines.
+  install-tools:
+    name: tools for the install tests, GBrain ${{ matrix.gbrain }} (advisory)
+    if: github.event_name != 'pull_request'
+    runs-on: ubicloud-premium-2-ubuntu-2604
+    timeout-minutes: 10
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        gbrain: [floor, stable]
+    steps:
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/bench/results/
+          sparse-checkout-cone-mode: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Find the GBrain commit a pull request would test now
+        id: shard
+        run: |
+          GITHUB_EVENT_NAME=workflow_dispatch node tools/ci/install-plan.mjs --for "${{ matrix.gbrain }}"
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Look for Claude Code and Codex
+        id: clis-cache
+        if: matrix.gbrain == 'stable'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          lookup-only: true
+          path: ~/.cache/gskills-agent-clis
+          key: agent-clis-${{ runner.os }}-${{ runner.arch }}-node-v${{ env.NODE_VERSION }}-claude-code-${{ env.CLAUDE_CODE_VERSION }}-codex-${{ env.CODEX_VERSION }}
+
+      - name: Look for GBrain
+        id: gbrain-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          lookup-only: true
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: gbrain-${{ runner.os }}-${{ runner.arch }}-bun-${{ env.BUN_VERSION }}-${{ steps.shard.outputs.commit }}-${{ steps.shard.outputs.week }}
+
+      - name: Install Claude Code and Codex
+        if: matrix.gbrain == 'stable' && steps.clis-cache.outputs.cache-hit != 'true'
+        run: |
+          npm install -g --prefix "$HOME/.cache/gskills-agent-clis" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" "@openai/codex@$CODEX_VERSION"
+          "$HOME/.cache/gskills-agent-clis/bin/claude" --version | grep -F "$CLAUDE_CODE_VERSION"
+          "$HOME/.cache/gskills-agent-clis/bin/codex" --version | grep -F "$CODEX_VERSION"
+
+      - name: Save Claude Code and Codex
+        if: matrix.gbrain == 'stable' && steps.clis-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gskills-agent-clis
+          key: ${{ steps.clis-cache.outputs.cache-primary-key }}
+
+      - name: Install GBrain
+        if: steps.gbrain-cache.outputs.cache-hit != 'true'
+        run: |
+          bun install -g "github:garrytan/gbrain#${{ steps.shard.outputs.commit }}"
+          "$HOME/.bun/bin/gbrain" --version
+
+      - name: Save GBrain
+        if: steps.gbrain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: ${{ steps.gbrain-cache.outputs.cache-primary-key }}
+
   # Starts with the plan's answer and watches the shards itself. A job that needs
   # them would only be given a machine after the last one, 15 to 25 seconds later.
   result:
     name: ${{ github.event_name == 'schedule' && 'install tests (advisory)' || 'install tests' }}
     needs: plan
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    # An outside fork's code never gets one of our machines.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'ubicloud-premium-2-ubuntu-2604' }}
     timeout-minutes: 40
     permissions:
       actions: read
     steps:
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
+
+      # A shard has passed once the step with its tests has. GitHub reports the job
+      # itself as finished 5 seconds later, and at times 35, when an upload of its
+      # log hangs.
       - name: Wait for the plan's shards, until one fails or all have passed
         id: shards
         if: needs.plan.outputs.run == 'true'
@@ -371,10 +488,11 @@ jobs:
             install="$(gh api "$JOBS" | jq -r --argjson matrix "$MATRIX" '
               .jobs as $jobs
               | [$matrix.include[] | "install tests (GBrain \(.gbrain), shard \(.shard)/\(.shards))" as $name
-                | [$jobs[] | select(.name == $name)] | if length == 1 and .[0].status == "completed" then .[0].conclusion else "waiting" end]
+                | [$jobs[] | select(.name == $name)] | if length != 1 then "waiting" elif .[0].status == "completed" then .[0].conclusion
+                    elif any(.[0].steps[]?; (.name | startswith("Run this shard")) and .conclusion == "success") then "success" else "waiting" end]
               | if length == 0 or any(. != "success" and . != "waiting") then "failure" elif any(. == "waiting") then "waiting" else "success" end')" || install=waiting
             case "$install" in success | failure) break ;; esac
-            sleep "${POLL_SECONDS:-3}"
+            sleep "${POLL_SECONDS:-2}"
           done
           echo "install=$install" >> "$GITHUB_OUTPUT"
 

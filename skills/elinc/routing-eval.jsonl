@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/elinc. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"elinc","expected_skill":"elinc"}
+{"intent":"Explain like I have no context: what is the Federal Reserve fighting about?","expected_skill":"elinc"}
+{"intent":"I'm hearing about this for the first time. What is CRISPR?","expected_skill":"elinc"}
+{"intent":"Who are these people and why do they matter?","expected_skill":"elinc"}
+{"intent":"Explain chip making like I have no background.","expected_skill":"elinc"}
+{"intent":"Summarize this meeting in three bullets.","expected_skill":null}
+{"intent":"Translate this paragraph into French.","expected_skill":null}
+{"intent":"What time is it in Tokyo?","expected_skill":null}

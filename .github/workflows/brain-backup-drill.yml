@@ -42,13 +42,15 @@ jobs:
   real-restic-drill:
     name: brain-backup real-restic drill
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-4-ubuntu-2604
+    runs-on: ubicloud-premium-4-ubuntu-2604
     timeout-minutes: 10
     env:
       RESTIC_VERSION: v0.20.0
       RESTIC_ARCHIVE: restic_0.20.0_linux_amd64.bz2
       RESTIC_SHA256: 0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7
     steps:
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

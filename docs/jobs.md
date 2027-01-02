@@ -37,6 +37,9 @@ Pick the job you want done. Each one says whether it works standalone (without G
 - [Find a name for a product](#find-a-name-for-a-product) — standalone (opt-in)
 - [Get a document under its page limit](#get-a-document-under-its-page-limit) — standalone (opt-in)
 - [Build a travel skill that knows your taste](#build-a-travel-skill-that-knows-your-taste) — standalone (opt-in)
+- [Get something explained from zero](#get-something-explained-from-zero) — standalone (opt-in)
+- [See messages before they go out](#see-messages-before-they-go-out) — standalone (opt-in)
+- [Make finished messages show what was done](#make-finished-messages-show-what-was-done) — standalone (opt-in)
 
 ## Before your first save
 
@@ -645,4 +648,58 @@ Say something like: "Make me a travel skill that knows what kinds of places I li
 git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set extras
 # Or add to an existing install:
 gskills add extras
+```
+
+### Get something explained from zero
+
+Say something like: "Explain like I have no context: what is this article about, and who are these people?"
+
+- **Skill:** [elinc](../skills/elinc/SKILL.md), in the writing set. ELINC, 'like I have no context': give someone meeting a subject for the first time the missing background, covering who, what, where, when and why each one matters, as a short...
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 27-skill standalone install — add with `--set writing` or `gskills add writing`).
+- **It needs:** The message, link or subject you want explained.
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use elinc".
+- **Already installed:** upgrade, then run `gskills add writing`.
+
+```bash
+# Opt-in standalone install (default + writing standalone skills):
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set writing
+# Or add to an existing install:
+gskills add writing
+```
+
+### See messages before they go out
+
+Say something like: "Show me the draft before you send it to Maria."
+
+- **Skill:** [draft-before-send](../skills/draft-before-send/SKILL.md), in the extras set. Opt-in approval step for outgoing messages: preview the exact text, recipients and account, wait for an OK on that version, deliver it once, unchanged, and check that it went.
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 27-skill standalone install — add with `--set extras` or `gskills add extras`).
+- **It needs:** A way for your agent to send: email, texts or chat. Without one, you get the draft to send yourself.
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use draft-before-send".
+- **Already installed:** upgrade, then run `gskills add extras`.
+
+```bash
+# Opt-in standalone install (default + extras standalone skills):
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set extras
+# Or add to an existing install:
+gskills add extras
+```
+
+### Make finished messages show what was done
+
+Say something like: "This notification is useless. Make it show what was found and link to each item."
+
+- **Skill:** [show-the-result](../skills/show-the-result/SKILL.md), in the work-habits set. Make every 'done' message show what was done: name the items, link each one, and open the exact result in one tap.
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 27-skill standalone install — add with `--set work-habits` or `gskills add work-habits`).
+- **It needs:** The app, job or message to improve.
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use show-the-result".
+- **Already installed:** upgrade, then run `gskills add work-habits`.
+
+```bash
+# Opt-in standalone install (default + work-habits standalone skills):
+git clone --sparse --branch stable https://github.com/garrytan/gskills.git ~/gskills && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes --release stable --set work-habits
+# Or add to an existing install:
+gskills add work-habits
 ```

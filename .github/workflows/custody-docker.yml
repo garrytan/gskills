@@ -36,7 +36,7 @@ jobs:
   dry-run:
     name: custody dry run (${{ matrix.run }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-16-ubuntu-2604
+    runs-on: ubicloud-premium-16-ubuntu-2604
     timeout-minutes: 45
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
@@ -49,21 +49,22 @@ jobs:
       AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
       GSKILLS_EVAL_HOME: ${{ github.workspace }}/../gskills-eval
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
+      # Steps that run in the background are all done at wait-all.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        background: true
         with:
           bun-version: 1.4.4
       - name: Install age from its pinned release, checksum checked
+        background: true
         run: |
           curl -fsSL -o "$RUNNER_TEMP/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/$AGE_VERSION/age-$AGE_VERSION-linux-amd64.tar.gz"
           echo "$AGE_SHA256  $RUNNER_TEMP/age.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
-      - name: Fetch the pinned skill-eval runner
-        run: ./runner/bin/gskills-eval fetch
       - name: Keep Docker's layers as plain folders
+        background: true
         # Docker's newer store packs every layer it builds, which takes longer
         # than building it and helps only an image that is sent somewhere.
         run: |
@@ -71,6 +72,17 @@ jobs:
           jq '.features."containerd-snapshotter" = false' /etc/docker/daemon.json > "$RUNNER_TEMP/daemon.json"
           sudo cp "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
           sudo systemctl restart docker
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/bench/results/
+          sparse-checkout-cone-mode: false
+      - name: Wait for Bun, age and Docker
+        wait-all:
+      - name: Fetch the pinned skill-eval runner
+        run: ./runner/bin/gskills-eval fetch
       - name: Build the runner's trial image and the host image
         # The doctor also checks tools this job doesn't need, such as the agent
         # CLIs; the test's own preflight refuses if either image is missing.
@@ -80,14 +92,31 @@ jobs:
         env:
           GSKILLS_CUSTODY_REAL_DOCKER: "1"
 
+  # Watches both dry runs instead of naming them in needs, which would start its
+  # machine only after they end, 20 seconds later. Each has passed once the step
+  # with its test has; GitHub reports the job itself up to 35 seconds later.
   test:
     name: custody dry run on Docker
-    needs: dry-run
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubicloud-premium-2-ubuntu-2604
+    timeout-minutes: 50
+    permissions:
+      actions: read
     steps:
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
       - name: Both dry runs passed
-        run: test "$RESULT" = success
         env:
-          RESULT: ${{ needs.dry-run.result }}
+          GH_TOKEN: ${{ github.token }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?filter=latest&per_page=100
+        run: |
+          while true; do
+            runs="$(gh api "$JOBS" | jq -r '
+              .jobs as $jobs
+              | ["custody dry run (sealed set)", "custody dry run (new skill)"]
+              | map(. as $name | [$jobs[] | select(.name == $name)] | if length != 1 then "waiting" elif .[0].status == "completed" then .[0].conclusion
+                  elif any(.[0].steps[]?; (.name | startswith("Custody dry run")) and .conclusion == "success") then "success" else "waiting" end)
+              | if any(. != "success" and . != "waiting") then "failure" elif any(. == "waiting") then "waiting" else "success" end')" || runs=waiting
+            case "$runs" in success) exit 0 ;; failure) echo "::error::A dry run did not pass"; exit 1 ;; esac
+            sleep "${POLL_SECONDS:-2}"
+          done

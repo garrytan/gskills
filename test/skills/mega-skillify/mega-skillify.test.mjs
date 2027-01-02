@@ -616,8 +616,8 @@ describe('mega-skillify — Grok Bot projection, opt-in isolation & @gskills/cor
     };
     await buildSkillIndex({ catalog: 'ms-standalone', harness: 'codex', dirs: [standaloneDir] }, { runtime });
     await buildSkillIndex({ catalog: 'ms-full', harness: 'codex', dirs: [fullDir] }, { runtime });
-    expect((await catalogStatus('ms-standalone', { runtime })).receipt.skill_count).toBe(150);
-    expect((await catalogStatus('ms-full', { runtime })).receipt.skill_count).toBe(195);
+    expect((await catalogStatus('ms-standalone', { runtime })).receipt.skill_count).toBe(153);
+    expect((await catalogStatus('ms-full', { runtime })).receipt.skill_count).toBe(198);
 
     const rows = fs
       .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')
