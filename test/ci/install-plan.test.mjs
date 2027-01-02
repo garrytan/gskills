@@ -758,11 +758,8 @@ describe("the outputs the workflow reads", () => {
     "check.yml:checks": "ubicloud-standard-8-ubuntu-2604",
     "core.yml:core": "ubicloud-standard-8-ubuntu-2604",
     "coverage.yml:coverage": "ubicloud-standard-8-ubuntu-2604",
-<<<<<<< HEAD
     "custody-docker.yml:dry-run": "ubicloud-standard-16-ubuntu-2604",
-=======
     "custody.yml:test": "ubicloud-standard-8-ubuntu-2604",
->>>>>>> origin/main
     "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-standard-8-ubuntu-2604",
     "install.yml:install": "ubicloud-standard-16-ubuntu-2604",
     "install.yml:install-pull-request": "ubicloud-standard-16-ubuntu-2604",
