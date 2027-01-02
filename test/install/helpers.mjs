@@ -72,6 +72,10 @@ export function filteredPath(rawPath = process.env.PATH || '', exclude = FILTERE
   return out.join(':');
 }
 
+// Bun keeps the larger TypeScript files it has read in the home folder. Each test
+// has a new one, so without this every test's first GBrain would read them again.
+const BUN_CACHE = path.join(os.tmpdir(), 'gskills-tests-bun-cache-' + os.userInfo().uid);
+
 // A clean environment with HOME, XDG_*, GROK_HOME and GBRAIN_HOME in temp
 // folders. Real grok/muse CLIs are filtered off PATH by default so tests opt in
 // explicitly via stand-ins or explicit PATH overrides.
@@ -92,6 +96,10 @@ export function makeEnv(root, extra = {}) {
     GSKILLS_AUTO_UPDATE: 'off',
     // Usage counts have nowhere to go, so no test can reach the real server.
     GSKILLS_TELEMETRY_URL: '',
+    // GBrain looks for a newer GBrain on the network, in a second program, when a
+    // home has not asked lately. In a test's new home that is every time.
+    GBRAIN_SELF_UPGRADE_MODE: 'off',
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: BUN_CACHE,
     ...extra,
   };
   if (process.env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR && !('GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR' in extra)) env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR = process.env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR;
