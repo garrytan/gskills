@@ -106,11 +106,47 @@ export function makeEnv(root, extra = {}) {
   return env;
 }
 
-export function makeLinkedEnv(root, extra = {}) {
-  const env = makeEnv(root, extra);
+const linkBrain = (env) => {
   const dir = path.join(env.GBRAIN_HOME, '.gbrain');
+  const database = path.join(dir, 'brain.pglite');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ engine: 'pglite', database_path: path.join(dir, 'brain.pglite'), embedding_disabled: true }));
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ engine: 'pglite', database_path: database, embedding_disabled: true }));
+  return database;
+};
+
+// An empty brain GBrain made on this machine, for the tests to copy: a home's
+// first GBrain command would otherwise spend 4 seconds on making one. Null when
+// there is no GBrain or it made none; then that command makes it, as for a user.
+let emptyBrain;
+function brainToCopy() {
+  if (emptyBrain !== undefined) return emptyBrain;
+  const gbrain = whichReal('gbrain');
+  if (!gbrain) return (emptyBrain = null);
+  const kept = path.join(os.tmpdir(), 'gskills-tests-brain-' + sha256([os.userInfo().uid, fs.realpathSync(gbrain), run(gbrain, ['--version'], process.env, { cwd: os.tmpdir() }).stdout].join('\n')).slice(0, 16));
+  const making = kept + '.making';
+  for (const end = Date.now() + 60_000; Date.now() < end && !fs.existsSync(kept); Bun.sleepSync(50)) {
+    try { fs.writeFileSync(making, '', { flag: 'wx' }); } catch {
+      try { if (Date.now() - fs.statSync(making).mtimeMs > 60_000) fs.rmSync(making, { force: true }); } catch {}
+      continue;
+    }
+    const root = fs.mkdtempSync(kept + '-');
+    const env = makeEnv(root, { PATH: process.env.PATH });
+    const database = linkBrain(env);
+    if (run(gbrain, ['access', 'serves', '--json', '--no-open-pages'], env).status === 0 && !fs.existsSync(kept)) fs.renameSync(database, kept);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(making, { force: true });
+    break;
+  }
+  return (emptyBrain = fs.existsSync(kept) ? kept : null);
+}
+
+// A home whose GBrain is set up to use a brain. With newBrain the brain itself is
+// not made yet, and the first GBrain command makes it.
+export function makeLinkedEnv(root, extra = {}, { newBrain = false } = {}) {
+  const env = makeEnv(root, extra);
+  const database = linkBrain(env);
+  const made = newBrain ? null : brainToCopy();
+  if (made) fs.cpSync(made, database, { recursive: true });
   return env;
 }
 

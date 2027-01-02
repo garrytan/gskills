@@ -96,7 +96,7 @@ for (const h of ['claude-code', 'codex']) {
     let root; let env; let v1; let v2;
     beforeAll(() => {
       root = tempDir(h);
-      env = makeEnv(root);
+      env = makeEnv(root, {}, { newBrain: true });
       v1 = makeSource(root, 'skills-v1');
       v2 = makeSource(root, 'skills-v2');
     });
