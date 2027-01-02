@@ -68,6 +68,8 @@ jobs:
       AGE_VERSION: v1.3.2
       AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
     steps:
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

@@ -49,6 +49,8 @@ jobs:
       AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
       GSKILLS_EVAL_HOME: ${{ github.workspace }}/../gskills-eval
     steps:
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -85,7 +87,8 @@ jobs:
           GSKILLS_CUSTODY_REAL_DOCKER: "1"
 
   # Watches both dry runs instead of naming them in needs, which would start its
-  # machine only after they end, 20 seconds later.
+  # machine only after they end, 20 seconds later. Each has passed once the step
+  # with its test has; GitHub reports the job itself up to 35 seconds later.
   test:
     name: custody dry run on Docker
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -94,6 +97,8 @@ jobs:
     permissions:
       actions: read
     steps:
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
       - name: Both dry runs passed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,7 +108,8 @@ jobs:
             runs="$(gh api "$JOBS" | jq -r '
               .jobs as $jobs
               | ["custody dry run (sealed set)", "custody dry run (new skill)"]
-              | map(. as $name | [$jobs[] | select(.name == $name)] | if length == 1 and .[0].status == "completed" then .[0].conclusion else "waiting" end)
+              | map(. as $name | [$jobs[] | select(.name == $name)] | if length != 1 then "waiting" elif .[0].status == "completed" then .[0].conclusion
+                  elif any(.[0].steps[]?; (.name | startswith("Custody dry run")) and .conclusion == "success") then "success" else "waiting" end)
               | if any(. != "success" and . != "waiting") then "failure" elif any(. == "waiting") then "waiting" else "success" end')" || runs=waiting
             case "$runs" in success) exit 0 ;; failure) echo "::error::A dry run did not pass"; exit 1 ;; esac
             sleep "${POLL_SECONDS:-2}"

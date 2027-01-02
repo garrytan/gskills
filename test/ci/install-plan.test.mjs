@@ -798,6 +798,7 @@ describe("the outputs the workflow reads", () => {
           expect(hasPr, key + " runs on pull requests").toBe(true);
           if (key !== "install.yml:result") expect([guard, PULL_REQUEST, "${{ !cancelled() && (" + guard + ") }}", "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")"], key + " fork guard").toContain(job.if);
           expect(job["timeout-minutes"], key + " time limit").toBeGreaterThan(0);
+          expect(job.steps[0].run, key + " gives up on a broken connection early").toBe("sudo sysctl -w net.ipv4.tcp_retries2=4");
         }
         const hasCheckout = (job.steps ?? []).some((s) => String(s.uses ?? "").startsWith("actions/checkout@"));
         if (hasPr && hasCheckout && !String(job.if ?? "").includes("startsWith(github.ref, 'refs/tags/")) {
@@ -876,7 +877,7 @@ describe("the outputs the workflow reads", () => {
     expect(releaseIsAdvisory("install tests")).toBe(false);
     expect(doc.jobs.result.needs).toBe("plan");
     expect(doc.jobs.result.permissions).toEqual({ actions: "read" });
-    const [wait, decide, marker, upload] = doc.jobs.result.steps;
+    const [wait, decide, marker, upload] = doc.jobs.result.steps.slice(1);
     expect(wait.id).toBe("shards");
     expect(wait.if).toBe("needs.plan.outputs.run == 'true'");
     expect(wait.env.MATRIX).toBe("${{ needs.plan.outputs.matrix }}");
@@ -893,7 +894,7 @@ describe("the outputs the workflow reads", () => {
 
   test("negative controls: install.yml result aggregator allows advisory-only strictly on schedule and fails closed on PR, push, manual, or failed required shards", () => {
     const doc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8"));
-    const script = String(doc.jobs.result.steps[1]?.run ?? "");
+    const script = String(doc.jobs.result.steps.find((s) => s.env?.PLAN)?.run ?? "");
     const runResultStep = (env) => spawnSync("bash", ["-c", script], {
       encoding: "utf8",
       env: {
@@ -944,7 +945,7 @@ describe("the outputs the workflow reads", () => {
         answers.forEach((a, i) => fs.writeFileSync(path.join(dir, String(i + 1)), a));
         fs.writeFileSync(path.join(dir, "gh"), '#!/bin/sh\necho x >> "$DIR/asked"\ncat "$DIR/$(grep -c x "$DIR/asked")"\n', { mode: 0o755 });
         fs.writeFileSync(path.join(dir, "output"), "");
-        const r = spawnSync("bash", ["-eo", "pipefail", "-c", doc.jobs.result.steps[0].run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, GITHUB_OUTPUT: path.join(dir, "output"), MATRIX: JSON.stringify({ include }), POLL_SECONDS: "0" } });
+        const r = spawnSync("bash", ["-eo", "pipefail", "-c", doc.jobs.result.steps.find((s) => s.id === "shards").run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, GITHUB_OUTPUT: path.join(dir, "output"), MATRIX: JSON.stringify({ include }), POLL_SECONDS: "0" } });
         expect(r.status, r.stderr).toBe(0);
         return [fs.readFileSync(path.join(dir, "output"), "utf8").trim(), fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n").length - 1];
       };
@@ -952,6 +953,11 @@ describe("the outputs the workflow reads", () => {
       expect(wait(all)).toEqual(["install=success", 1]);
       expect(wait(jobs((i) => i < last ? passed : { status: "in_progress", conclusion: null }), "", "no answer", jobs((i) => i < last ? passed : null), all)).toEqual(["install=success", 5]);
       for (const conclusion of ["failure", "cancelled", "skipped", "timed_out"]) expect(wait(jobs((i) => i ? null : { status: "completed", conclusion }))).toEqual(["install=failure", 1]);
+      // A shard whose tests passed doesn't have to be reported as finished; one whose tests still run or failed does.
+      const tests = doc.jobs.install.steps.at(-1).name;
+      const at = (name, conclusion) => jobs((i) => i < last ? passed : { status: "in_progress", conclusion: null, steps: [{ name: "Install GBrain", conclusion: "success" }, { name, conclusion }] });
+      expect(wait(at(tests, "success"))).toEqual(["install=success", 1]);
+      expect(wait(at(tests, null), at(tests, "failure"), at("Post Install GBrain", "success"), all)).toEqual(["install=success", 4]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -968,7 +974,7 @@ describe("the outputs the workflow reads", () => {
         fs.rmSync(path.join(dir, "asked"), { force: true });
         answers.forEach((conclusions, i) => fs.writeFileSync(path.join(dir, String(i + 1)), typeof conclusions === "string" ? conclusions : JSON.stringify({ jobs: conclusions.flatMap((c, n) => c === undefined ? [] : [{ name: names[n], status: c ? "completed" : "in_progress", conclusion: c }]) })));
         fs.writeFileSync(path.join(dir, "gh"), '#!/bin/sh\necho x >> "$DIR/asked"\ncat "$DIR/$(grep -c x "$DIR/asked")"\n', { mode: 0o755 });
-        const r = spawnSync("bash", ["-eo", "pipefail", "-c", jobs.test.steps[0].run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, POLL_SECONDS: "0" } });
+        const r = spawnSync("bash", ["-eo", "pipefail", "-c", jobs.test.steps.at(-1).run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, POLL_SECONDS: "0" } });
         return [r.status, fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n").length - 1];
       };
       expect(result(["success", "success"])).toEqual([0, 1]);
@@ -977,6 +983,8 @@ describe("the outputs the workflow reads", () => {
         expect(result([null, conclusion])).toEqual([1, 1]);
         expect(result(["success", null], [conclusion, null])).toEqual([1, 2]);
       }
+      const at = (conclusion) => JSON.stringify({ jobs: names.map((name) => ({ name, status: "in_progress", conclusion: null, steps: [{ name: "Fetch the pinned skill-eval runner", conclusion: "success" }, { name: jobs["dry-run"].steps.at(-1).name, conclusion }] })) });
+      expect(result(at(null), at("failure"), at("success"))).toEqual([0, 3]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
