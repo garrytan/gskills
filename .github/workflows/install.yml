@@ -61,40 +61,57 @@ jobs:
   install-pull-request:
     name: install tests (GBrain ${{ matrix.gbrain }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-standard-16-ubuntu-2604
+    runs-on: ubicloud-standard-8-ubuntu-2604
     timeout-minutes: 30
     strategy:
       fail-fast: true
       # The same list as matrix("full") in tools/ci/install-plan.mjs.
       matrix:
         include:
-          - { gbrain: floor, shard: 1, shards: 12 }
-          - { gbrain: floor, shard: 2, shards: 12 }
-          - { gbrain: floor, shard: 3, shards: 12 }
-          - { gbrain: floor, shard: 4, shards: 12 }
-          - { gbrain: floor, shard: 5, shards: 12 }
-          - { gbrain: floor, shard: 6, shards: 12 }
-          - { gbrain: floor, shard: 7, shards: 12 }
-          - { gbrain: floor, shard: 8, shards: 12 }
-          - { gbrain: floor, shard: 9, shards: 12 }
-          - { gbrain: floor, shard: 10, shards: 12 }
-          - { gbrain: floor, shard: 11, shards: 12 }
-          - { gbrain: floor, shard: 12, shards: 12 }
-          - { gbrain: stable, shard: 1, shards: 12 }
-          - { gbrain: stable, shard: 2, shards: 12 }
-          - { gbrain: stable, shard: 3, shards: 12 }
-          - { gbrain: stable, shard: 4, shards: 12 }
-          - { gbrain: stable, shard: 5, shards: 12 }
-          - { gbrain: stable, shard: 6, shards: 12 }
-          - { gbrain: stable, shard: 7, shards: 12 }
-          - { gbrain: stable, shard: 8, shards: 12 }
-          - { gbrain: stable, shard: 9, shards: 12 }
-          - { gbrain: stable, shard: 10, shards: 12 }
-          - { gbrain: stable, shard: 11, shards: 12 }
-          - { gbrain: stable, shard: 12, shards: 12 }
-          - { gbrain: none, shard: 1, shards: 3 }
-          - { gbrain: none, shard: 2, shards: 3 }
-          - { gbrain: none, shard: 3, shards: 3 }
+          - { gbrain: floor, shard: 1, shards: 20 }
+          - { gbrain: floor, shard: 2, shards: 20 }
+          - { gbrain: floor, shard: 3, shards: 20 }
+          - { gbrain: floor, shard: 4, shards: 20 }
+          - { gbrain: floor, shard: 5, shards: 20 }
+          - { gbrain: floor, shard: 6, shards: 20 }
+          - { gbrain: floor, shard: 7, shards: 20 }
+          - { gbrain: floor, shard: 8, shards: 20 }
+          - { gbrain: floor, shard: 9, shards: 20 }
+          - { gbrain: floor, shard: 10, shards: 20 }
+          - { gbrain: floor, shard: 11, shards: 20 }
+          - { gbrain: floor, shard: 12, shards: 20 }
+          - { gbrain: floor, shard: 13, shards: 20 }
+          - { gbrain: floor, shard: 14, shards: 20 }
+          - { gbrain: floor, shard: 15, shards: 20 }
+          - { gbrain: floor, shard: 16, shards: 20 }
+          - { gbrain: floor, shard: 17, shards: 20 }
+          - { gbrain: floor, shard: 18, shards: 20 }
+          - { gbrain: floor, shard: 19, shards: 20 }
+          - { gbrain: floor, shard: 20, shards: 20 }
+          - { gbrain: stable, shard: 1, shards: 20 }
+          - { gbrain: stable, shard: 2, shards: 20 }
+          - { gbrain: stable, shard: 3, shards: 20 }
+          - { gbrain: stable, shard: 4, shards: 20 }
+          - { gbrain: stable, shard: 5, shards: 20 }
+          - { gbrain: stable, shard: 6, shards: 20 }
+          - { gbrain: stable, shard: 7, shards: 20 }
+          - { gbrain: stable, shard: 8, shards: 20 }
+          - { gbrain: stable, shard: 9, shards: 20 }
+          - { gbrain: stable, shard: 10, shards: 20 }
+          - { gbrain: stable, shard: 11, shards: 20 }
+          - { gbrain: stable, shard: 12, shards: 20 }
+          - { gbrain: stable, shard: 13, shards: 20 }
+          - { gbrain: stable, shard: 14, shards: 20 }
+          - { gbrain: stable, shard: 15, shards: 20 }
+          - { gbrain: stable, shard: 16, shards: 20 }
+          - { gbrain: stable, shard: 17, shards: 20 }
+          - { gbrain: stable, shard: 18, shards: 20 }
+          - { gbrain: stable, shard: 19, shards: 20 }
+          - { gbrain: stable, shard: 20, shards: 20 }
+          - { gbrain: none, shard: 1, shards: 4 }
+          - { gbrain: none, shard: 2, shards: 4 }
+          - { gbrain: none, shard: 3, shards: 4 }
+          - { gbrain: none, shard: 4, shards: 4 }
     steps: &install-shard
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -227,7 +244,7 @@ jobs:
           fi
           node tools/ci/install-files.mjs "${{ matrix.gbrain }}" > "$RUNNER_TEMP/files"
           mapfile -t files < "$RUNNER_TEMP/files"
-          node tools/ci/run-tests.mjs --shard "${{ matrix.shard }}/${{ matrix.shards }}" --at-once 12 "${files[@]}"
+          node tools/ci/run-tests.mjs --shard "${{ matrix.shard }}/${{ matrix.shards }}" --at-once 8 "${files[@]}"
           if [ -n "${brain:-}" ]; then
             wait "$brain" || { cat "$RUNNER_TEMP/gbrain-init.log"; echo "::error::gbrain init did not create a brain"; exit 1; }
           fi
@@ -237,7 +254,7 @@ jobs:
     name: install tests (GBrain ${{ matrix.gbrain }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
     needs: plan
     if: github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'
-    runs-on: ubicloud-standard-16-ubuntu-2604
+    runs-on: ubicloud-standard-8-ubuntu-2604
     timeout-minutes: 30
     strategy:
       fail-fast: false
