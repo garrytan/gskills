@@ -17,11 +17,12 @@
 // subsystems runs nothing; a change to the installer, its manifest, its checks
 // or this workflow runs floor-small and stable; any other change (including
 // skills) runs stable. check.yml and coverage.yml still test newest.
-// Push to main: runs floor-small and stable, unless an earlier install run of a
-// change already passed both on this exact tree with today's floor and stable
-// GBrain commits, or only docs/non-installer files changed since the previous
-// main commit whose tree already passed with today's floor and stable GBrain
-// commits. Any doubt in that lookup runs them.
+// Push to main: runs what no earlier install run has passed with today's floor and
+// stable GBrain commits. floor-small counts from this tree, or from an earlier main
+// commit when no installer file changed since. Stable counts from this tree, or from
+// an earlier one when only docs/non-installer files changed since. So a skill change
+// that its pull request tested with stable isn't tested again, and never counts as
+// tested with the floor by itself. Any doubt in that lookup runs both.
 //
 // GBrain's tags and branches are resolved to commits here, and the caches are
 // keyed by commit. Newest is
@@ -43,7 +44,8 @@ export const SHARDS_FLOOR_SMALL = 5;
 export const SHARDS_WITHOUT_GBRAIN = 5;
 export const MAX_PARENT_HOPS = 10;
 export const LOOKUP_TIMEOUT_MS = 30_000;
-export const MARKER = "install-change-passed-";
+// What a run that passed leaves behind, by kind. A kind never reads the other's.
+export const MARKERS = { change: "install-change-passed-", stable: "install-stable-passed-" };
 export const ALL_GBRAIN = ["floor", "stable", "newest"];
 export const ADVISORY = new Set(["newest"]);
 // What each kind of run tests, and on how many machines.
@@ -156,14 +158,14 @@ export function resolveGbrain(floor, lsRemote, { includeAdvisory = true, require
   return out;
 }
 
-export const markerName = (tree, floorCommit, stableCommit) => MARKER + tree + "-" + floorCommit + "-" + stableCommit;
+export const markerName = (tree, floorCommit, stableCommit, kind = "change") => MARKERS[kind] + tree + "-" + floorCommit + "-" + stableCommit;
 
 const EVENTS = new Set(["pull_request", "push"]);
 const JOB = /^install tests \(GBrain ([\w-]+), shard (\d+)\/(\d+)\)$/;
 
-// True when the jobs of one run include every shard a change runs, each finished
+// True when the jobs of one run include every shard of this kind, each finished
 // with success.
-export function changePassed(jobs) {
+export function kindPassed(kind, jobs) {
   const seen = {};
   for (const job of jobs) {
     const m = JOB.exec(job.name ?? "");
@@ -174,14 +176,14 @@ export function changePassed(jobs) {
     if (job.status === "completed" && job.conclusion === "success") group.passed.add(Number(m[2]));
     else return false;
   }
-  if (!GROUPS.change.every((g) => seen[g])) return false;
+  if (!GROUPS[kind].every((g) => seen[g])) return false;
   return Object.values(seen).every((g) => Array.from({ length: g.of }, (_, i) => g.passed.has(i + 1)).every(Boolean));
 }
 
 const SHA = /^[0-9a-f]{40}$/;
 
 // The id of an earlier install run in this repository (never a fork) that
-// passed what a change runs on this exact tree with these floor and stable GBrain
+// passed what this kind runs on this exact tree with these floor and stable GBrain
 // commits, or null with the reason. The marker's name is only a hint, since a
 // run's own workflow chose it: the run's head commit must have this tree, and a
 // pull request run, which tests its head merged with its base, must target this
@@ -190,9 +192,10 @@ const SHA = /^[0-9a-f]{40}$/;
 // PRs from run.pull_requests, so an empty list falls back to the commit's
 // merged pull requests. get(path) returns parsed JSON from the GitHub API and
 // throws on any error.
-export async function findPassedRun({ get, repo, repoId, tree, floor, stable, before, branch }) {
+export async function findPassedRun({ get, repo, repoId, tree, floor, stable, before, branch, kind = "change" }) {
   if (![tree, floor, stable].every((s) => SHA.test(s ?? ""))) return { run: null, reason: "no tree or GBrain commits to look up" };
-  const name = markerName(tree, floor, stable);
+  const name = markerName(tree, floor, stable, kind);
+  const what = (kind === "stable" ? "every test with stable" : "what a change runs") + " on tree " + tree + " with GBrain floor " + floor + " and stable " + stable;
   const { artifacts = [] } = await get("/repos/" + repo + "/actions/artifacts?per_page=30&name=" + name);
   const candidates = artifacts.filter((a) => a.name === name && !a.expired && a.workflow_run?.id);
   for (const a of candidates.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))) {
@@ -224,9 +227,33 @@ export async function findPassedRun({ get, repo, repoId, tree, floor, stable, be
       if (status !== "ahead" && status !== "identical") continue;
     }
     const { jobs = [] } = await get("/repos/" + repo + "/actions/runs/" + id + "/attempts/" + run.run_attempt + "/jobs?per_page=100");
-    if (changePassed(jobs)) return { run: id, reason: "run " + id + " passed what a change runs on tree " + tree + " with GBrain floor " + floor + " and stable " + stable };
+    if (kindPassed(kind, jobs)) return { run: id, reason: "run " + id + " passed " + what };
   }
-  return { run: null, reason: "no earlier install run passed what a change runs on tree " + tree + " with GBrain floor " + floor + " and stable " + stable };
+  return { run: null, reason: "no earlier install run passed " + what };
+}
+
+// What earlier runs already passed for the newest commit of main. steps are that
+// commit and the ones before it, newest first: { tree, before, scope }, scope being
+// that of the files it changed. find(step, kind) is findPassedRun. Returns { run } when both
+// floor and stable passed, { floorRun } when only the floor did, else { run: null }.
+export async function findPassedParts(steps, find) {
+  let stable = null, sameTests = true, first = null;
+  for (const step of steps) {
+    const change = await find(step, "change");
+    first ??= change;
+    if (change.run) {
+      if (sameTests) return change;
+      const floor = "no installer file changed since " + change.reason;
+      return stable ? { run: stable.run, reason: stable.reason + ", and " + floor } : { run: null, floorRun: change.run, reason: floor };
+    }
+    if (sameTests && !stable) {
+      const found = await find(step, "stable");
+      if (found.run) stable = found;
+    }
+    if (step.scope === "change") break;
+    if (step.scope !== "skip") sameTests = false;
+  }
+  return { run: null, reason: first?.reason };
 }
 
 const NOTES = {
@@ -236,7 +263,7 @@ const NOTES = {
 };
 
 // The workflow's outputs for one event. changed is the pull request's file list
-// (null when it could not be read); found is findPassedRun's answer, or
+// (null when it could not be read); found is findPassedParts' answer, or
 // { error } when the lookup failed. Anything unknown is a full run.
 export function decide({ event, tree = "", changed = null, found = null, gbrain = {}, floor = "" }) {
   let kind = "full";
@@ -251,6 +278,9 @@ export function decide({ event, tree = "", changed = null, found = null, gbrain 
       kind = "skip";
       reused = String(found.run);
       note = found.reason + ", so this push reuses it";
+    } else if (found?.floorRun) {
+      kind = "stable";
+      note = found.reason + ", so only stable GBrain runs";
     } else if (found?.reason) note = found.reason + ", so floor and stable GBrain run";
     else note = "could not check earlier runs (" + (found?.error ?? "no answer") + "), so floor and stable GBrain run";
   }
@@ -261,7 +291,7 @@ export function decide({ event, tree = "", changed = null, found = null, gbrain 
     scope: kind,
     run: String(kind !== "skip"),
     run_advisory: String(adv.include.length > 0),
-    marker: markerName(tree, gbrain.floor?.commit ?? "", gbrain.stable?.commit ?? ""),
+    marker: markerName(tree, gbrain.floor?.commit ?? "", gbrain.stable?.commit ?? "", kind === "stable" ? "stable" : "change"),
     matrix: JSON.stringify(req),
     advisory_matrix: JSON.stringify(adv),
   };
@@ -326,31 +356,19 @@ async function main([option, version]) {
         return r.json();
       };
       const common = { get, repo: process.env.GITHUB_REPOSITORY, repoId: process.env.GITHUB_REPOSITORY_ID, floor: gbrain.floor.commit, stable: gbrain.stable.commit, branch: process.env.GITHUB_REF_NAME };
-      found = await findPassedRun({ ...common, tree, before });
-      if (!found?.run && SHA.test(before ?? "")) {
-        let firstParent = "";
-        try { firstParent = git("rev-parse", "HEAD^1").trim(); } catch {}
-        if (firstParent === before) {
-          let cur = "HEAD";
-          for (let hop = 0; hop < MAX_PARENT_HOPS && Date.now() < deadline; hop++) {
-            let prevSha = "";
-            try { prevSha = git("rev-parse", cur + "^1").trim(); } catch { break; }
-            let stepChanged = null;
-            try { stepChanged = git("diff", "--name-only", "-z", "--no-renames", prevSha, cur).split("\0").filter(Boolean); } catch { break; }
-            if (!stepChanged || (stepChanged.length > 0 && scope(stepChanged) !== "skip")) break;
-            let prevTree = "";
-            let prevBefore = null;
-            try { prevTree = git("rev-parse", prevSha + "^{tree}").trim(); } catch { break; }
-            try { prevBefore = git("rev-parse", prevSha + "^1").trim(); } catch {}
-            const prev = await findPassedRun({ ...common, tree: prevTree, before: prevBefore });
-            if (prev?.run) {
-              found = { run: prev.run, unchangedInstall: true, reason: "only docs or non-installer files changed since " + prevSha.slice(0, 7) + " and " + prev.reason };
-              break;
-            }
-            cur = prevSha;
-          }
-        }
+      const steps = [{ tree, before, scope: "change" }];
+      for (let cur = "HEAD"; steps.length <= MAX_PARENT_HOPS; cur += "^1") {
+        try {
+          const parent = git("rev-parse", cur + "^1").trim();
+          if (cur === "HEAD" && parent !== before) break;
+          const files = git("diff", "--name-only", "-z", "--no-renames", parent, cur).split("\0").filter(Boolean);
+          steps.at(-1).scope = files.length ? scope(files) : "skip";
+          if (steps.at(-1).scope === "change") break;
+          steps.push({ tree: git("rev-parse", parent + "^{tree}").trim(), before: null, scope: "change" });
+          steps.at(-1).before = git("rev-parse", parent + "^1").trim();
+        } catch { break; }
       }
+      found = await findPassedParts(steps, (step, kind) => findPassedRun({ ...common, tree: step.tree, before: step.before, kind }));
     } catch (e) {
       found = { error: e.message };
     }
