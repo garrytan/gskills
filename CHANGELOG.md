@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- New `elinc` skill, in the `writing` set. Say "elinc", short for "explain like I have no context", and your agent explains a subject or its last answer to someone hearing about it for the first time: who the people are, where and when it happened, and why each part matters.
+
+- New `show-the-result` skill, in `work-habits`. Messages that say something is done name what was found, made or changed and link to it, in apps your agent builds and in its own replies.
+
+- New `draft-before-send` skill, in the opt-in `extras` set. If you want to see messages before they go out, your agent shows the exact draft, the recipients and the sending account, waits for your OK and sends it once. It does nothing until you install it and ask for it.
+
 ## 1.9.1 (2027-01-01)
 
 - The skills GSkills copies from GBrain now have the text of GBrain 0.60.896.0. Nineteen descriptions are much shorter, so they take less of your agent's context, and many have new trigger phrases, so everyday requests find them more often.

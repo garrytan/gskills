@@ -1,0 +1,10 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human",
+  "updated_at": "2027-01-01",
+  "do_not_use_when": [
+    "The user wants a full review of how a page looks",
+    "The user wants a whole app tried out"
+  ]
+}
