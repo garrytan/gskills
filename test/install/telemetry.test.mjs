@@ -6,7 +6,7 @@ import path from 'node:path';
 import { blockedBy, count, readChoice, saveChoice, send, startSend } from '../../lib/install/telemetry.mjs';
 import { gskillsPaths } from '../../lib/install/util.mjs';
 import { readJson, REPO, testDir } from './helpers.mjs';
-import { DAY, machine, standIn } from './telemetry-helpers.mjs';
+import { DAY, machine, standIn, withinOneDay } from './telemetry-helpers.mjs';
 
 setDefaultTimeout(300_000);
 const today = () => new Date().toISOString().slice(0, 10);
@@ -25,6 +25,7 @@ function small(label) {
 }
 
 test('an install turned on by hand sends one report a day, and these exact bytes', async () => {
+  await withinOneDay();
   const m = machine('telemetry-bytes', { TZ: 'Europe/Berlin' });
   const { origin } = m.release('v1.0.0');
   const from = ['--release', 'v1.0.0', '--origin', origin, '--yes'];
