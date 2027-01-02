@@ -4,81 +4,35 @@ on:
     branches: [ci/lab]
 permissions:
   contents: read
-  checks: write
-
-env:
-  CLAUDE_CODE_VERSION: 2.1.332
-  CODEX_VERSION: 0.172.0
-  BUN_VERSION: 1.4.4
-  # The version the machines already have, so nothing is downloaded.
-  NODE_VERSION: 24.24.0
 
 jobs:
   lab:
-    name: late end ${{ matrix.a }}${{ matrix.b }}
-    runs-on: ubicloud-standard-2-ubuntu-2604
+    name: cut ${{ matrix.mode }} ${{ matrix.n }}
+    runs-on: ubicloud-premium-2-ubuntu-2604
     timeout-minutes: 10
     strategy:
       fail-fast: false
-      max-parallel: 50
       matrix:
-        a: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
-        b: [a, b, c, d, e, f, g, h, i, j]
+        mode: [plain, quick]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
-      - name: Watch how the job ends
-        env:
-          GH_TOKEN: ${{ github.token }}
-          JOB: ${{ matrix.a }}${{ matrix.b }}
-        run: |
-          cat > "$RUNNER_TEMP/../watch.sh" <<'W'
-          pid=$(pgrep -f 'Runner\.Worker' | head -1)
-          bin=$(dirname "$(sudo readlink -f /proc/$pid/exe)")
-          log=$(sudo sh -c "ls -t $bin/../_diag/Worker_*.log | head -1")
-          echo "pid $pid log $log"
-          until sudo grep -q 'JobRunner\] Shutting down the job serve[r] queue' "$log"; do sleep 1; done
-          tell() {
-            { echo "== $(date -u +%T.%N) $1"; sudo ss -tnpoi state all | grep -A1 Runner; echo; sudo grep -n -A100000 'JobRunner\] Shutting down the job serve[r] queue' "$log" | tail -n 400; echo "== listener"; sudo sh -c "tail -n 40 \$(ls -t $bin/../_diag/Runner_*.log | head -1)"; echo "== websocket and errors before"; sudo grep -n -i 'INFO ResultServe[r]\|ERR  *[A-Z]' "$log" | head -60; } | sed -E 's/\?[^ "]*/?../g; s/[A-Za-z0-9_-]{60,}/../g' | tail -c 60000 > /tmp/told
-            jq -n --rawfile t /tmp/told --arg n "diag $JOB $1" --arg s "$GITHUB_SHA" '{name:$n,head_sha:$s,status:"completed",conclusion:"neutral",output:{title:$n,summary:"how the job ends",text:$t}}' > /tmp/body
-            curl -s -o /tmp/answer -w '%{http_code}\n' -X POST -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' --data @/tmp/body "https://api.github.com/repos/$GITHUB_REPOSITORY/check-runs"
-          }
-          sleep 0
-          sleep 10
-          sudo kill -0 $pid || exit
-          tell stuck
-          while sudo kill -0 $pid; do sleep 0.2; done
-          tell free
-          W
-          RUNNER_TRACKING_ID= setsid nohup bash "$RUNNER_TEMP/../watch.sh" > /tmp/watch.log 2>&1 < /dev/null &
-          sleep 2; cat /tmp/watch.log
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          package-manager-cache: false
-
-      - name: Restore Claude Code and Codex
-        id: clis-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/gskills-agent-clis
-          key: agent-clis-${{ runner.os }}-${{ runner.arch }}-node-v${{ env.NODE_VERSION }}-claude-code-${{ env.CLAUDE_CODE_VERSION }}-codex-${{ env.CODEX_VERSION }}
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # A pull request's merge commit and its base, to list the changed files.
-          fetch-depth: 1
-          # 700 MB of archived benchmark results, which no install test reads and
-          # four of them would copy into a repository of their own.
-          sparse-checkout: |
-            /*
-            !/bench/results/
-          sparse-checkout-cone-mode: false
-
+      - name: Give up on a dead connection sooner
+        if: matrix.mode == 'quick'
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
       - name: Print as the tests do
         run: |
-          for i in $(seq 20); do echo "::group::part $i"; seq -f "(pass) a test with a long name that says what it checks %g [12.34ms]" 40; echo "::endgroup::"; sleep 1.2; done
+          for i in $(seq 12); do echo "::group::part $i"; seq -f "(pass) a test with a long name that says what it checks %g [12.34ms]" 100; echo "::endgroup::"; sleep 1; done
+      - name: Cut the connections that carry the logs
+        run: |
+          cat > /tmp/cut.sh <<'W'
+          for i in $(seq 400); do
+            sudo ss -tnpH state established | grep Runner.Worker | grep -v '140\.82\.\|:20\.85\.\|:20\.96\.' | while read -r _ _ me peer _; do
+              port=${me##*:}; grep -qx "$port" /tmp/was && continue; echo "$port" >> /tmp/was
+              [ "$(wc -l < /tmp/was)" -le 2 ] && sudo iptables -I OUTPUT -p tcp --sport "$port" -j DROP && echo "$(date -u +%T) cut $me $peer"
+            done
+            sleep 0.1
+          done
+          W
+          touch /tmp/was; RUNNER_TRACKING_ID= setsid nohup bash /tmp/cut.sh > /tmp/cut.log 2>&1 < /dev/null &
+          sleep 2; cat /tmp/cut.log
+          for i in $(seq 5); do seq -f "(pass) a test with a long name that says what it checks %g [12.34ms]" 100; sleep 0.5; done
