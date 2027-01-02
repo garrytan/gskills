@@ -758,7 +758,7 @@ describe("the outputs the workflow reads", () => {
     "brain-backup-drill.yml:real-restic-drill": "ubicloud-premium-4-ubuntu-2604",
     "check.yml:checks": "ubicloud-premium-4-ubuntu-2604",
     "core.yml:core": "ubicloud-premium-4-ubuntu-2604",
-    "coverage.yml:coverage": "ubicloud-premium-4-ubuntu-2604",
+    "coverage.yml:archive": "ubicloud-premium-4-ubuntu-2604",
     "custody-docker.yml:dry-run": "ubicloud-premium-16-ubuntu-2604",
     "custody.yml:test": "ubicloud-premium-8-ubuntu-2604",
     "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-premium-4-ubuntu-2604",
@@ -769,6 +769,14 @@ describe("the outputs the workflow reads", () => {
     "runner.yml:test": "ubicloud-premium-8-ubuntu-2604",
     "skills.yml:test": "ubicloud-premium-16-ubuntu-2604",
   };
+
+  test("the bench tests all run once, and the files that use GBrain with each version of it", () => {
+    const { coverage, archive } = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/coverage.yml"), "utf8")).jobs;
+    const files = (job) => job.steps.flatMap((s) => [...String(s.run ?? "").matchAll(/run-tests\.mjs ([^']+)'/g)].flatMap((m) => m[1].split(" ")));
+    expect(files(archive)).toEqual(["test/coverage", "test/bench"]);
+    const withGbrain = files(archive).flatMap((dir) => fs.readdirSync(path.join(REPO_ROOT, dir), { recursive: true }).map((f) => dir + "/" + f)).filter((f) => /\.test\.\w+$/.test(f) && fs.readFileSync(path.join(REPO_ROOT, f), "utf8").includes("process.env.GBRAIN_ROOT"));
+    expect(files(coverage).sort()).toEqual(withGbrain.sort());
+  });
 
   test("the Windows parts are all there, so every test folder is tested", () => {
     const { jobs } = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "windows.yml"), "utf8"));
