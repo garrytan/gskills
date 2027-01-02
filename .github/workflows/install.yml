@@ -99,10 +99,11 @@ jobs:
           - { gbrain: stable, shard: 12, shards: 14 }
           - { gbrain: stable, shard: 13, shards: 14 }
           - { gbrain: stable, shard: 14, shards: 14 }
-          - { gbrain: none, shard: 1, shards: 4 }
-          - { gbrain: none, shard: 2, shards: 4 }
-          - { gbrain: none, shard: 3, shards: 4 }
-          - { gbrain: none, shard: 4, shards: 4 }
+          - { gbrain: none, shard: 1, shards: 5 }
+          - { gbrain: none, shard: 2, shards: 5 }
+          - { gbrain: none, shard: 3, shards: 5 }
+          - { gbrain: none, shard: 4, shards: 5 }
+          - { gbrain: none, shard: 5, shards: 5 }
     steps: &install-shard
       # What a shard needs is fetched at the same time. Steps that run in the
       # background give their outputs and programs only after wait-all.

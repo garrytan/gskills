@@ -35,7 +35,7 @@ import { parts, readTimes, share } from "./run-tests.mjs";
 export const WORKFLOW = ".github/workflows/install.yml";
 // Machines for each GBrain version, and for the tests that never use GBrain.
 export const SHARDS = 14;
-export const SHARDS_WITHOUT_GBRAIN = 4;
+export const SHARDS_WITHOUT_GBRAIN = 5;
 export const MAX_PARENT_HOPS = 10;
 export const LOOKUP_TIMEOUT_MS = 30_000;
 export const MARKER = "install-passed-";
