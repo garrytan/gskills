@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, onTestFinished, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,21 +8,26 @@ import { readLog } from '../../tools/custody/log.mjs';
 import { DEFAULT_CAPS } from '../../tools/custody/author.mjs';
 import { CUSTODY, FIXTURES, approvedHash, cli, describeAge, devFile, dockerStub, makeCustody, makeRepo, request, sealedJobs, TRIAL_PIN, walkFiles, writeJson, writeLimits, writeSetupState } from './helpers.mjs';
 
-const ramDirs = () => fs.readdirSync('/dev/shm').filter((d) => d.startsWith('gskills-custody-'));
+// Other tests use RAM folders at the same time, so this one's go in a folder of its own.
+const ownRam = () => {
+  const dir = fs.mkdtempSync('/dev/shm/gskills-noprint-');
+  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
 
 // Runs every custody command on a canary set, including every failure path
 // the tests can reach, and then looks for any sealed job's text in all
 // command output and in every file the run left outside its RAM folder.
 describeAge('nothing sealed is ever printed or left outside the RAM folder', () => {
   test('every command and failure path on the canary set', () => {
-    const before = new Set(ramDirs());
+    const ram = ownRam();
     const c = makeCustody({ keys: false, limits: false, confirmed: false });
     const repo = makeRepo(c.dir, { controls: true });
     const docker = dockerStub(c.dir);
     const state = path.join(c.dir, 'state');
     fs.mkdirSync(path.join(state, 'gstack-evals', 'images'), { recursive: true });
     fs.writeFileSync(path.join(state, 'gstack-evals', 'images', 'trial-' + '0'.repeat(64) + '.json'), JSON.stringify(TRIAL_PIN) + '\n');
-    const env = { ...c.env, OPENAI_API_KEY: 'not-a-real-key', ANTHROPIC_API_KEY: 'not-a-real-key', GSKILLS_CUSTODY_TRANSPORT: path.join(FIXTURES, 'transport.mjs') };
+    const env = { ...c.env, GSKILLS_CUSTODY_RAM: ram, OPENAI_API_KEY: 'not-a-real-key', ANTHROPIC_API_KEY: 'not-a-real-key', GSKILLS_CUSTODY_TRANSPORT: path.join(FIXTURES, 'transport.mjs') };
     const seen = [];
     const run = (module, argv, { e = env, codeDir, expect: want } = {}) => {
       const set = module === 'author' && (argv[0] === 'set' || argv[0] === 'topup');
@@ -169,7 +174,9 @@ describeAge('nothing sealed is ever printed or left outside the RAM folder', () 
       const text = bytes.toString('utf8');
       for (const d of plainDigests) expect([f, text.includes(d)]).toEqual([f, false]);
     }
-    for (const l of readLog(c.root)) if (l.ram?.startsWith('/')) expect(fs.existsSync(l.ram)).toBe(false);
-    expect(ramDirs().filter((d) => !before.has(d))).toEqual([]);
+    const used = readLog(c.root).map((l) => l.ram).filter((d) => d?.startsWith('/'));
+    expect(used.length).toBeGreaterThan(0);
+    for (const dir of used) expect([path.dirname(dir), fs.existsSync(dir)]).toEqual([ram, false]);
+    expect(fs.readdirSync(ram)).toEqual([]);
   }, 120_000);
 });
