@@ -48,6 +48,16 @@ test("the check reads tools/check too, and skips only the rule file", () => {
   expect(run({ "lib/content-policy.mjs": line }, "content-policy")).toEqual([]);
 });
 
+test("a line repeated in other files and in the skipped rule file is found in each place", () => {
+  const bad = BAD["fake-evidence"];
+  const found = run({
+    "lib/content-policy.mjs": bad + "\n",
+    "skills/a/SKILL.md": "Fine.\n" + bad + "\r\nFine.\n" + bad,
+    "skills/b/SKILL.md": bad + "\nFine.\n",
+  }, "content-policy");
+  expect(found.map((x) => x.path + ":" + x.line)).toEqual(["skills/a/SKILL.md:2", "skills/a/SKILL.md:4", "skills/b/SKILL.md:1"]);
+});
+
 test("ordinary skill text passes", () => {
   const good = "Summarize the article the user pasted.\nTranscribe the audio file the user already has.\nLog in with the user's own account.\nDetect whether text was written by AI and show the score.\nRead the docs in the project library.\nMake the model's answer sound more natural.\nAnonymize the dataset before sharing it.\n";
   expect(run({ "skills/demo/SKILL.md": good }, "content-policy")).toEqual([]);
