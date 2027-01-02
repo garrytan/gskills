@@ -34,7 +34,7 @@ jobs:
   test:
     name: usage counts tests
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubicloud-premium-2-ubuntu-2604
     timeout-minutes: 10
     services:
       postgres:
@@ -44,6 +44,8 @@ jobs:
         ports: ["127.0.0.1:5432:5432"]
         options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
+      - name: Give up on a broken connection after 10 seconds, not 30
+        run: sudo sysctl -w net.ipv4.tcp_retries2=4
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

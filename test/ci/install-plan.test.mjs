@@ -723,17 +723,16 @@ describe("the outputs the workflow reads", () => {
 
   // Every job is on exactly one of these lists. Ubicloud's machines are paid for
   // by the minute, so only jobs that pull requests need go there, on the small
-  // machine unless LARGE names a bigger one. GitHub keeps install.yml's plan,
-  // the release workflow, the jobs a pull request never runs, install.yml's
-  // result, which starts even for a fork, and the Windows job.
+  // machine unless LARGE names a bigger one. They use Ubicloud's premium machines,
+  // which start at once when its standard machines and GitHub's are all busy.
+  // GitHub keeps the release workflow, the jobs a pull request never runs and the
+  // Windows job. install.yml's result starts even for a fork, and then on GitHub.
   const GITHUB_JOBS = [
     "check.yml:release-floor", "harness-proof-drift.yml:offline-drift", "hermes-wire-proof.yml:hermes-main-drift",
-    "install.yml:plan", "install.yml:install-advisory", "install.yml:result",
-    "custody-docker.yml:test",
+    "install.yml:install-advisory",
     "release-train.yml:plan-and-verify", "release-train.yml:publish-release",
     "research-freshness.yml:freshness-audit",
-    "telemetry.yml:test",
-    "windows.yml:start", "windows.yml:result",
+    "windows.yml:start",
   ];
   const UBICLOUD_JOBS = [
     "brain-backup-drill.yml:real-restic-drill",
@@ -741,31 +740,34 @@ describe("the outputs the workflow reads", () => {
     "check.yml:checks",
     "core.yml:core",
     "coverage.yml:coverage", "coverage.yml:archive", "coverage.yml:scores",
-    "custody-docker.yml:dry-run",
+    "custody-docker.yml:dry-run", "custody-docker.yml:test",
     "custody.yml:test",
     "gate.yml:test",
     "hermes-wire-proof.yml:hermes-wire-proof",
-    "install.yml:install", "install.yml:install-pull-request",
+    "install.yml:plan", "install.yml:install", "install.yml:install-pull-request", "install.yml:install-tools", "install.yml:result",
     "lib.yml:test",
     "research-freshness.yml:test",
     "resolver-evals.yml:harness", "resolver-evals.yml:baseline-and-scale", "resolver-evals.yml:critical-violation-gate",
     "runner.yml:test",
     "skills.yml:test",
+    "telemetry.yml:test",
+    "windows.yml:result",
   ];
-  const UBICLOUD = "ubicloud-standard-2-ubuntu-2604";
+  const UBICLOUD = "ubicloud-premium-2-ubuntu-2604";
   const LARGE = {
-    "brain-backup-drill.yml:real-restic-drill": "ubicloud-standard-4-ubuntu-2604",
-    "check.yml:checks": "ubicloud-standard-8-ubuntu-2604",
-    "core.yml:core": "ubicloud-standard-8-ubuntu-2604",
-    "coverage.yml:coverage": "ubicloud-standard-8-ubuntu-2604",
-    "custody-docker.yml:dry-run": "ubicloud-standard-16-ubuntu-2604",
-    "custody.yml:test": "ubicloud-standard-8-ubuntu-2604",
-    "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-standard-8-ubuntu-2604",
+    "brain-backup-drill.yml:real-restic-drill": "ubicloud-premium-4-ubuntu-2604",
+    "check.yml:checks": "ubicloud-premium-4-ubuntu-2604",
+    "core.yml:core": "ubicloud-premium-4-ubuntu-2604",
+    "coverage.yml:coverage": "ubicloud-premium-4-ubuntu-2604",
+    "custody-docker.yml:dry-run": "ubicloud-premium-16-ubuntu-2604",
+    "custody.yml:test": "ubicloud-premium-8-ubuntu-2604",
+    "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-premium-4-ubuntu-2604",
     "install.yml:install": "ubicloud-premium-8-ubuntu-2604",
+    "install.yml:result": "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || '" + UBICLOUD + "' }}",
     "install.yml:install-pull-request": "ubicloud-premium-8-ubuntu-2604",
-    "lib.yml:test": "ubicloud-standard-8-ubuntu-2604",
-    "runner.yml:test": "ubicloud-standard-8-ubuntu-2604",
-    "skills.yml:test": "ubicloud-standard-16-ubuntu-2604",
+    "lib.yml:test": "ubicloud-premium-8-ubuntu-2604",
+    "runner.yml:test": "ubicloud-premium-8-ubuntu-2604",
+    "skills.yml:test": "ubicloud-premium-16-ubuntu-2604",
   };
 
   test("the Windows parts are all there, so every test folder is tested", () => {
@@ -794,8 +796,9 @@ describe("the outputs the workflow reads", () => {
         expect(job["runs-on"], key + " runs-on").toBe(paid ? LARGE[key] ?? UBICLOUD : key === "windows.yml:start" ? "windows-latest" : "ubuntu-latest");
         if (paid) {
           expect(hasPr, key + " runs on pull requests").toBe(true);
-          expect([guard, PULL_REQUEST, "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")"], key + " fork guard").toContain(job.if);
+          if (key !== "install.yml:result") expect([guard, PULL_REQUEST, "${{ !cancelled() && (" + guard + ") }}", "github.event_name != 'pull_request' && needs.plan.outputs.run == 'true'", "github.event_name != 'schedule' && (" + guard + ")", "github.event_name != 'pull_request'"], key + " fork guard").toContain(job.if);
           expect(job["timeout-minutes"], key + " time limit").toBeGreaterThan(0);
+          expect(job.steps[0].run, key + " gives up on a broken connection early").toBe("sudo sysctl -w net.ipv4.tcp_retries2=4");
         }
         const hasCheckout = (job.steps ?? []).some((s) => String(s.uses ?? "").startsWith("actions/checkout@"));
         if (hasPr && hasCheckout && !String(job.if ?? "").includes("startsWith(github.ref, 'refs/tags/")) {
@@ -841,11 +844,26 @@ describe("the outputs the workflow reads", () => {
     const chosen = now.steps.findIndex((s) => s.id === "shard");
     expect(now.steps.slice(chosen + 1).every((s) => "wait-all" in s || s.if.startsWith("steps.shard.outputs.run == 'true'"))).toBe(true);
     expect(doc.jobs.install["runs-on"]).toBe(LARGE["install.yml:install"]);
-    expect(doc.jobs.result["runs-on"]).toBe("ubuntu-latest");
+    expect(doc.jobs.result["runs-on"]).toBe(LARGE["install.yml:result"]);
+    expect(doc.jobs.result.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@"))).toBe(false);
     expect(doc.jobs.install["continue-on-error"]).toBeUndefined();
     expect(doc.jobs.install["timeout-minutes"]).toBe(30);
     expect(doc.jobs.install.strategy["fail-fast"]).toBe(false);
     expect(doc.jobs.install.strategy.matrix).toBe("${{ fromJSON(needs.plan.outputs.matrix) }}");
+
+    // main saves what a pull request's shards restore, under the same keys.
+    const tools = doc.jobs["install-tools"];
+    const shardSteps = doc.jobs["install-pull-request"].steps;
+    expect(tools.name).toEndWith("(advisory)");
+    expect(tools["continue-on-error"]).toBe(true);
+    for (const id of ["clis-cache", "gbrain-cache"]) {
+      const looks = tools.steps.find((s) => s.id === id);
+      const restores = shardSteps.find((s) => s.id === id);
+      expect(looks.with["lookup-only"]).toBe(true);
+      expect([looks.with.key, looks.with.path]).toEqual([restores.with.key, restores.with.path]);
+      const save = tools.steps.find((s) => String(s.uses ?? "").startsWith("actions/cache/save@") && s.with.key.includes("steps." + id + "."));
+      expect(save.with.path).toBe(restores.with.path);
+    }
 
     const advisory = doc.jobs["install-advisory"];
     expect(advisory.needs).toBe("plan");
@@ -873,7 +891,7 @@ describe("the outputs the workflow reads", () => {
     expect(releaseIsAdvisory("install tests")).toBe(false);
     expect(doc.jobs.result.needs).toBe("plan");
     expect(doc.jobs.result.permissions).toEqual({ actions: "read" });
-    const [wait, decide, marker, upload] = doc.jobs.result.steps;
+    const [wait, decide, marker, upload] = doc.jobs.result.steps.slice(1);
     expect(wait.id).toBe("shards");
     expect(wait.if).toBe("needs.plan.outputs.run == 'true'");
     expect(wait.env.MATRIX).toBe("${{ needs.plan.outputs.matrix }}");
@@ -890,7 +908,7 @@ describe("the outputs the workflow reads", () => {
 
   test("negative controls: install.yml result aggregator allows advisory-only strictly on schedule and fails closed on PR, push, manual, or failed required shards", () => {
     const doc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8"));
-    const script = String(doc.jobs.result.steps[1]?.run ?? "");
+    const script = String(doc.jobs.result.steps.find((s) => s.env?.PLAN)?.run ?? "");
     const runResultStep = (env) => spawnSync("bash", ["-c", script], {
       encoding: "utf8",
       env: {
@@ -941,7 +959,7 @@ describe("the outputs the workflow reads", () => {
         answers.forEach((a, i) => fs.writeFileSync(path.join(dir, String(i + 1)), a));
         fs.writeFileSync(path.join(dir, "gh"), '#!/bin/sh\necho x >> "$DIR/asked"\ncat "$DIR/$(grep -c x "$DIR/asked")"\n', { mode: 0o755 });
         fs.writeFileSync(path.join(dir, "output"), "");
-        const r = spawnSync("bash", ["-eo", "pipefail", "-c", doc.jobs.result.steps[0].run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, GITHUB_OUTPUT: path.join(dir, "output"), MATRIX: JSON.stringify({ include }), POLL_SECONDS: "0" } });
+        const r = spawnSync("bash", ["-eo", "pipefail", "-c", doc.jobs.result.steps.find((s) => s.id === "shards").run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, GITHUB_OUTPUT: path.join(dir, "output"), MATRIX: JSON.stringify({ include }), POLL_SECONDS: "0" } });
         expect(r.status, r.stderr).toBe(0);
         return [fs.readFileSync(path.join(dir, "output"), "utf8").trim(), fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n").length - 1];
       };
@@ -949,6 +967,38 @@ describe("the outputs the workflow reads", () => {
       expect(wait(all)).toEqual(["install=success", 1]);
       expect(wait(jobs((i) => i < last ? passed : { status: "in_progress", conclusion: null }), "", "no answer", jobs((i) => i < last ? passed : null), all)).toEqual(["install=success", 5]);
       for (const conclusion of ["failure", "cancelled", "skipped", "timed_out"]) expect(wait(jobs((i) => i ? null : { status: "completed", conclusion }))).toEqual(["install=failure", 1]);
+      // A shard whose tests passed doesn't have to be reported as finished; one whose tests still run or failed does.
+      const tests = doc.jobs.install.steps.at(-1).name;
+      const at = (name, conclusion) => jobs((i) => i < last ? passed : { status: "in_progress", conclusion: null, steps: [{ name: "Install GBrain", conclusion: "success" }, { name, conclusion }] });
+      expect(wait(at(tests, "success"))).toEqual(["install=success", 1]);
+      expect(wait(at(tests, null), at(tests, "failure"), at("Post Install GBrain", "success"), all)).toEqual(["install=success", 4]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the Docker dry run's result waits for both dry runs, passes only when both did, and fails as soon as one didn't", () => {
+    const { jobs } = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "custody-docker.yml"), "utf8"));
+    const names = jobs["dry-run"].strategy.matrix.include.map((m) => jobs["dry-run"].name.replace("${{ matrix.run }}", m.run));
+    expect(names.length).toBe(2);
+    expect(jobs.test.needs).toBeUndefined();
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gskills-docker-result-"));
+    try {
+      const result = (...answers) => {
+        fs.rmSync(path.join(dir, "asked"), { force: true });
+        answers.forEach((conclusions, i) => fs.writeFileSync(path.join(dir, String(i + 1)), typeof conclusions === "string" ? conclusions : JSON.stringify({ jobs: conclusions.flatMap((c, n) => c === undefined ? [] : [{ name: names[n], status: c ? "completed" : "in_progress", conclusion: c }]) })));
+        fs.writeFileSync(path.join(dir, "gh"), '#!/bin/sh\necho x >> "$DIR/asked"\ncat "$DIR/$(grep -c x "$DIR/asked")"\n', { mode: 0o755 });
+        const r = spawnSync("bash", ["-eo", "pipefail", "-c", jobs.test.steps.at(-1).run], { encoding: "utf8", timeout: 20_000, env: { PATH: dir + ":" + process.env.PATH, DIR: dir, POLL_SECONDS: "0" } });
+        return [r.status, fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n").length - 1];
+      };
+      expect(result(["success", "success"])).toEqual([0, 1]);
+      expect(result([], "no answer", ["success", undefined], ["success", null], ["success", "success"])).toEqual([0, 5]);
+      for (const conclusion of ["failure", "cancelled", "skipped", "timed_out"]) {
+        expect(result([null, conclusion])).toEqual([1, 1]);
+        expect(result(["success", null], [conclusion, null])).toEqual([1, 2]);
+      }
+      const at = (conclusion) => JSON.stringify({ jobs: names.map((name) => ({ name, status: "in_progress", conclusion: null, steps: [{ name: "Fetch the pinned skill-eval runner", conclusion: "success" }, { name: jobs["dry-run"].steps.at(-1).name, conclusion }] })) });
+      expect(result(at(null), at("failure"), at("success"))).toEqual([0, 3]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
