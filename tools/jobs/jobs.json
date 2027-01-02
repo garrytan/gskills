@@ -244,6 +244,27 @@
       "say": "Make me a travel skill that knows what kinds of places I like.",
       "skill": "build-travel-taste-skill",
       "needs": "Places you loved and places you did not, with a reason for each if you have one. It stays on your machine."
+    },
+    {
+      "title": "Get something explained from zero",
+      "mode": "standalone",
+      "say": "Explain like I have no context: what is this article about, and who are these people?",
+      "skill": "elinc",
+      "needs": "The message, link or subject you want explained."
+    },
+    {
+      "title": "See messages before they go out",
+      "mode": "standalone",
+      "say": "Show me the draft before you send it to Maria.",
+      "skill": "draft-before-send",
+      "needs": "A way for your agent to send: email, texts or chat. Without one, you get the draft to send yourself."
+    },
+    {
+      "title": "Make finished messages show what was done",
+      "mode": "standalone",
+      "say": "This notification is useless. Make it show what was found and link to each item.",
+      "skill": "show-the-result",
+      "needs": "The app, job or message to improve."
     }
   ]
 }

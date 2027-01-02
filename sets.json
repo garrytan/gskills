@@ -99,7 +99,7 @@
       ]
     },
     "work-habits": {
-      "description": "Habits that make your agent check its own work, stop wasting turns and run big jobs safely: for anyone who lets their agent do long or repetitive work.",
+      "description": "Habits that make your agent check its own work, stop wasting turns, run big jobs safely and show you what it did: for anyone who lets their agent do long or repetitive work.",
       "skills": [
         "business-hours-lookup",
         "exec-output-discipline",
@@ -107,7 +107,8 @@
         "precap",
         "progressive-batch",
         "regex-discipline",
-        "resolve-dont-report-gaps"
+        "resolve-dont-report-gaps",
+        "show-the-result"
       ]
     },
     "scheduled-jobs": {
@@ -162,7 +163,7 @@
       ]
     },
     "writing": {
-      "description": "For people who write memos, reports, explainers, updates and launch copy: plain English, findings first, labelled links and checks before publishing.",
+      "description": "For people who write memos, reports, explainers, updates and launch copy: plain English, explanations for someone with no background, findings first, labelled links and checks before publishing.",
       "without_gbrain": [
         "atom-keep-delete",
         "content-atom-extractor"
@@ -171,6 +172,7 @@
         "back-catalog-check",
         "declarative-document-voice",
         "eli5-compendium",
+        "elinc",
         "essay-review",
         "govuk-style",
         "launch-positioning-coach",
@@ -341,11 +343,12 @@
       ]
     },
     "extras": {
-      "description": "Opt-in skills for one-off jobs: an interactive web page such as a calculator or planner, several decisions on one page you tap through, walking an app the way its users do, naming a product, cutting a document to a page limit, and a travel skill that learns what you like.",
+      "description": "Opt-in skills for one-off jobs: an interactive web page such as a calculator or planner, several decisions on one page you tap through, walking an app the way its users do, naming a product, cutting a document to a page limit, seeing messages before they are sent, and a travel skill that learns what you like.",
       "opt_in_only": true,
       "skills": [
         "build-travel-taste-skill",
         "choice-page",
+        "draft-before-send",
         "page-limit-trim",
         "product-naming",
         "user-test-and-polish",

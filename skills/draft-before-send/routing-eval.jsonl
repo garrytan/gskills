@@ -1,0 +1,10 @@
+// Routing eval fixtures for skills/draft-before-send. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"Show me the draft before you send it to Maria.","expected_skill":"draft-before-send"}
+{"intent":"From now on, let me approve messages before they go out.","expected_skill":"draft-before-send"}
+{"intent":"Write to the landlord, but nothing goes out until I have seen it.","expected_skill":"draft-before-send"}
+{"intent":"Text Sam about dinner. Wait for my OK before sending.","expected_skill":"draft-before-send"}
+{"intent":"Email the school about Friday and let me check the message before it goes out.","expected_skill":"draft-before-send"}
+{"intent":"Did Maria answer my email?","expected_skill":null}
+{"intent":"Show me the draft before you send the follow-up email to the design team.","expected_skill":"draft-before-send"}
+{"intent":"Send the invoice to Alex now.","expected_skill":null}
+{"intent":"Draft a blog post about our launch.","expected_skill":null}

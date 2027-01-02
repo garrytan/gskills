@@ -169,12 +169,12 @@ test('a copy install indexes and routes every standalone skill without GBrain or
   expect(names).toContain('product-brief');
   expect(names).toContain('brain-backup');
   expect(names).toContain('brain-restore');
-  expect(names).toHaveLength(119);
+  expect(names).toHaveLength(121);
   expect(Object.keys(state.skills).sort()).toEqual(names);
   const runtime = resolverRuntime(paths, state, env);
   const { catalogStatus, resolveSkills } = await import(path.join(paths.app, 'lib/core/resolver.js'));
   for (const [harness, { catalog }] of Object.entries(state.harnesses)) {
-    expect((await catalogStatus(catalog, { runtime })).receipt.skill_count).toBe(119);
+    expect((await catalogStatus(catalog, { runtime })).receipt.skill_count).toBe(121);
     for (const name of names) {
       const { output } = await resolveSkills({ message: 'Use /' + name, harness }, { runtime, catalogs: [catalog], router: false });
       expect(output.suggestions.map((s) => s.id), name).toContain(harness === 'codex' ? name : 'gsk:' + name);
@@ -186,7 +186,7 @@ test('a copy install indexes and routes every standalone skill without GBrain or
   expect(config().pins['codex-user']).toEqual([]);
   const rebuilt = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--json'], env);
   expect(rebuilt.status, rebuilt.out).toBe(0);
-  expect(JSON.parse(rebuilt.stdout).receipt.skill_count).toBe(119);
+  expect(JSON.parse(rebuilt.stdout).receipt.skill_count).toBe(121);
   const hook = readJson(paths.codexHooks).hooks.UserPromptSubmit[0].hooks[0].command;
   for (const rt of ['bun', 'node']) {
     const command = rt === 'bun' ? hook : ['node', shellQuote(path.join(paths.app, 'hooks/gskills-hook.mjs')), 'user-prompt --harness codex'].join(' ');
@@ -277,19 +277,19 @@ test('uninstall clears its default resolver and saves edited settings', () => {
 });
 
 for (const harness of ['claude-code', 'codex']) {
-  test('standalone ' + harness + ': check --installed verifies all 119 bundled skills and still catches tampered bundled files, third-party pins and broken third-party refs', () => {
+  test('standalone ' + harness + ': check --installed verifies all 121 bundled skills and still catches tampered bundled files, third-party pins and broken third-party refs', () => {
     const { env, paths, root } = machine('standalone-check-' + harness);
     const inst = install(REPO, ['--yes', '--harness', harness, ...EVERY_SET], env);
     expect(inst.status, inst.out).toBe(0);
 
-    // 1. Clean standalone install scans exact 119 bundled skills (excluding opt_in_only drafting-reference and hardware), 0 refused, 0 path warnings.
+    // 1. Clean standalone install scans exact 121 bundled skills (excluding opt_in_only drafting-reference and hardware), 0 refused, 0 path warnings.
     const clean = gskills(['check', '--installed', '--json'], env);
     expect(clean.status, clean.out).toBe(0);
     const cleanJson = JSON.parse(clean.stdout);
     expect(cleanJson.complete).toBe(true);
-    expect(cleanJson.skills).toHaveLength(119);
-    expect(cleanJson.loads).toBe(119);
-    expect(cleanJson.bundled).toBe(119);
+    expect(cleanJson.skills).toHaveLength(121);
+    expect(cleanJson.loads).toBe(121);
+    expect(cleanJson.bundled).toBe(121);
     expect(cleanJson.refused).toEqual([]);
     expect(cleanJson.skills.flatMap((s) => s.may_not_work)).toEqual([]);
     expect(cleanJson.skills.every((s) => s.bundled === true && s.harness === harness)).toBe(true);
@@ -307,8 +307,8 @@ for (const harness of ['claude-code', 'codex']) {
     const withThirdParty = gskills(['check', '--installed', '--json'], env);
     expect(withThirdParty.status, withThirdParty.out).toBe(4);
     const tpJson = JSON.parse(withThirdParty.stdout);
-    expect(tpJson.skills).toHaveLength(121);
-    expect(tpJson.bundled).toBe(119);
+    expect(tpJson.skills).toHaveLength(123);
+    expect(tpJson.bundled).toBe(121);
     expect(tpJson.refused).toEqual(['live-state-check']);
     const tpPin = tpJson.skills.find((s) => s.scope === 'personal' && s.name === 'live-state-check');
     expect(tpPin.bundled).toBeUndefined();
@@ -365,7 +365,7 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
 
   // Item #4: gskills sets separates catalog, installed, and available-after-link counts.
   const setsJson = JSON.parse(gskills(['sets', '--json'], env).stdout);
-  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 195, installed_skills: 119, available_after_link: 45 });
+  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 198, installed_skills: 121, available_after_link: 45 });
   expect(setsJson.sets.find((s) => s.name === 'drafting-reference')).toMatchObject({ skills: 2, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'hardware')).toMatchObject({ skills: 22, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'research-workflows')).toMatchObject({ skills: 1, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
@@ -381,7 +381,7 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
   expect(statusMissing.status, statusMissing.out).toBe(0);
   const stMissingJson = JSON.parse(statusMissing.stdout);
   expect(stMissingJson.credentials.backend).toBe('env');
-  expect(stMissingJson.credentials.summary.total_installed).toBe(119);
+  expect(stMissingJson.credentials.summary.total_installed).toBe(121);
   expect(stMissingJson.credentials.summary.missing).toBeGreaterThan(0);
   const exaMissing = stMissingJson.credentials.skills.find((s) => s.skill === 'exa');
   expect(exaMissing).toMatchObject({ skill: 'exa', readiness: 'missing' });
