@@ -27,7 +27,7 @@ jobs:
   test:
     name: eval runner wrapper tests
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubicloud-premium-8-ubuntu-2604
+    runs-on: ubicloud-premium-4-ubuntu-2604
     timeout-minutes: 15
     steps:
       - name: Give up on a broken connection after 10 seconds, not 30

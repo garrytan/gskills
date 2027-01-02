@@ -760,13 +760,13 @@ describe("the outputs the workflow reads", () => {
     "core.yml:core": "ubicloud-premium-8-ubuntu-2604",
     "coverage.yml:archive": "ubicloud-premium-4-ubuntu-2604",
     "custody-docker.yml:dry-run": "ubicloud-premium-16-ubuntu-2604",
-    "custody.yml:test": "ubicloud-premium-8-ubuntu-2604",
+    "custody.yml:test": "ubicloud-premium-4-ubuntu-2604",
     "hermes-wire-proof.yml:hermes-wire-proof": "ubicloud-premium-8-ubuntu-2604",
     "install.yml:install": "ubicloud-premium-8-ubuntu-2604",
     "install.yml:result": "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || '" + UBICLOUD + "' }}",
     "install.yml:install-pull-request": "ubicloud-premium-8-ubuntu-2604",
-    "lib.yml:test": "ubicloud-premium-8-ubuntu-2604",
-    "runner.yml:test": "ubicloud-premium-8-ubuntu-2604",
+    "lib.yml:test": "ubicloud-premium-4-ubuntu-2604",
+    "runner.yml:test": "ubicloud-premium-4-ubuntu-2604",
     "skills.yml:test": "ubicloud-premium-16-ubuntu-2604",
   };
 
