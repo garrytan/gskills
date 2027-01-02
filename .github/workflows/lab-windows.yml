@@ -1,0 +1,34 @@
+name: lab windows
+on:
+  push:
+    branches: [ci/lab-windows]
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/bench/
+            !/cases/
+            !/docs/
+            !/test/
+            /test/windows/
+            /test/install/stand-ins/
+          sparse-checkout-cone-mode: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun test ./test/windows/start.test.mjs
+      - shell: pwsh
+        run: |
+          Get-MpPreference | Select DisableRealtimeMonitoring, ExclusionPath | Format-List
+          echo $env:TEMP $env:NUMBER_OF_PROCESSORS

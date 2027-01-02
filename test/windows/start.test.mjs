@@ -79,7 +79,9 @@ const inPowerShell = (cwd, command, input, run = start) => run(cwd, path.join(pr
 const inCmd = (cwd, command, input, run = start) => run(cwd, process.env.ComSpec, ['/C', '"' + command + '"'], { input, windowsVerbatimArguments: true });
 const word = (s) => "'" + s.replaceAll('\\', '/') + "'";
 const failed = [];
+const t0 = Date.now();
 const check = (what, r, ok = (x) => x.status === 0) => {
+  console.log(((Date.now() - t0) / 1000).toFixed(1) + 's ' + what);
   if (r.from.length) failed.push(what + ': used ' + r.from.join(', '));
   if (!ok(r)) failed.push(what + ': exit ' + r.status + '\n' + r.out.slice(-1500));
 };
@@ -92,6 +94,7 @@ test('gskills uses its own settings and programs in any folder', async () => {
   // Without gskills, the programs and settings in these folders do get used.
   const plain = path.join(root, 'plain.mjs');
   fs.writeFileSync(plain, 'require("node:child_process").spawnSync("git", ["--version"]); if (process.env.GSKILLS_HOME) require("node:fs").mkdirSync(process.env.GSKILLS_HOME);\n');
+  console.log('before plain', performance.now());
   const plainly = folders.map((cwd) => start(cwd, process.execPath, [plain]).from);
   expect(plainly.map((names) => names.length > 0)).toEqual(folders.map(() => true));
 
