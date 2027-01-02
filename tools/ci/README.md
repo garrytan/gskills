@@ -24,6 +24,7 @@ About 60 jobs start at once. A machine is ready after 15 seconds, has its progra
    Use three or more finished runs. The table is never renewed by itself: two machines that read different tables could leave a test out without anyone noticing.
 3. When all of them take longer, raise `SHARDS` in `tools/ci/install-plan.mjs` and the list in `.github/workflows/install.yml`. A test says when the two differ.
 4. A single test over 60 seconds can't be divided. Split it, or give it less to install.
+5. A change to custody or its runner also starts the custody dry run on Docker, the slowest check of all: it builds two images and then runs for about a minute. Anything more it does belongs beside those, not after them.
 
 ## When you add a test
 
